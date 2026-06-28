@@ -1,43 +1,43 @@
-# zenbitmaps [![CI](https://img.shields.io/github/actions/workflow/status/imazen/zenbitmaps/ci.yml?style=flat-square)](https://github.com/imazen/zenbitmaps/actions/workflows/ci.yml) [![crates.io](https://img.shields.io/crates/v/zenbitmaps?style=flat-square)](https://crates.io/crates/zenbitmaps) [![lib.rs](https://img.shields.io/crates/v/zenbitmaps?style=flat-square&label=lib.rs&color=blue)](https://lib.rs/crates/zenbitmaps) [![docs.rs](https://img.shields.io/docsrs/zenbitmaps?style=flat-square)](https://docs.rs/zenbitmaps) [![codecov](https://img.shields.io/codecov/c/github/imazen/zenbitmaps?style=flat-square)](https://codecov.io/gh/imazen/zenbitmaps) [![license](https://img.shields.io/badge/license-MIT%2FApache--2.0-blue?style=flat-square)](https://github.com/imazen/zenbitmaps#license)
+# zenbitmaps [![CI](https://img.shields.io/github/actions/workflow/status/imazen/zenbitmaps/ci.yml?style=flat-square&label=CI)](https://github.com/imazen/zenbitmaps/actions/workflows/ci.yml) [![crates.io](https://img.shields.io/crates/v/zenbitmaps?style=flat-square)](https://crates.io/crates/zenbitmaps) [![lib.rs](https://img.shields.io/crates/v/zenbitmaps?style=flat-square&label=lib.rs&color=blue)](https://lib.rs/crates/zenbitmaps) [![docs.rs](https://img.shields.io/docsrs/zenbitmaps?style=flat-square)](https://docs.rs/zenbitmaps) [![MSRV](https://img.shields.io/badge/MSRV-1.93-blue?style=flat-square)](https://doc.rust-lang.org/cargo/reference/manifest.html#the-rust-version-field) [![license](https://img.shields.io/crates/l/zenbitmaps?style=flat-square)](#license)
 
-Fast, safe bitmap format codecs. `no_std` + `alloc`, `forbid(unsafe_code)`, panic-free.
+zenbitmaps is a pure-Rust decoder and encoder for the simple, lossless bitmap
+formats — PNM (PBM/PGM/PPM/PAM/PFM), farbfeld, BMP, QOI, TGA, and Radiance HDR.
+`#![forbid(unsafe_code)]`, `no_std` + `alloc`, and panic-free, with cooperative
+cancellation and resource limits on every decode path. Built as ground-truth I/O
+for codec testing and apples-to-apples comparisons.
 
 | Format | Feature | Decode | Encode | Detection |
 |--------|---------|--------|--------|-----------|
-| **PNM** (PBM/PGM/PPM/PAM/PFM) | *(default)* | 1327 GiB/s | 10.5 GiB/s | `P1`-`P7`/`Pf`/`PF` magic |
-| **Farbfeld** | *(default)* | 3.04 GiB/s | 1.50 GiB/s | `farbfeld` magic |
-| **TGA** | `tga` | 4.85 GiB/s | 5.88 GiB/s | Header heuristic + v2 footer |
-| **BMP** | `bmp` | 4.66 GiB/s | 1.23 GiB/s | `BM` magic |
-| **QOI** | `qoi` | 1.32 GiB/s | 870 MiB/s | `qoif` magic |
-| **Radiance HDR** | `hdr` | 1.05 GiB/s | 361 MiB/s | `#?RADIANCE` / `#?RGBE` |
+| **PNM** (PBM/PGM/PPM/PAM/PFM) | *(default)* | all 9 variants | P5/P6/P7/PFM | `P1`-`P7`/`Pf`/`PF` magic |
+| **Farbfeld** | *(default)* | ✓ | ✓ | `farbfeld` magic |
+| **BMP** | `bmp` | 1/2/4/8/16/24/32-bit, RLE, BITFIELDS | 24-bit / 32-bit | `BM` magic |
+| **QOI** | `qoi` | ✓ | ✓ | `qoif` magic |
+| **TGA** | `tga` | ✓ | ✓ | header heuristic + v2 footer |
+| **Radiance HDR** | `hdr` | ✓ | ✓ | `#?RADIANCE` / `#?RGBE` |
 
-<sub>1 megapixel RGB8, single-threaded. PPM decode is zero-copy. See [benchmarks](#performance).</sub>
+<sub>PNM decode of maxval-255 input is zero-copy — a borrowed slice into your
+buffer, no allocation. Throughput methodology and a per-machine repro command:
+[benchmarks/README.md](https://github.com/imazen/zenbitmaps/blob/main/benchmarks/README.md).</sub>
 
-## Getting started
+## Quick start
 
 ```toml
 [dependencies]
-zenbitmaps = "0.1"                                         # PNM + farbfeld
-zenbitmaps = { version = "0.1", features = ["bmp"] }       # + BMP
-zenbitmaps = { version = "0.1", features = ["qoi"] }       # + QOI (via rapid-qoi)
-zenbitmaps = { version = "0.1", features = ["tga"] }       # + TGA
-zenbitmaps = { version = "0.1", features = ["hdr"] }       # + Radiance HDR
-zenbitmaps = { version = "0.1", features = ["all"] }       # everything
+zenbitmaps = "0.2"                                       # PNM + farbfeld (default)
+# zenbitmaps = { version = "0.2", features = ["all"] }     # + BMP, QOI, TGA, HDR, SIMD, typed pixels
 ```
-
-## Quick example
 
 ```rust
 use zenbitmaps::*;
 use enough::Unstoppable;
 
-// Encode pixels to PPM
-let pixels = vec![255u8, 0, 0, 0, 255, 0]; // 2 RGB pixels
+// Encode 2 RGB pixels to PPM (P6, maxval 255)
+let pixels = vec![255u8, 0, 0, 0, 255, 0];
 let encoded = encode_ppm(&pixels, 2, 1, PixelLayout::Rgb8, Unstoppable)?;
 
-// Decode (auto-detects format from magic bytes)
+// Decode — auto-detects the format from its magic bytes
 let decoded = decode(&encoded, Unstoppable)?;
-assert!(decoded.is_borrowed()); // zero-copy for PPM with maxval=255
+assert!(decoded.is_borrowed());            // zero-copy for PPM with maxval 255
 assert_eq!(decoded.pixels(), &pixels[..]);
 # Ok::<(), zenbitmaps::At<zenbitmaps::BitmapError>>(())
 ```
@@ -163,7 +163,7 @@ match detect_format(&data) {
 - Native byte order decoding via `decode_bmp_native()` (skips BGR→RGB swizzle)
 - Magic: `BM`
 
-**QOI** (`qoi` feature, via [rapid-qoi](https://github.com/zakarumych/rapid-qoi)):
+**QOI** (`qoi` feature, vendored core from [rapid-qoi](https://github.com/zakarumych/rapid-qoi)):
 - RGB8 and RGBA8, lossless
 - Row-level streaming decode via `decode_range`
 - Streaming encode via `push_rows`/`finish`
@@ -340,7 +340,7 @@ directly (`tracing::error!("{e}")`) records where it came from.
 |---------|-------------|
 | *(default)* | PNM (P1-P7/PFM) + farbfeld decode/encode |
 | `bmp` | BMP decode/encode (all bit depths, RLE, bitfields, palettes) |
-| `qoi` | QOI decode/encode via rapid-qoi (streaming, lossless) |
+| `qoi` | QOI decode/encode (vendored rapid-qoi core, streaming, lossless) |
 | `tga` | TGA decode/encode (truecolor, grayscale, color-mapped, RLE) |
 | `hdr` | Radiance HDR decode/encode (RGBE, RLE, f32 output) |
 | `simd` | SIMD-accelerated BGR↔RGB swizzle via [garb](https://lib.rs/crates/garb) |
@@ -392,56 +392,64 @@ All public functions are flat, one-shot calls at crate root.
 - `At<E>` — `whereat` location-tracking error wrapper (re-export);
   `Result<T> = Result<T, At<BitmapError>>` is the crate's result alias
 
+<!-- crates.io:skip-start -->
 ## Performance
 
-1000x1000 RGB8, single-threaded, default target (no `-C target-cpu=native`):
+`benches/codecs.rs` measures decode and encode throughput for all six codecs on a
+1000×1000 image with [zenbench](https://github.com/imazen/zenbench): interleaved
+A/B timing, single-threaded, every buffer already in memory (no I/O in the timed
+region), output consumed via `black_box`. PNM decode of maxval-255 input is
+zero-copy (a borrowed slice — no allocation), so it reports memcpy-class numbers;
+TGA decode uses memcpy + a batch BGR↔RGB swizzle for 24/32-bit uncompressed
+images, and the `simd` feature accelerates that swizzle via
+[garb](https://lib.rs/crates/garb) on the TGA and QOI encode paths.
 
-| | PPM | TGA | BMP | Farbfeld | QOI | HDR |
-|---|---|---|---|---|---|---|
-| **Decode** | 1327 GiB/s | 4.85 GiB/s | 4.66 GiB/s | 3.04 GiB/s | 1.32 GiB/s | 1.05 GiB/s |
-| **Encode** | 10.5 GiB/s | 5.88 GiB/s | 1.23 GiB/s | 1.50 GiB/s | 870 MiB/s | 361 MiB/s |
+```bash
+git clone https://github.com/imazen/zenbitmaps && cd zenbitmaps
+cargo bench --bench codecs --all-features     # build WITHOUT -C target-cpu=native
+```
 
-PPM decode is zero-copy (returns a borrowed slice — no allocation). TGA decode uses memcpy + batch BGR swizzle for 24/32-bit uncompressed images. The `simd` feature accelerates BGR↔RGB swizzle via [garb](https://lib.rs/crates/garb) for TGA and QOI encode paths.
-
-Run: `cargo bench --bench codecs --all-features`
+Methodology, environment, and per-machine reproduction:
+[benchmarks/README.md](https://github.com/imazen/zenbitmaps/blob/main/benchmarks/README.md).
+<!-- crates.io:skip-end -->
 
 ## Credits
 
 - PNM: draws from [zune-ppm](https://github.com/etemesi254/zune-image) by Caleb Etemesi (MIT/Apache-2.0/Zlib)
 - BMP: forked from [zune-bmp](https://github.com/etemesi254/zune-image) 0.5.2 by Caleb Etemesi (MIT/Apache-2.0/Zlib)
 - Farbfeld: forked from [zune-farbfeld](https://github.com/etemesi254/zune-image) 0.5.2 by Caleb Etemesi (MIT/Apache-2.0/Zlib)
-- QOI: uses [rapid-qoi](https://github.com/zakarumych/rapid-qoi) by Zakarum (MIT/Apache-2.0)
+- QOI: vendored core from [rapid-qoi](https://github.com/zakarumych/rapid-qoi) by Zakarum (MIT/Apache-2.0)
 - TGA, HDR: from-scratch implementations, no external dependencies
 
 ## AI-Generated Code Notice
 
 Developed with Claude (Anthropic). Not all code manually reviewed. Review critical paths before production use.
 
+## License
+
+Licensed under either of [Apache License, Version 2.0](https://github.com/imazen/zenbitmaps/blob/main/LICENSE-APACHE) or [MIT license](https://github.com/imazen/zenbitmaps/blob/main/LICENSE-MIT) at your option.
+
 ## Image tech I maintain
 
 | | |
 |:--|:--|
-| State of the art codecs* | [zenjpeg] · [zenpng] · [zenwebp] · [zengif] · [zenavif] ([rav1d-safe] · [zenrav1e] · [zenavif-parse] · [zenavif-serialize]) · [zenjxl] ([jxl-encoder] · [zenjxl-decoder]) · [zentiff] · **zenbitmaps** · [heic] · [zenraw] · [zenpdf] · [ultrahdr] · [mozjpeg-rs] · [webpx] |
-| Compression | [zenflate] · [zenzop] |
-| Processing | [zenresize] · [zenfilters] · [zenquant] · [zenblend] |
-| Metrics | [zensim] · [fast-ssim2] · [butteraugli] · [resamplescope-rs] · [codec-eval] · [codec-corpus] |
-| Pixel types & color | [zenpixels] · [zenpixels-convert] · [linear-srgb] · [garb] |
-| Pipeline | [zenpipe] · [zencodec] · [zencodecs] · [zenlayout] · [zennode] |
-| ImageResizer | [ImageResizer] (C#) — 24M+ NuGet downloads across all packages |
-| [Imageflow][] | Image optimization engine (Rust) — [.NET][imageflow-dotnet] · [node][imageflow-node] · [go][imageflow-go] — 9M+ NuGet downloads across all packages |
-| [Imageflow Server][] | [The fast, safe image server](https://www.imazen.io/) (Rust+C#) — 552K+ NuGet downloads, deployed by Fortune 500s and major brands |
+| **Codecs** ¹ | [zenjpeg] · [zenpng] · [zenwebp] · [zengif] · [zenavif] · [zenjxl] · **zenbitmaps** · [heic] · [zentiff] · [zenpdf] · [zensvg] · [zenjp2] · [zenraw] · [ultrahdr] |
+| Codec internals | [zenjxl-decoder] · [jxl-encoder] · [zenrav1e] · [rav1d-safe] · [zenavif-parse] · [zenavif-serialize] |
+| Compression | [zenflate] · [zenzop] · [zenzstd] |
+| Processing | [zenresize] · [zenquant] · [zenblend] · [zenfilters] · [zensally] · [zentone] |
+| Pixels & color | [zenpixels] · [zenpixels-convert] · [linear-srgb] · [garb] |
+| Pipeline & framework | [zenpipe] · [zencodec] · [zencodecs] · [zenlayout] · [zennode] · [zenwasm] · [zentract] |
+| Metrics | [zensim] · [fast-ssim2] · [butteraugli] · [zenmetrics] · [resamplescope-rs] |
+| Pickers & ML | [zenanalyze] · [zenpredict] · [zenpicker] |
+| Products | [Imageflow] image engine ([.NET][imageflow-dotnet] · [Node][imageflow-node] · [Go][imageflow-go]) · [Imageflow Server] · [ImageResizer] (C#) |
 
-<sub>* as of 2026</sub>
+<sub>¹ pure-Rust, `#![forbid(unsafe_code)]` codecs, as of 2026</sub>
 
 ### General Rust awesomeness
 
-[archmage] · [magetypes] · [enough] · [whereat] · [zenbench] · [cargo-copter]
+[zenbench] · [archmage] · [magetypes] · [enough] · [whereat] · [cargo-copter]
 
-[And other projects](https://www.imazen.io/open-source) · [GitHub @imazen](https://github.com/imazen) · [GitHub @lilith](https://github.com/lilith) · [lib.rs/~lilith](https://lib.rs/~lilith) · [NuGet](https://www.nuget.org/profiles/imazen) (over 30 million downloads / 87 packages)
-
-## License
-
-MIT OR Apache-2.0
+[Open source](https://www.imazen.io/open-source) · [@imazen](https://github.com/imazen) · [@lilith](https://github.com/lilith) · [lib.rs/~lilith](https://lib.rs/~lilith)
 
 [zenjpeg]: https://github.com/imazen/zenjpeg
 [zenpng]: https://github.com/imazen/zenpng
@@ -449,28 +457,28 @@ MIT OR Apache-2.0
 [zengif]: https://github.com/imazen/zengif
 [zenavif]: https://github.com/imazen/zenavif
 [zenjxl]: https://github.com/imazen/zenjxl
+[heic]: https://github.com/imazen/heic
 [zentiff]: https://github.com/imazen/zentiff
-[heic]: https://github.com/imazen/heic-decoder-rs
-[zenraw]: https://github.com/imazen/zenraw
 [zenpdf]: https://github.com/imazen/zenpdf
+[zensvg]: https://github.com/imazen/zenextras
+[zenjp2]: https://github.com/imazen/zenextras
+[zenraw]: https://github.com/imazen/zenraw
 [ultrahdr]: https://github.com/imazen/ultrahdr
-[jxl-encoder]: https://github.com/imazen/jxl-encoder
 [zenjxl-decoder]: https://github.com/imazen/zenjxl-decoder
-[rav1d-safe]: https://github.com/imazen/rav1d-safe
+[jxl-encoder]: https://github.com/imazen/jxl-encoder
 [zenrav1e]: https://github.com/imazen/zenrav1e
-[mozjpeg-rs]: https://github.com/imazen/mozjpeg-rs
+[rav1d-safe]: https://github.com/imazen/rav1d-safe
 [zenavif-parse]: https://github.com/imazen/zenavif-parse
 [zenavif-serialize]: https://github.com/imazen/zenavif-serialize
-[webpx]: https://github.com/imazen/webpx
 [zenflate]: https://github.com/imazen/zenflate
 [zenzop]: https://github.com/imazen/zenzop
+[zenzstd]: https://github.com/imazen/zenzstd
 [zenresize]: https://github.com/imazen/zenresize
-[zenfilters]: https://github.com/imazen/zenfilters
 [zenquant]: https://github.com/imazen/zenquant
 [zenblend]: https://github.com/imazen/zenblend
-[zensim]: https://github.com/imazen/zensim
-[fast-ssim2]: https://github.com/imazen/fast-ssim2
-[butteraugli]: https://github.com/imazen/butteraugli
+[zenfilters]: https://github.com/imazen/zenfilters
+[zensally]: https://github.com/imazen/zensally
+[zentone]: https://github.com/imazen/zentone
 [zenpixels]: https://github.com/imazen/zenpixels
 [zenpixels-convert]: https://github.com/imazen/zenpixels
 [linear-srgb]: https://github.com/imazen/linear-srgb
@@ -480,18 +488,25 @@ MIT OR Apache-2.0
 [zencodecs]: https://github.com/imazen/zencodecs
 [zenlayout]: https://github.com/imazen/zenlayout
 [zennode]: https://github.com/imazen/zennode
-[Imageflow]: https://github.com/imazen/imageflow
-[Imageflow Server]: https://github.com/imazen/imageflow-server
-[imageflow-dotnet]: https://github.com/imazen/imageflow-dotnet
-[imageflow-node]: https://github.com/imazen/imageflow-node
-[imageflow-go]: https://github.com/imazen/imageflow-go
-[ImageResizer]: https://github.com/imazen/resizer
+[zenwasm]: https://github.com/imazen/zenwasm
+[zentract]: https://github.com/imazen/zentract
+[zensim]: https://github.com/imazen/zensim
+[fast-ssim2]: https://github.com/imazen/fast-ssim2
+[butteraugli]: https://github.com/imazen/butteraugli
+[zenmetrics]: https://github.com/imazen/zenmetrics
+[resamplescope-rs]: https://github.com/imazen/resamplescope-rs
+[zenanalyze]: https://github.com/imazen/zenanalyze
+[zenpredict]: https://github.com/imazen/zenanalyze
+[zenpicker]: https://github.com/imazen/zenanalyze
+[zenbench]: https://github.com/imazen/zenbench
 [archmage]: https://github.com/imazen/archmage
 [magetypes]: https://github.com/imazen/archmage
 [enough]: https://github.com/imazen/enough
 [whereat]: https://github.com/lilith/whereat
-[zenbench]: https://github.com/imazen/zenbench
 [cargo-copter]: https://github.com/imazen/cargo-copter
-[resamplescope-rs]: https://github.com/imazen/resamplescope-rs
-[codec-eval]: https://github.com/imazen/codec-eval
-[codec-corpus]: https://github.com/imazen/codec-corpus
+[Imageflow]: https://github.com/imazen/imageflow
+[Imageflow Server]: https://github.com/imazen/imageflow-dotnet-server
+[ImageResizer]: https://github.com/imazen/resizer
+[imageflow-dotnet]: https://github.com/imazen/imageflow-dotnet
+[imageflow-node]: https://github.com/imazen/imageflow-node
+[imageflow-go]: https://github.com/imazen/imageflow-go
