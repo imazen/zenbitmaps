@@ -16,6 +16,10 @@ All notable changes to this project will be documented in this file.
 
 ### Dependency compatibility
 
+- Frozen guide source admits stable archmage 0.9.31 without changing runtime
+  source or its existing dependency floor. Qualification uses the zencodec
+  standalone guide graph; this does not qualify the historical root lock.
+
 - The optional-control root now uses core `feb09f9f`, paired pixels `283655c5`
   and PNG `7b6d1436`. Native PNG tests share the core family, removing the old
   split without changing its layout assertion. The portable root passed 26
