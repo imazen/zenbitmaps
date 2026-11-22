@@ -8,7 +8,7 @@ publish = false
 
 [dependencies]
 coz = "0.1.3"
-enough = "0.4.4"
+enough = "0.4.5"
 zenbitmaps = { path = "../..", features = ["all"] }
 
 [profile.release]
