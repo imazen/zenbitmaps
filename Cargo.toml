@@ -36,11 +36,11 @@ zenpixels = { version = ">=0.2.13, <0.4.0", default-features = false, features =
 # than for any entropy-coded codec.
 zenpixels-convert = { version = ">=0.2.13, <0.4.0", default-features = false, optional = true }
 # SIMD acceleration
-archmage = { version = "0.9.32", default-features = false, optional = true }
+archmage = { version = "0.9.33", default-features = false, optional = true }
 garb = { version = "0.2.8", default-features = false, optional = true }
 
 [dev-dependencies]
-archmage = { version = "0.9.32", features = ["std", "testable_dispatch"] }
+archmage = { version = "0.9.33", features = ["std", "testable_dispatch"] }
 zenutils-fuzz = "0.1.0"
 zenbench = "0.1.11"
 # zencodec conformance harness. Provides check_decode_truncation_series
@@ -53,7 +53,7 @@ zenbench = "0.1.11"
 zencodec-testkit = ">=0.2.0, <0.4.0"
 # Drivers for the incremental (sans-I/O) path (benches + tests); unpublished,
 # so it comes from the zencodec repo at the same commit the patch below pins.
-zencodec-io = { git = "https://github.com/imazen/zencodec", rev = "1816b4d082234c04c3805411b437b8396040f522", features = ["std"] }
+zencodec-io = { git = "https://github.com/imazen/zencodec", rev = "119f31336e3d9a32aa7d78290cfc17035b78f050", features = ["std"] }
 # Real-photo benchmark inputs (benches/qoi_photos.rs): decode the corpus
 # PNGs and resample them to each benchmarked size with our own crates.
 zenpng = ">=0.2.0, <0.4.0"
@@ -125,18 +125,18 @@ required-features = ["simd"]
 # zencodec/zencodec-testkit before merge.
 [patch.crates-io]
 # PNG strip compression requires this tested source; dependency patches do not propagate.
-zenflate = { git = "https://github.com/imazen/zenflate", rev = "f6c96cc68e6ce49473943dba1ff1159bfad7a74d" }
-zencodec-io = { git = "https://github.com/imazen/zencodec", rev = "1816b4d082234c04c3805411b437b8396040f522" }
-zencodec-coroutine = { git = "https://github.com/imazen/zencodec", rev = "1816b4d082234c04c3805411b437b8396040f522" }
-zenmeta = { git = "https://github.com/imazen/zencodec", rev = "1816b4d082234c04c3805411b437b8396040f522" }
-zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "fa836abf72afe9826e866dc25712b7c800323962" }
-zenpixels-convert = { git = "https://github.com/imazen/zenpixels", rev = "fa836abf72afe9826e866dc25712b7c800323962" }
+zenflate = { git = "https://github.com/imazen/zenflate", rev = "7270e38faca9cdbae793938fa229d40ac4fe4c39" }
+zencodec-io = { git = "https://github.com/imazen/zencodec", rev = "119f31336e3d9a32aa7d78290cfc17035b78f050" }
+zencodec-coroutine = { git = "https://github.com/imazen/zencodec", rev = "119f31336e3d9a32aa7d78290cfc17035b78f050" }
+zenmeta = { git = "https://github.com/imazen/zencodec", rev = "119f31336e3d9a32aa7d78290cfc17035b78f050" }
+zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "7badb1478ec27888a51a2f1a403630a1560aa7a1" }
+zenpixels-convert = { git = "https://github.com/imazen/zenpixels", rev = "7badb1478ec27888a51a2f1a403630a1560aa7a1" }
 
-zenpng = { git = "https://github.com/imazen/zenpng", rev = "72abb2980eba56b2508c2a5ecaaba4aaaac6929c" }
+zenpng = { git = "https://github.com/imazen/zenpng", rev = "daab17d5f9e89a13381f1b0bd3a53a3c3deb7458" }
 # zencodec's Pulse operation controls (zencodec 0.2, ideal-api 79676215) are
 # unpublished: pin the interface crate, zencodec-io and the testkit to the same
 # zencodec commit so one zencodec resolves. Drop these when zencodec and the
 # testkit publish that API.
-zencodec = { git = "https://github.com/imazen/zencodec", rev = "1816b4d082234c04c3805411b437b8396040f522" }
-zencodec-testkit = { git = "https://github.com/imazen/zencodec", rev = "1816b4d082234c04c3805411b437b8396040f522" }
+zencodec = { git = "https://github.com/imazen/zencodec", rev = "119f31336e3d9a32aa7d78290cfc17035b78f050" }
+zencodec-testkit = { git = "https://github.com/imazen/zencodec", rev = "119f31336e3d9a32aa7d78290cfc17035b78f050" }
 # PNG test inputs use the same current core family.

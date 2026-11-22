@@ -46,6 +46,8 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- Upgrade `archmage` requirement to `0.9.33` and advance the `zenflate` (`7270e38f`), `zenpixels` (`7badb147`), `zencodec` (`119f3133`), and `zenpng` (`daab17d5`) patch pins in root and fuzz manifests.
+
 - Update dependency floors (`enough` 0.4.5, `zenbench` 0.1.11, `zenutils-apidoc` 0.1.1) and advance the `zenflate` patch pin to `f6c96cc6` (`zenflate` 0.4.1).
 
 - Accept the archmage and magetypes 0.9.31 stable release.
