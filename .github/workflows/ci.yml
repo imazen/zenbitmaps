@@ -104,7 +104,7 @@ jobs:
       - name: Test (i686)
         env:
           CODEC_CORPUS_CACHE: /codec-corpus
-          CROSS_CONTAINER_OPTS: --volume ${{ github.workspace }}/.corpus-cache:/codec-corpus
+          CROSS_CONTAINER_OPTS: --security-opt seccomp=unconfined --volume ${{ github.workspace }}/.corpus-cache:/codec-corpus
         run: cross test --target i686-unknown-linux-gnu --features all,inventory
 
   wasm:
