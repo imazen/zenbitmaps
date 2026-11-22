@@ -59,6 +59,11 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- BMP Strict-mode image data size check uses overflow-checked arithmetic (`checked_mul` / `checked_add`) so huge dimensions return `BitmapError::InvalidHeader` instead of panicking or wrapping on 32-bit and 64-bit targets (#27).
+- BMP OS/2 (`ihsize < 36`) palette size calculation now assigns and uses the parsed `hsize` / `ihsize` before computing palette entry count, fixing short-palette OS/2 BMPs and 16-byte header palette entry sizing (#25).
+- `zencodec` `decode()` for BMP and QOI (plus QOI `output_info`, streaming, and incremental decode paths) now preserves BMP `Resolution` (pixels per meter) and QOI `cicp` / transfer descriptor (`Srgb` vs `Linear`) matching `probe()` without altering decoded pixel bytes (#28).
+- CI `i686` cross job now passes `--security-opt seccomp=unconfined` in `CROSS_CONTAINER_OPTS` for Rust 1.100 `clone3` compatibility.
+
 - Under zencodec's refusing default `Encoder::begin`, TGA's row path refused
   `begin`; TGA now checks the declaration and reports `AT_FINISH`. BMP gains a row
   path whose `finish` runs the one-shot encode on the pushed rows (byte-identical,

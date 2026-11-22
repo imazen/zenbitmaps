@@ -452,29 +452,7 @@ impl<'a> zencodec::decode::DecodeJob<'a> for BmpDecodeJob {
         // Metadata only — do not reject on the pixel-count cap.
         let header = crate::bmp::decode::parse_bmp_header(data, u64::MAX)
             .map_err(zencodec::CodecError::of)?;
-        let has_alpha = header.has_alpha;
-        let channel_count: u8 = match header.layout {
-            crate::PixelLayout::Gray8 => 1,
-            crate::PixelLayout::Rgb8 => 3,
-            crate::PixelLayout::Rgba8 | crate::PixelLayout::Bgra8 => 4,
-            crate::PixelLayout::Rgba16 if has_alpha => 4,
-            _ => 3, // BMP decoded output is at least RGB
-        };
-        let mut info = ImageInfo::new(header.width, header.height, ImageFormat::Bmp)
-            .with_alpha(has_alpha)
-            .with_bit_depth(header.bpp as u8)
-            .with_channel_count(channel_count)
-            .with_cicp(zencodec::Cicp::SRGB)
-            .with_source_encoding_details(BitmapSourceEncoding);
-        // BMP stores resolution as pixels-per-meter
-        if header.x_pels_per_meter > 0 || header.y_pels_per_meter > 0 {
-            info = info.with_resolution(zencodec::Resolution {
-                x: header.x_pels_per_meter as f64,
-                y: header.y_pels_per_meter as f64,
-                unit: zencodec::ResolutionUnit::Meter,
-            });
-        }
-        Ok(info)
+        Ok(bmp_header_to_image_info(&header))
     }
 
     fn output_info(&self, data: &[u8]) -> Result<OutputInfo, Self::Error> {
@@ -599,13 +577,39 @@ impl BmpDecoder<'_> {
     }
 }
 
+fn bmp_header_to_image_info(header: &crate::bmp::decode::BmpHeader) -> ImageInfo {
+    let has_alpha = header.has_alpha;
+    let channel_count: u8 = match header.layout {
+        crate::PixelLayout::Gray8 => 1,
+        crate::PixelLayout::Rgb8 => 3,
+        crate::PixelLayout::Rgba8 | crate::PixelLayout::Bgra8 => 4,
+        crate::PixelLayout::Rgba16 if has_alpha => 4,
+        _ => 3, // BMP decoded output is at least RGB
+    };
+    let mut info = ImageInfo::new(header.width, header.height, ImageFormat::Bmp)
+        .with_alpha(has_alpha)
+        .with_bit_depth(header.bpp as u8)
+        .with_channel_count(channel_count)
+        .with_cicp(zencodec::Cicp::SRGB)
+        .with_source_encoding_details(BitmapSourceEncoding);
+    // BMP stores resolution as pixels-per-meter
+    if header.x_pels_per_meter > 0 || header.y_pels_per_meter > 0 {
+        info = info.with_resolution(zencodec::Resolution {
+            x: header.x_pels_per_meter as f64,
+            y: header.y_pels_per_meter as f64,
+            unit: zencodec::ResolutionUnit::Meter,
+        });
+    }
+    info
+}
+
 impl zencodec::decode::Decode for BmpDecoder<'_> {
     type Error = At<zencodec::CodecError>;
 
     fn decode(self) -> Result<DecodeOutput, Self::Error> {
         let limits = self.effective_limits();
         let stop: &dyn Stop = &self.pulse;
-        let decoded = crate::bmp::decode_with_permissiveness_and_alloc_pref(
+        let (decoded, header) = crate::bmp::decode_with_header_and_alloc_pref(
             &self.data,
             limits,
             self.permissiveness,
@@ -613,7 +617,10 @@ impl zencodec::decode::Decode for BmpDecoder<'_> {
             stop,
         )
         .map_err(zencodec::CodecError::of)?;
-        decode_output_from_internal(&decoded, ImageFormat::Bmp).map_err(zencodec::CodecError::of)
+        let info = bmp_header_to_image_info(&header);
+        let descriptor = layout_to_descriptor(decoded.layout);
+        decode_output_with_info_and_descriptor(&decoded, info, descriptor)
+            .map_err(zencodec::CodecError::of)
     }
 }
 

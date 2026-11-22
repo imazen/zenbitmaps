@@ -436,6 +436,16 @@ pub(crate) fn job_inventory(
     Ok(inv)
 }
 
+#[cfg(any(feature = "bmp", feature = "qoi"))]
+pub(crate) fn decode_output_with_info_and_descriptor(
+    decoded: &crate::decode::DecodeOutput<'_>,
+    info: ImageInfo,
+    descriptor: PixelDescriptor,
+) -> crate::Result<DecodeOutput> {
+    let pixels = layout_to_pixel_buffer(decoded)?.with_descriptor(descriptor);
+    Ok(DecodeOutput::new(pixels, info).with_source_encoding_details(BitmapSourceEncoding))
+}
+
 pub(crate) fn decode_output_from_internal(
     decoded: &crate::decode::DecodeOutput<'_>,
     format: ImageFormat,
@@ -1766,6 +1776,179 @@ mod tests {
             descs.contains(&PixelDescriptor::GRAY8_SRGB),
             "BMP_DECODE_DESCRIPTORS should contain GRAY8_SRGB"
         );
+    }
+
+    #[cfg(feature = "bmp")]
+    #[test]
+    fn bmp_decode_preserves_resolution_and_srgb_descriptor() {
+        use zencodec::decode::{Decode, DecodeJob, DecoderConfig};
+        use zencodec::encode::EncoderConfig;
+
+        let make_bmp = |x_ppm: u32, y_ppm: u32, rgb_bytes: [u8; 6]| -> Vec<u8> {
+            let mut buf = Vec::new();
+            buf.extend_from_slice(b"BM");
+            buf.extend_from_slice(&62u32.to_le_bytes()); // 14 + 40 + 8
+            buf.extend_from_slice(&[0u8; 4]);
+            buf.extend_from_slice(&54u32.to_le_bytes());
+            buf.extend_from_slice(&40u32.to_le_bytes());
+            buf.extend_from_slice(&2i32.to_le_bytes()); // width = 2
+            buf.extend_from_slice(&1i32.to_le_bytes()); // height = 1
+            buf.extend_from_slice(&1u16.to_le_bytes());
+            buf.extend_from_slice(&24u16.to_le_bytes());
+            buf.extend_from_slice(&0u32.to_le_bytes()); // BI_RGB
+            buf.extend_from_slice(&8u32.to_le_bytes());
+            buf.extend_from_slice(&x_ppm.to_le_bytes());
+            buf.extend_from_slice(&y_ppm.to_le_bytes());
+            buf.extend_from_slice(&0u32.to_le_bytes());
+            buf.extend_from_slice(&0u32.to_le_bytes());
+            // BGR row (2 pixels = 6 bytes + 2 pad)
+            buf.extend_from_slice(&[
+                rgb_bytes[2],
+                rgb_bytes[1],
+                rgb_bytes[0],
+                rgb_bytes[5],
+                rgb_bytes[4],
+                rgb_bytes[3],
+                0,
+                0,
+            ]);
+            buf
+        };
+
+        let expected_pixels = [10u8, 20, 30, 40, 50, 60];
+        let bmp = make_bmp(2835, 3780, expected_pixels);
+        let probed = BmpDecoderConfig::new().job().probe(&bmp).unwrap();
+        let out_info = BmpDecoderConfig::new().job().output_info(&bmp).unwrap();
+        let decoded = BmpDecoderConfig::new()
+            .job()
+            .decoder(Cow::Borrowed(&bmp), &[])
+            .unwrap()
+            .decode()
+            .unwrap();
+
+        assert_eq!(decoded.info(), &probed);
+        assert_eq!(
+            decoded.info().resolution,
+            Some(zencodec::Resolution {
+                x: 2835.0,
+                y: 3780.0,
+                unit: zencodec::ResolutionUnit::Meter,
+            })
+        );
+        assert_eq!(decoded.info().source_color.cicp, Some(zencodec::Cicp::SRGB));
+        assert_eq!(decoded.descriptor(), PixelDescriptor::RGB8_SRGB);
+        assert_eq!(decoded.descriptor(), out_info.native_format);
+        assert_eq!(
+            decoded.pixels().contiguous_bytes().as_ref(),
+            &expected_pixels
+        );
+        #[cfg(feature = "qoi")]
+        assert!(QoiEncoderConfig::supported_descriptors().contains(&decoded.descriptor()));
+
+        // Zero resolution remains None on both probe() and decode().
+        let bmp_no_res = make_bmp(0, 0, expected_pixels);
+        let probed_no_res = BmpDecoderConfig::new().job().probe(&bmp_no_res).unwrap();
+        let decoded_no_res = BmpDecoderConfig::new()
+            .job()
+            .decoder(Cow::Borrowed(&bmp_no_res), &[])
+            .unwrap()
+            .decode()
+            .unwrap();
+        assert_eq!(decoded_no_res.info(), &probed_no_res);
+        assert_eq!(decoded_no_res.info().resolution, None);
+    }
+
+    #[cfg(feature = "qoi")]
+    #[test]
+    fn qoi_decode_preserves_cicp_and_transfer_descriptor() {
+        use zencodec::decode::{
+            Decode, DecodeJob, DecoderConfig, IncrementalDecode, StreamingDecode,
+        };
+        use zencodec::encode::EncoderConfig;
+        use zenpixels::TransferFunction;
+
+        for (channels, expected_pixels) in [
+            (3usize, vec![10u8, 20, 30, 40, 50, 60]),
+            (4usize, vec![10u8, 20, 30, 200, 40, 50, 60, 128]),
+        ] {
+            let layout = if channels == 4 {
+                crate::PixelLayout::Rgba8
+            } else {
+                crate::PixelLayout::Rgb8
+            };
+            let base_qoi =
+                crate::encode_qoi(&expected_pixels, 2, 1, layout, enough::Unstoppable).unwrap();
+
+            for (colorspace, expected_cicp, expected_tf) in [
+                (0u8, zencodec::Cicp::SRGB, TransferFunction::Srgb),
+                (
+                    1u8,
+                    zencodec::Cicp::new(1, 8, 0, true),
+                    TransferFunction::Linear,
+                ),
+            ] {
+                let mut qoi = base_qoi.clone();
+                qoi[13] = colorspace;
+
+                let expected_desc = match (channels, colorspace) {
+                    (3, 0) => PixelDescriptor::RGB8_SRGB,
+                    (4, 0) => PixelDescriptor::RGBA8_SRGB,
+                    (3, 1) => PixelDescriptor::RGB8_SRGB.with_transfer(TransferFunction::Linear),
+                    (4, 1) => PixelDescriptor::RGBA8_SRGB.with_transfer(TransferFunction::Linear),
+                    _ => unreachable!(),
+                };
+
+                let probed = QoiDecoderConfig::new().job().probe(&qoi).unwrap();
+                assert_eq!(probed.source_color.cicp, Some(expected_cicp));
+                assert_eq!(probed.transfer_function(), expected_tf);
+
+                let out_info = QoiDecoderConfig::new().job().output_info(&qoi).unwrap();
+                assert_eq!(out_info.native_format, expected_desc);
+
+                let decoded = QoiDecoderConfig::new()
+                    .job()
+                    .decoder(Cow::Borrowed(&qoi), &[])
+                    .unwrap()
+                    .decode()
+                    .unwrap();
+                assert_eq!(decoded.info(), &probed);
+                assert_eq!(decoded.descriptor(), expected_desc);
+                assert_eq!(decoded.descriptor().transfer(), expected_tf);
+                assert_eq!(
+                    decoded.pixels().contiguous_bytes().as_ref(),
+                    &expected_pixels
+                );
+                if colorspace == 0 {
+                    assert!(
+                        QoiEncoderConfig::supported_descriptors().contains(&decoded.descriptor())
+                    );
+                }
+
+                // Streaming decode matches probe() and descriptor.
+                let mut stream = QoiDecoderConfig::new()
+                    .job()
+                    .streaming_decoder(Cow::Borrowed(&qoi), &[])
+                    .unwrap();
+                assert_eq!(stream.info(), &probed);
+                let (y, batch) = stream.next_batch().unwrap().unwrap();
+                assert_eq!(y, 0);
+                assert_eq!(batch.descriptor(), expected_desc);
+                assert_eq!(batch.contiguous_bytes().as_ref(), &expected_pixels);
+                assert!(stream.next_batch().unwrap().is_none());
+
+                // Incremental decode matches probe() and descriptor.
+                let mut inc = QoiDecoderConfig::new()
+                    .job()
+                    .into_incremental_decoder(&[])
+                    .unwrap();
+                let mut sink = zencodec_io::CollectSink::new();
+                zencodec_io::drive_from_slice(&mut inc, &qoi, &mut sink, None, qoi.len()).unwrap();
+                assert_eq!(inc.info(), Some(&probed));
+                assert_eq!(inc.output_descriptor(), Some(expected_desc));
+                assert_eq!(sink.descriptor(), Some(expected_desc));
+                assert_eq!(sink.bytes(), &expected_pixels);
+            }
+        }
     }
 
     // ── HDR zencodec trait tests ───────────────────────────────────────

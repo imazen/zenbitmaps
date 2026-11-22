@@ -446,22 +446,31 @@ fn bmp_os2_palette_follows_the_decoder() {
     let t = find(&inv, "colour-table").unwrap();
     assert_eq!(
         (t.range(), t.disposition()),
-        (26..26 + 768, Disposition::Structure),
+        (26..38, Disposition::Structure),
         "{inv}"
     );
-    assert_eq!(find(&inv, "pixel-array").unwrap().range().start, 794);
-    assert!(is_consumed_at(&inv, 56));
-    assert!(byte_matters(cfg(), &v, 56));
+    assert_eq!(find(&inv, "pixel-array").unwrap().range().start, 38);
+    assert!(is_consumed_at(&inv, 30));
+    assert!(byte_matters(cfg(), &v, 30));
+    assert!(is_consumed_at(&inv, 38));
+    assert!(byte_matters(cfg(), &v, 38));
+    assert!(!is_consumed_at(&inv, 56));
+    assert!(!byte_matters(cfg(), &v, 56));
 }
 
 #[test]
 fn bmp_16_byte_header_palette_has_four_byte_entries() {
     let mut v = bmp_head(16, 4, 1, 8, 0, 0, 100);
-    v.resize(30 + 1024 + 8, 0x22);
+    v.resize(100 + 8, 0x22);
     let cfg = BmpDecoderConfig::new;
     let inv = inv_of(cfg(), &v);
     let t = find(&inv, "colour-table").unwrap();
-    assert_eq!(t.range(), 30..30 + 1024, "{inv}");
+    assert_eq!(t.range(), 30..30 + 68, "{inv}");
+    let mut full = bmp_head(16, 4, 1, 8, 0, 0, 30 + 1024);
+    full.resize(30 + 1024 + 8, 0x22);
+    let full_inv = inv_of(cfg(), &full);
+    let full_t = find(&full_inv, "colour-table").unwrap();
+    assert_eq!(full_t.range(), 30..30 + 1024, "{full_inv}");
 }
 
 // ── finding 7: paletted + BITFIELDS ──────────────────────────────────

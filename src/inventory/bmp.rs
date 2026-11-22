@@ -63,16 +63,7 @@ pub(crate) fn walk(
         return Ok(inv);
     }
     let strict = perm == BmpPermissiveness::Strict;
-    // The decoder's Strict-mode size check multiplies without overflow checks and
-    // panics (debug) or wraps (release) on absurd dimensions; report such a file
-    // as rejected instead of running that code.
-    let trace = if strict && strict_check_overflows(data) {
-        Err(whereat::at!(crate::error::BitmapError::InvalidData(
-            "Strict-mode image size check overflows (the decoder panics in debug builds)".into()
-        )))
-    } else {
-        header_trace(data, perm)
-    };
+    let trace = header_trace(data, perm);
     let reject: Option<String> = trace.as_ref().err().map(|e| e.error().to_string());
     let reject_detail = reject
         .as_ref()
@@ -252,7 +243,7 @@ pub(crate) fn walk(
         let has_res = xppm > 0 || yppm > 0;
         fields.push(Field {
             detail: Some(if has_res {
-                "reported by probe() only; the decode() output does not carry it".into()
+                "pixels per meter, reported as Meter resolution by probe() and decode()".into()
             } else {
                 "both densities are zero, so none is reported (range-checked in Strict mode)".into()
             }),
@@ -417,11 +408,6 @@ pub(crate) fn walk(
                 if ihsize == 40 && bitfields {
                     detail.push_str(
                         "; the same bytes are first read as the bitfield masks, which an image of 8 bpp or less ignores",
-                    );
-                }
-                if ihsize == 12 {
-                    detail.push_str(
-                        "; OS/2 files: the decoder counts 256 entries whatever the file declares",
                     );
                 }
                 inv.push(
@@ -722,28 +708,6 @@ pub(crate) fn walk(
     }
     let _ = (trailer, bf_size);
     Ok(inv)
-}
-
-/// Whether `decode_headers` would overflow in its Strict-mode image-size check
-/// (`row_bytes * height`, unchecked in the decoder).
-fn strict_check_overflows(data: &[u8]) -> bool {
-    let Some(ihsize) = u32_le(data, 14) else {
-        return false;
-    };
-    if ihsize <= 16 || !KNOWN_HEADER_SIZES.contains(&ihsize) {
-        return false;
-    }
-    let (Some(w), Some(h), Some(bpp)) = (u32_le(data, 18), u32_le(data, 22), u16_le(data, 28))
-    else {
-        return false;
-    };
-    let height = (h as i32).unsigned_abs() as usize;
-    (w as usize)
-        .checked_mul(usize::from(bpp))
-        .map(|v| v.div_ceil(32))
-        .and_then(|v| v.checked_mul(4))
-        .and_then(|row| row.checked_mul(height))
-        .is_none()
 }
 
 // ── RLE dry run ──────────────────────────────────────────────────────

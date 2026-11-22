@@ -246,6 +246,7 @@ impl<'a> Cursor<'a> {
 
 // ── Parsed BMP header info ──────────────────────────────────────────
 
+#[derive(Debug)]
 pub(crate) struct BmpHeader {
     pub width: u32,
     pub height: u32,
@@ -284,48 +285,7 @@ pub(crate) fn parse_bmp_header(data: &[u8], max_pixels: u64) -> crate::Result<Bm
         AllocPref::CodecDefault,
     );
     dec.decode_headers()?;
-
-    let layout = match dec.pix_fmt {
-        BmpPixelFormat::Rgba => PixelLayout::Rgba8,
-        BmpPixelFormat::Rgba16 => PixelLayout::Rgba16,
-        BmpPixelFormat::Rgb | BmpPixelFormat::Pal8 => PixelLayout::Rgb8,
-        BmpPixelFormat::Gray8 => PixelLayout::Gray8,
-        BmpPixelFormat::None => {
-            return Err(at!(BitmapError::UnsupportedVariant(
-                UnsupportedKind::Feature,
-                "unsupported BMP pixel format".into(),
-            )));
-        }
-    };
-
-    // Extract color table for indexed formats
-    let color_table = if dec.pix_fmt == BmpPixelFormat::Pal8 && dec.palette_numbers > 0 {
-        let mut table = alloc::vec::Vec::with_capacity(dec.palette_numbers);
-        for i in 0..dec.palette_numbers {
-            let e = &dec.palette[i];
-            table.push([e.blue, e.green, e.red, e.alpha]);
-        }
-        Some(table)
-    } else {
-        None
-    };
-
-    let has_alpha = match dec.pix_fmt {
-        BmpPixelFormat::Rgba => true,
-        BmpPixelFormat::Rgba16 => dec.rgb_bitfields[3] != 0,
-        _ => false,
-    };
-
-    Ok(BmpHeader {
-        width: dec.width as u32,
-        height: dec.height as u32,
-        layout,
-        has_alpha,
-        bpp: dec.depth,
-        x_pels_per_meter: dec.x_pels_per_meter,
-        y_pels_per_meter: dec.y_pels_per_meter,
-        color_table,
-    })
+    dec.to_header(true)
 }
 
 /// What the header parse established, for the inventory walker.
@@ -342,7 +302,7 @@ pub(crate) struct HeaderTrace {
 ///
 /// The inventory walker uses this as ground truth for the pixel start and the
 /// colour table, so the structural map follows the decoder even where its header
-/// parsing overreads (52/56/64-byte info headers) or miscounts (OS/2 palettes).
+/// parsing overreads (52/56/64-byte info headers).
 #[cfg(feature = "inventory")]
 pub(crate) fn header_trace(
     data: &[u8],
@@ -358,18 +318,18 @@ pub(crate) fn header_trace(
 
 // ── Full decode ─────────────────────────────────────────────────────
 
-/// Decode BMP pixel data (RGB/RGBA output).
+/// Decode BMP pixel data (RGB/RGBA output) along with its parsed header.
 ///
 /// `max_pixels` is the effective pixel-count ceiling (already resolved against
 /// the caller's [`crate::Limits`], defaulting to
 /// [`crate::limits::DEFAULT_MAX_PIXELS`]); pass `u64::MAX` to opt out.
-pub(crate) fn decode_bmp_pixels(
+pub(crate) fn decode_bmp_pixels_with_header(
     data: &[u8],
     permissiveness: BmpPermissiveness,
     max_pixels: u64,
     alloc_pref: AllocPref,
     stop: &dyn Stop,
-) -> crate::Result<(Vec<u8>, PixelLayout)> {
+) -> crate::Result<(Vec<u8>, BmpHeader)> {
     let mut dec = BmpDecoderState::new(data, permissiveness, max_pixels, alloc_pref);
     dec.decode_headers()?;
 
@@ -381,20 +341,8 @@ pub(crate) fn decode_bmp_pixels(
     stop.check().map_err(|r| at!(BitmapError::from(r)))?;
     dec.decode_into::<false>(&mut buf, stop)?;
 
-    let layout = match dec.pix_fmt {
-        BmpPixelFormat::Rgba => PixelLayout::Rgba8,
-        BmpPixelFormat::Rgba16 => PixelLayout::Rgba16,
-        BmpPixelFormat::Rgb | BmpPixelFormat::Pal8 => PixelLayout::Rgb8,
-        BmpPixelFormat::Gray8 => PixelLayout::Gray8,
-        BmpPixelFormat::None => {
-            return Err(at!(BitmapError::UnsupportedVariant(
-                UnsupportedKind::Feature,
-                "unsupported BMP pixel format".into(),
-            )));
-        }
-    };
-
-    Ok((buf, layout))
+    let header = dec.to_header(false)?;
+    Ok((buf, header))
 }
 
 /// Decode BMP pixel data in native byte order (BGR/BGRA).
@@ -510,6 +458,51 @@ impl<'a> BmpDecoderState<'a> {
         }
     }
 
+    fn to_header(&self, include_palette: bool) -> crate::Result<BmpHeader> {
+        let layout = match self.pix_fmt {
+            BmpPixelFormat::Rgba => PixelLayout::Rgba8,
+            BmpPixelFormat::Rgba16 => PixelLayout::Rgba16,
+            BmpPixelFormat::Rgb | BmpPixelFormat::Pal8 => PixelLayout::Rgb8,
+            BmpPixelFormat::Gray8 => PixelLayout::Gray8,
+            BmpPixelFormat::None => {
+                return Err(at!(BitmapError::UnsupportedVariant(
+                    UnsupportedKind::Feature,
+                    "unsupported BMP pixel format".into(),
+                )));
+            }
+        };
+
+        let color_table = if include_palette
+            && self.pix_fmt == BmpPixelFormat::Pal8
+            && self.palette_numbers > 0
+        {
+            let mut table = alloc::vec::Vec::with_capacity(self.palette_numbers);
+            for e in self.palette.iter().take(self.palette_numbers) {
+                table.push([e.blue, e.green, e.red, e.alpha]);
+            }
+            Some(table)
+        } else {
+            None
+        };
+
+        let has_alpha = match self.pix_fmt {
+            BmpPixelFormat::Rgba => true,
+            BmpPixelFormat::Rgba16 => self.rgb_bitfields[3] != 0,
+            _ => false,
+        };
+
+        Ok(BmpHeader {
+            width: self.width as u32,
+            height: self.height as u32,
+            layout,
+            has_alpha,
+            bpp: self.depth,
+            x_pels_per_meter: self.x_pels_per_meter,
+            y_pels_per_meter: self.y_pels_per_meter,
+            color_table,
+        })
+    }
+
     #[allow(unused_assignments)]
     fn decode_headers(&mut self) -> crate::Result<()> {
         if self.decoded_headers {
@@ -604,9 +597,19 @@ impl<'a> BmpDecoderState<'a> {
                         // Image data size should be 0 or match expected (for uncompressed)
                         if image_size_field != 0 && compression == BmpCompression::Rgb && width > 0
                         {
-                            let row_bytes = (width as usize * bpp as usize).div_ceil(32) * 4;
-                            let expected_size = row_bytes * (height as i32).unsigned_abs() as usize;
-                            if image_size_field as usize != expected_size {
+                            let abs_height = u64::from((height as i32).unsigned_abs());
+                            let expected_size = u64::from(width)
+                                .checked_mul(u64::from(bpp))
+                                .and_then(|bits| bits.checked_add(31))
+                                .map(|bits| bits / 32)
+                                .and_then(|dwords| dwords.checked_mul(4))
+                                .and_then(|row_bytes| row_bytes.checked_mul(abs_height))
+                                .ok_or_else(|| {
+                                    at!(BitmapError::InvalidHeader(alloc::format!(
+                                        "BMP image data size overflows for {width}x{abs_height} @ {bpp}bpp"
+                                    )))
+                                })?;
+                            if u64::from(image_size_field) != expected_size {
                                 return Err(at!(BitmapError::InvalidHeader(alloc::format!(
                                     "BMP image data size field ({image_size_field}) doesn't match expected ({expected_size})"
                                 ))));
@@ -768,7 +771,12 @@ impl<'a> BmpDecoderState<'a> {
             )));
         }
 
-        let p = self.hsize.wrapping_sub(self.ihsize).wrapping_sub(14);
+        self.comp = compression;
+        self.depth = bpp;
+        self.ihsize = ihsize;
+        self.hsize = hsize;
+
+        let p = self.hsize.saturating_sub(self.ihsize).saturating_sub(14);
 
         if self.pix_fmt == BmpPixelFormat::Pal8 {
             let max_colors = 1u32 << bpp;
@@ -789,7 +797,8 @@ impl<'a> BmpDecoderState<'a> {
                     colors = t as u32;
                 }
             } else {
-                colors = 256.min(p / 3);
+                let entry_size = if ihsize == 12 { 3 } else { 4 };
+                colors = max_colors.min(p / entry_size);
             }
 
             // Palette location
@@ -825,10 +834,6 @@ impl<'a> BmpDecoderState<'a> {
             self.palette_numbers = colors as usize;
         }
 
-        self.comp = compression;
-        self.depth = bpp;
-        self.ihsize = ihsize;
-        self.hsize = hsize;
         // Pixel data starts at the data offset (hsize), or after the palette
         // if the data offset is too small (malformed BMP with wrong bfOffBits).
         let pixel_data_start = (hsize as usize).max(self.bytes.pos);

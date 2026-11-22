@@ -48,9 +48,7 @@ pub(crate) fn walk(data: &[u8], control: &super::WalkControl<'_>) -> Res<Invento
             13..14,
             Disposition::Metadata(MetadataKind::Cicp),
         )
-        .with_detail(
-            "0 = sRGB, 1 = linear; reported as CICP by probe() only, the decode() output does not carry it",
-        ),
+        .with_detail("0 = sRGB, 1 = linear; reported as CICP and transfer by probe() and decode()"),
     )?;
     if !header_ok {
         malformed_rest(

@@ -468,6 +468,36 @@ pub struct QoiDecodeJob {
     policy: Option<DecodePolicy>,
 }
 
+fn qoi_cicp(is_linear: bool) -> zencodec::Cicp {
+    if is_linear {
+        zencodec::Cicp::new(1, 8, 0, true) // BT.709 primaries, Linear transfer
+    } else {
+        zencodec::Cicp::SRGB
+    }
+}
+
+fn qoi_descriptor(has_alpha: bool, is_linear: bool) -> PixelDescriptor {
+    let base = if has_alpha {
+        PixelDescriptor::RGBA8_SRGB
+    } else {
+        PixelDescriptor::RGB8_SRGB
+    };
+    if is_linear {
+        base.with_transfer(zenpixels::TransferFunction::Linear)
+    } else {
+        base
+    }
+}
+
+fn qoi_image_info(hdr: &crate::qoi::decode::QoiHeaderInfo) -> ImageInfo {
+    ImageInfo::new(hdr.width, hdr.height, ImageFormat::Qoi)
+        .with_alpha(hdr.has_alpha)
+        .with_bit_depth(8)
+        .with_channel_count(if hdr.has_alpha { 4 } else { 3 })
+        .with_cicp(qoi_cicp(hdr.is_linear))
+        .with_source_encoding_details(BitmapSourceEncoding)
+}
+
 impl<'a> zencodec::decode::DecodeJob<'a> for QoiDecodeJob {
     type Error = At<zencodec::CodecError>;
     type Dec = QoiDecoder<'a>;
@@ -493,28 +523,13 @@ impl<'a> zencodec::decode::DecodeJob<'a> for QoiDecodeJob {
 
     fn probe(&self, data: &[u8]) -> Result<ImageInfo, Self::Error> {
         let hdr = crate::qoi::decode::parse_header(data).map_err(zencodec::CodecError::of)?;
-        let cicp = if hdr.is_linear {
-            zencodec::Cicp::new(1, 8, 0, true) // BT.709 primaries, Linear transfer
-        } else {
-            zencodec::Cicp::SRGB
-        };
-        Ok(ImageInfo::new(hdr.width, hdr.height, ImageFormat::Qoi)
-            .with_alpha(hdr.has_alpha)
-            .with_bit_depth(8)
-            .with_channel_count(if hdr.has_alpha { 4 } else { 3 })
-            .with_cicp(cicp)
-            .with_source_encoding_details(BitmapSourceEncoding))
+        Ok(qoi_image_info(&hdr))
     }
 
     fn output_info(&self, data: &[u8]) -> Result<OutputInfo, Self::Error> {
         let hdr = crate::qoi::decode::parse_header(data).map_err(zencodec::CodecError::of)?;
-        let (width, height, has_alpha) = (hdr.width, hdr.height, hdr.has_alpha);
-        let desc = if has_alpha {
-            PixelDescriptor::RGBA8_SRGB
-        } else {
-            PixelDescriptor::RGB8_SRGB
-        };
-        Ok(OutputInfo::full_decode(width, height, desc).with_alpha(has_alpha))
+        let desc = qoi_descriptor(hdr.has_alpha, hdr.is_linear);
+        Ok(OutputInfo::full_decode(hdr.width, hdr.height, desc).with_alpha(hdr.has_alpha))
     }
 
     #[cfg(feature = "inventory")]
@@ -602,16 +617,8 @@ impl<'a> zencodec::decode::DecodeJob<'a> for QoiDecodeJob {
         )
         .map_err(zencodec::CodecError::of)?;
 
-        let descriptor = if has_alpha {
-            PixelDescriptor::RGBA8_SRGB
-        } else {
-            PixelDescriptor::RGB8_SRGB
-        };
-        let info = ImageInfo::new(width, height, ImageFormat::Qoi)
-            .with_alpha(has_alpha)
-            .with_bit_depth(8)
-            .with_channel_count(channels as u8)
-            .with_source_encoding_details(BitmapSourceEncoding);
+        let descriptor = qoi_descriptor(has_alpha, hdr_info.is_linear);
+        let info = qoi_image_info(&hdr_info);
 
         QoiStreamingDecoder::create(
             data, info, descriptor, width, height, has_alpha, row_bytes, self.pulse,
@@ -752,21 +759,10 @@ impl QoiIncrementalDecoder {
         )
         .map_err(|e| zencodec::decode::StepError::Codec(zencodec::CodecError::of(e)))?;
 
-        // Same labelling as the one-shot path (`layout_to_pixel_buffer`
-        // builds from typed `rgb` pixels, whose descriptor leaves the
-        // transfer unknown), so every decode path agrees on the descriptor.
-        let descriptor = if has_alpha {
-            PixelDescriptor::RGBA8
-        } else {
-            PixelDescriptor::RGB8
-        };
-        self.info = Some(
-            ImageInfo::new(width, height, ImageFormat::Qoi)
-                .with_alpha(has_alpha)
-                .with_bit_depth(8)
-                .with_channel_count(channels as u8)
-                .with_source_encoding_details(BitmapSourceEncoding),
-        );
+        // Same labelling as the one-shot path, carrying the QOI sRGB/Linear
+        // transfer, so every decode path agrees on the descriptor.
+        let descriptor = qoi_descriptor(has_alpha, hdr.is_linear);
+        self.info = Some(qoi_image_info(&hdr));
         self.width = width;
         self.height = height;
         self.has_alpha = has_alpha;
@@ -945,9 +941,17 @@ impl zencodec::decode::Decode for QoiDecoder<'_> {
     fn decode(self) -> Result<DecodeOutput, Self::Error> {
         let limits = self.effective_limits();
         let stop: &dyn Stop = &self.pulse;
-        let decoded = crate::qoi::decode_with_alloc_pref(&self.data, limits, self.alloc_pref, stop)
-            .map_err(zencodec::CodecError::of)?;
-        decode_output_from_internal(&decoded, ImageFormat::Qoi).map_err(zencodec::CodecError::of)
+        let (decoded, hdr) = crate::qoi::decode_with_header_and_alloc_pref(
+            &self.data,
+            limits,
+            self.alloc_pref,
+            stop,
+        )
+        .map_err(zencodec::CodecError::of)?;
+        let info = qoi_image_info(&hdr);
+        let descriptor = qoi_descriptor(hdr.has_alpha, hdr.is_linear);
+        decode_output_with_info_and_descriptor(&decoded, info, descriptor)
+            .map_err(zencodec::CodecError::of)
     }
 }
 
