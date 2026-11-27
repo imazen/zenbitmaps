@@ -31,7 +31,7 @@ fn inv_of<C: DecoderConfig>(cfg: C, data: &[u8]) -> Inventory {
 fn bmp_inv(data: &[u8], policy: Option<DecodePolicy>) -> Inventory {
     let job = BmpDecoderConfig::new().job();
     let job = match policy {
-        Some(p) => job.with_policy(p),
+        Some(p) => job.try_with_policy(p).unwrap(),
         None => job,
     };
     check(job.inventory(data).unwrap())
@@ -44,7 +44,7 @@ fn decode_with<C: DecoderConfig>(
 ) -> Result<Vec<u8>, String> {
     let job = cfg.job();
     let job = match policy {
-        Some(p) => job.with_policy(p),
+        Some(p) => job.try_with_policy(p).map_err(|e| e.to_string())?,
         None => job,
     };
     let out = job
@@ -52,7 +52,11 @@ fn decode_with<C: DecoderConfig>(
         .map_err(|e| e.to_string())?
         .decode()
         .map_err(|e| e.to_string())?;
-    Ok(out.pixels().contiguous_bytes().into_owned())
+    Ok(out
+        .pixels()
+        .to_contiguous_bytes()
+        .map_err(|e| e.to_string())?
+        .into_owned())
 }
 
 fn leaf_at(inv: &Inventory, at: u64) -> &Part {
@@ -392,7 +396,7 @@ fn rle_errors_are_malformed_outside_permissive() {
     let px = named(&inv, "pixel-array");
     assert_eq!(px.disposition(), Disposition::Malformed, "{inv}");
     assert!(px.detail().unwrap().contains("RLE position overrun"));
-    let perm = Some(DecodePolicy::permissive());
+    let perm = Some(DecodePolicy::none().with_allow_truncated(true));
     assert!(decode_with(BmpDecoderConfig::new(), perm, &v).is_ok());
     let inv = bmp_inv(&v, perm);
     assert_ne!(

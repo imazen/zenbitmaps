@@ -13,7 +13,7 @@ use zenbitmaps::{PixelLayout, QoiDecoderConfig, QoiEncoderConfig};
 use zencodec::decode::{Decode, DecodeJob, DecoderConfig, Event, Input, StepError};
 use zencodec::encode::{EncodeJob, Encoder, EncoderConfig};
 use zencodec_io::{CollectSink, DriveError, EncoderSink, drive_from_slice, pump_read_to_sink};
-use zenpixels::{PixelDescriptor, PixelSlice};
+use zenpixels::{PixelFormat, PixelView, formats};
 
 /// Deterministic images with runs that cross row boundaries, flat areas,
 /// noise and gradients: everything QOI's opcodes react to.
@@ -50,11 +50,11 @@ fn encode_oneshot(pixels: &[u8], w: u32, h: u32, channels: usize) -> Vec<u8> {
     zenbitmaps::encode_qoi(pixels, w, h, layout, Unstoppable).unwrap()
 }
 
-fn desc(channels: usize) -> PixelDescriptor {
+fn desc(channels: usize) -> &'static PixelFormat {
     if channels == 4 {
-        PixelDescriptor::RGBA8
+        &formats::RGBA8_SRGB
     } else {
-        PixelDescriptor::RGB8
+        &formats::RGB8_SRGB
     }
 }
 
@@ -89,7 +89,7 @@ fn streaming_encoder_is_byte_identical_to_one_shot() {
             while y < h {
                 let rows = (h - y).min(strip);
                 let start = y as usize * stride;
-                let s = PixelSlice::new(
+                let s = PixelView::new(
                     &pixels[start..start + rows as usize * stride],
                     w,
                     rows,
@@ -109,7 +109,7 @@ fn streaming_encoder_is_byte_identical_to_one_shot() {
             .job()
             .encoder()
             .unwrap()
-            .encode(PixelSlice::new(&pixels, w, h, stride, desc(ch)).unwrap())
+            .encode(PixelView::new(&pixels, w, h, stride, desc(ch)).unwrap())
             .unwrap()
             .into_vec();
         let (_, _, och, opix) = decode_oneshot(&one);
@@ -138,7 +138,7 @@ fn streaming_encoder_swizzles_bgra() {
     }
     let expected = encode_oneshot(&rgba, w, h, 4);
     let mut enc = QoiEncoderConfig::new().job().encoder().unwrap();
-    let s = PixelSlice::new(&bgra, w, h, w as usize * 4, PixelDescriptor::BGRA8_SRGB).unwrap();
+    let s = PixelView::new(&bgra, w, h, w as usize * 4, &formats::BGRA8_SRGB).unwrap();
     enc.push_rows(s).unwrap();
     assert_eq!(enc.finish().unwrap().into_vec(), expected);
 }
@@ -166,7 +166,7 @@ fn incremental_decoder_matches_one_shot_at_every_chunk_size() {
             let (info, stats) = drive_from_slice(&mut *dec, &data, &mut sink, None, chunk)
                 .unwrap_or_else(|e| panic!("kind {kind} {w}x{h}x{ch} chunk {chunk}: {e}"));
             assert_eq!((info.width, info.height), (w, h));
-            assert_eq!(sink.descriptor(), Some(desc(ch)));
+            assert_eq!(sink.descriptor(), Some(desc(ch).clone()));
             assert!(sink.finished());
             assert_eq!(
                 sink.bytes(),
@@ -350,7 +350,7 @@ fn one_shot_zencodec_decode_still_agrees() {
         .unwrap();
     let ps = out.pixels();
     let mut got = Vec::new();
-    for y in 0..ps.rows() {
+    for y in 0..ps.height() {
         got.extend_from_slice(ps.row(y));
     }
     assert_eq!(got, pixels);
@@ -436,7 +436,7 @@ fn encode_streaming(
     let mut enc = QoiEncoderConfig::new().job().encoder().unwrap();
     if declare {
         assert_eq!(
-            enc.begin(w, h, desc(ch)).unwrap(),
+            enc.begin(w, h, desc(ch).clone()).unwrap(),
             zencodec::encode::OutputTiming::streaming(0)
         );
     }
@@ -446,7 +446,7 @@ fn encode_streaming(
     while y < h {
         let rows = (h - y).min(strip);
         let start = y as usize * stride;
-        let s = PixelSlice::new(
+        let s = PixelView::new(
             &pixels[start..start + rows as usize * stride],
             w,
             rows,
@@ -496,27 +496,29 @@ fn declared_height_is_enforced() {
     let pixels = image(1, w, h, ch);
     let stride = w as usize * ch;
     let strip = |rows: u32| {
-        PixelSlice::new(&pixels[..rows as usize * stride], w, rows, stride, desc(ch)).unwrap()
+        PixelView::new(&pixels[..rows as usize * stride], w, rows, stride, desc(ch)).unwrap()
     };
 
     let mut enc = QoiEncoderConfig::new().job().encoder().unwrap();
-    enc.begin(w, 2, desc(ch)).unwrap();
+    enc.begin(w, 2, desc(ch).clone()).unwrap();
     enc.push_rows(strip(2)).unwrap();
     assert!(enc.push_rows(strip(1)).is_err(), "more rows than declared");
 
     let mut enc = QoiEncoderConfig::new().job().encoder().unwrap();
-    enc.begin(w, h, desc(ch)).unwrap();
+    enc.begin(w, h, desc(ch).clone()).unwrap();
     enc.push_rows(strip(2)).unwrap();
     assert!(enc.finish().is_err(), "fewer rows than declared");
 
     let mut enc = QoiEncoderConfig::new().job().encoder().unwrap();
     enc.push_rows(strip(1)).unwrap();
-    assert!(enc.begin(w, h, desc(ch)).is_err(), "begin after rows");
+    assert!(
+        enc.begin(w, h, desc(ch).clone()).is_err(),
+        "begin after rows"
+    );
 
     let mut enc = QoiEncoderConfig::new().job().encoder().unwrap();
-    enc.begin(w, h, PixelDescriptor::RGBA8).unwrap();
-    let bgra =
-        PixelSlice::new(&pixels[..stride], w, 1, stride, PixelDescriptor::BGRA8_SRGB).unwrap();
+    enc.begin(w, h, PixelFormat::RGBA8_SRGB).unwrap();
+    let bgra = PixelView::new(&pixels[..stride], w, 1, stride, &formats::BGRA8_SRGB).unwrap();
     assert!(enc.push_rows(bgra).is_err(), "layout changed after begin");
 }
 

@@ -22,7 +22,7 @@ use zenbitmaps::{PixelLayout, QoiDecoderConfig, QoiEncoderConfig};
 use zencodec::decode::{DecodeJob, DecoderConfig};
 use zencodec::encode::{EncodeJob, Encoder, EncoderConfig};
 use zencodec_io::{CollectSink, EncoderSink, drive_from_slice, pump_read_to_sink};
-use zenpixels::{PixelDescriptor, PixelSlice};
+use zenpixels::{PixelFormat, PixelView, formats};
 
 #[global_allocator]
 static ALLOC: zenbench::AllocProfiler = zenbench::AllocProfiler::system();
@@ -44,11 +44,11 @@ fn layout(channels: usize) -> PixelLayout {
     }
 }
 
-fn desc(channels: usize) -> PixelDescriptor {
+fn desc(channels: usize) -> &'static PixelFormat {
     if channels == 4 {
-        PixelDescriptor::RGBA8
+        &formats::RGBA8_SRGB
     } else {
-        PixelDescriptor::RGB8
+        &formats::RGB8_SRGB
     }
 }
 
@@ -59,26 +59,26 @@ fn load_png(path: &PathBuf) -> (u32, u32, usize, Vec<u8>) {
         .decode(&data)
         .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     let ps = out.pixels();
-    let d = ps.descriptor();
-    let channels = d.bytes_per_pixel();
+    let d = ps.format();
+    let channels = d.layout.bytes_per_pixel();
     assert!(
         channels == 3 || channels == 4,
         "{}: expected 8-bit RGB or RGBA, got {d:?}",
         path.display()
     );
-    let mut bytes = Vec::with_capacity(ps.width() as usize * ps.rows() as usize * channels);
-    for y in 0..ps.rows() {
+    let mut bytes = Vec::with_capacity(ps.width() as usize * ps.height() as usize * channels);
+    for y in 0..ps.height() {
         bytes.extend_from_slice(&ps.row(y)[..ps.width() as usize * channels]);
     }
-    (ps.width(), ps.rows(), channels, bytes)
+    (ps.width(), ps.height(), channels, bytes)
 }
 
 fn resample(w: u32, h: u32, channels: usize, pixels: &[u8], out_w: u32) -> (u32, u32, Vec<u8>) {
     let out_h = ((h as u64 * out_w as u64 + w as u64 / 2) / w as u64).max(1) as u32;
     let format = if channels == 4 {
-        zenresize::PixelDescriptor::RGBA8_SRGB
+        zenresize::PixelFormat::RGBA8_SRGB
     } else {
-        zenresize::PixelDescriptor::RGB8_SRGB
+        zenresize::PixelFormat::RGB8_SRGB
     };
     let config = zenresize::ResizeConfig::builder(w, h, out_w, out_h)
         .filter(zenresize::Filter::Mitchell)
@@ -145,7 +145,7 @@ fn encode_streaming(p: &Photo, strip: u32) -> Vec<u8> {
     while y < p.height {
         let rows = (p.height - y).min(strip);
         let start = y as usize * stride;
-        let s = PixelSlice::new(
+        let s = PixelView::new(
             &p.pixels[start..start + rows as usize * stride],
             p.width,
             rows,
@@ -292,7 +292,7 @@ zenbench::main!(|suite| {
                 b.iter(|| {
                     for p in photos {
                         let enc = QoiEncoderConfig::new().job().encoder().unwrap();
-                        let s = PixelSlice::new(
+                        let s = PixelView::new(
                             &p.pixels,
                             p.width,
                             p.height,

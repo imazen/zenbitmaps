@@ -26,17 +26,17 @@ static TGA_DECODE_CAPS: DecodeCapabilities = DecodeCapabilities::new()
     .with_enforces_max_input_bytes(true)
     .with_inventory(cfg!(feature = "inventory"));
 
-static TGA_ENCODE_DESCRIPTORS: &[PixelDescriptor] = &[
-    PixelDescriptor::RGB8_SRGB,
-    PixelDescriptor::RGBA8_SRGB,
-    PixelDescriptor::GRAY8_SRGB,
-    PixelDescriptor::BGRA8_SRGB,
+static TGA_ENCODE_DESCRIPTORS: &[PixelFormat] = &[
+    PixelFormat::RGB8_SRGB,
+    PixelFormat::RGBA8_SRGB,
+    PixelFormat::GRAY8_SRGB,
+    PixelFormat::BGRA8_SRGB,
 ];
 
-static TGA_DECODE_DESCRIPTORS: &[PixelDescriptor] = &[
-    PixelDescriptor::RGB8_SRGB,
-    PixelDescriptor::RGBA8_SRGB,
-    PixelDescriptor::GRAY8_SRGB,
+static TGA_DECODE_DESCRIPTORS: &[PixelFormat] = &[
+    PixelFormat::RGB8_SRGB,
+    PixelFormat::RGBA8_SRGB,
+    PixelFormat::GRAY8_SRGB,
 ];
 
 // ══════════════════════════════════════════════════════════════════════
@@ -74,7 +74,7 @@ impl zencodec::encode::EncoderConfig for TgaEncoderConfig {
         ImageFormat::Tga
     }
 
-    fn supported_descriptors() -> &'static [PixelDescriptor] {
+    fn supported_pixel_formats() -> &'static [PixelFormat] {
         TGA_ENCODE_DESCRIPTORS
     }
 
@@ -123,7 +123,7 @@ impl zencodec::encode::EncodeJob for TgaEncodeJob {
         self
     }
 
-    fn with_metadata(self, _meta: Metadata) -> Self {
+    fn with_unfiltered_metadata(self, _meta: Metadata) -> Self {
         self
     }
 
@@ -154,7 +154,7 @@ struct TgaEncodeAccumulator {
     width: u32,
     total_rows: u32,
     layout: crate::PixelLayout,
-    descriptor: PixelDescriptor,
+    descriptor: PixelFormat,
 }
 
 /// Single-image TGA encoder.
@@ -164,7 +164,7 @@ pub struct TgaEncoder {
     pulse: zencodec::SharedPulse,
     accumulator: Option<TgaEncodeAccumulator>,
     /// Retained canvas and descriptor after successful admission.
-    declaration: Option<(u32, u32, PixelDescriptor)>,
+    declaration: Option<(u32, u32, PixelFormat)>,
 }
 
 impl TgaEncoder {
@@ -185,13 +185,13 @@ impl TgaEncoder {
 }
 
 fn pixel_slice_to_tga_layout(
-    desc: PixelDescriptor,
+    desc: &PixelFormat,
 ) -> Result<crate::PixelLayout, At<zencodec::CodecError>> {
-    match (desc.channel_type(), desc.layout()) {
-        (ChannelType::U8, ChannelLayout::Rgb) => Ok(crate::PixelLayout::Rgb8),
-        (ChannelType::U8, ChannelLayout::Rgba) => Ok(crate::PixelLayout::Rgba8),
-        (ChannelType::U8, ChannelLayout::Gray) => Ok(crate::PixelLayout::Gray8),
-        (ChannelType::U8, ChannelLayout::Bgra) => Ok(crate::PixelLayout::Bgra8),
+    match (desc.layout.sample, desc.layout.order) {
+        (SampleType::U8, ChannelOrder::Rgb) => Ok(crate::PixelLayout::Rgb8),
+        (SampleType::U8, ChannelOrder::Rgba) => Ok(crate::PixelLayout::Rgba8),
+        (SampleType::U8, ChannelOrder::Gray) => Ok(crate::PixelLayout::Gray8),
+        (SampleType::U8, ChannelOrder::Bgra) => Ok(crate::PixelLayout::Bgra8),
         // A well-formed request for a pixel format this encoder does not
         // support — caller-request-origin, routed via the existing
         // zencodec::UnsupportedOperation::PixelFormat axis.
@@ -216,7 +216,7 @@ impl zencodec::encode::Encoder for TgaEncoder {
         &mut self,
         width: u32,
         height: u32,
-        descriptor: PixelDescriptor,
+        descriptor: PixelFormat,
     ) -> Result<zencodec::encode::OutputTiming, Self::Error> {
         if self.declaration.is_some() {
             return Err(BitmapError::InvalidData("begin called twice".into()).into());
@@ -224,7 +224,10 @@ impl zencodec::encode::Encoder for TgaEncoder {
         if self.accumulator.is_some() {
             return Err(BitmapError::InvalidData("begin after rows were pushed".into()).into());
         }
-        let layout = pixel_slice_to_tga_layout(descriptor)?;
+        if width == 0 || height == 0 {
+            return Err(BitmapError::InvalidData("dimensions must be non-zero".into()).into());
+        }
+        let layout = pixel_slice_to_tga_layout(&descriptor)?;
         self.pulse.check().map_err(BitmapError::from)?;
         if width > u16::MAX as u32 || height > u16::MAX as u32 {
             return Err(BitmapError::DimensionsTooLarge { width, height }.into());
@@ -234,7 +237,7 @@ impl zencodec::encode::Encoder for TgaEncoder {
                 .check(width, height)
                 .map_err(zencodec::CodecError::of)?;
         }
-        self.declaration = Some((width, height, descriptor));
+        self.declaration = Some((width, height, descriptor.clone()));
         self.accumulator = Some(TgaEncodeAccumulator {
             data: Vec::new(),
             width,
@@ -245,7 +248,7 @@ impl zencodec::encode::Encoder for TgaEncoder {
         Ok(zencodec::encode::OutputTiming::AT_FINISH)
     }
 
-    fn encode(self, pixels: PixelSlice<'_>) -> Result<EncodeOutput, Self::Error> {
+    fn encode(self, pixels: PixelView<'_>) -> Result<EncodeOutput, Self::Error> {
         if self.declaration.is_some() || self.accumulator.is_some() {
             return Err(
                 BitmapError::InvalidData("one-shot encode after rows started".into()).into(),
@@ -257,32 +260,32 @@ impl zencodec::encode::Encoder for TgaEncoder {
         // narrowing target is encodable and the reduction is always safe.
         let reduced = super::reduce_for_raw_encode(&pixels, |_| true);
         let pixels = match &reduced {
-            Some(buf) => buf.as_slice(),
+            Some(buf) => buf.as_view(),
             None => pixels,
         };
         let stop: &dyn Stop = &self.pulse;
         let w = pixels.width();
-        let h = pixels.rows();
+        let h = pixels.height();
 
         if let Some(limits) = self.effective_limits() {
             limits.check(w, h).map_err(zencodec::CodecError::of)?;
         }
 
-        let layout = pixel_slice_to_tga_layout(pixels.descriptor())?;
-        let bytes = pixels.contiguous_bytes();
+        let layout = pixel_slice_to_tga_layout(pixels.format())?;
+        let bytes = super::contiguous_bytes(&pixels)?;
         let encoded =
             crate::tga::encode(&bytes, w, h, layout, stop).map_err(zencodec::CodecError::of)?;
         Ok(EncodeOutput::new(encoded, ImageFormat::Tga))
     }
 
-    fn push_rows(&mut self, rows: PixelSlice<'_>) -> Result<(), Self::Error> {
+    fn push_rows(&mut self, rows: PixelView<'_>) -> Result<(), Self::Error> {
         self.pulse.check().map_err(BitmapError::from)?;
-        let layout = pixel_slice_to_tga_layout(rows.descriptor())?;
+        let layout = pixel_slice_to_tga_layout(rows.format())?;
         let bad = || {
             BitmapError::InvalidData("rows do not match the declared canvas or prior strips".into())
         };
         let previous = self.accumulator.as_ref().map_or(0, |a| a.total_rows);
-        let total = previous.checked_add(rows.rows()).ok_or_else(bad)?;
+        let total = previous.checked_add(rows.height()).ok_or_else(bad)?;
         if rows.width() > u16::MAX as u32 || total > u16::MAX as u32 {
             return Err(BitmapError::DimensionsTooLarge {
                 width: rows.width(),
@@ -290,15 +293,15 @@ impl zencodec::encode::Encoder for TgaEncoder {
             }
             .into());
         }
-        if let Some((width, height, descriptor)) = self.declaration
-            && (width != rows.width() || total > height || descriptor != rows.descriptor())
+        if let Some((width, height, ref descriptor)) = self.declaration
+            && (width != rows.width() || total > height || descriptor != rows.format())
         {
             return Err(bad().into());
         }
         if let Some(acc) = &self.accumulator
             && (acc.width != rows.width()
                 || acc.layout != layout
-                || acc.descriptor != rows.descriptor())
+                || &acc.descriptor != rows.format())
         {
             return Err(bad().into());
         }
@@ -313,7 +316,7 @@ impl zencodec::encode::Encoder for TgaEncoder {
             .ok_or_else(|| BitmapError::OutOfMemory("row accumulation overflow".into()))?;
         crate::limits::check_output_size(total_bytes, self.effective_limits().as_ref())
             .map_err(zencodec::CodecError::of)?;
-        let bytes = rows.contiguous_bytes();
+        let bytes = super::contiguous_bytes(&rows)?;
         let acc = self
             .accumulator
             .get_or_insert_with(|| TgaEncodeAccumulator {
@@ -321,7 +324,7 @@ impl zencodec::encode::Encoder for TgaEncoder {
                 width: rows.width(),
                 total_rows: 0,
                 layout,
-                descriptor: rows.descriptor(),
+                descriptor: rows.format().clone(),
             });
         acc.data
             .try_reserve(bytes.len())
@@ -333,8 +336,8 @@ impl zencodec::encode::Encoder for TgaEncoder {
 
     fn finish(self) -> Result<EncodeOutput, Self::Error> {
         self.pulse.check().map_err(BitmapError::from)?;
-        if let Some((_, height, _)) = self.declaration
-            && self.accumulator.as_ref().map_or(0, |a| a.total_rows) != height
+        if let Some((_, height, _)) = &self.declaration
+            && self.accumulator.as_ref().map_or(0, |a| a.total_rows) != *height
         {
             return Err(BitmapError::InvalidData("incomplete declared canvas".into()).into());
         }
@@ -381,7 +384,7 @@ impl zencodec::decode::DecoderConfig for TgaDecoderConfig {
         &[ImageFormat::Tga]
     }
 
-    fn supported_descriptors() -> &'static [PixelDescriptor] {
+    fn supported_pixel_formats() -> &'static [PixelFormat] {
         TGA_DECODE_DESCRIPTORS
     }
 
@@ -405,7 +408,6 @@ impl zencodec::decode::DecoderConfig for TgaDecoderConfig {
             pulse: zencodec::SharedPulse::default(),
             max_input_bytes: None,
             alloc_pref: AllocPref::CodecDefault,
-            policy: None,
         }
     }
 }
@@ -421,7 +423,6 @@ pub struct TgaDecodeJob {
     /// Allocation-fallibility preference from
     /// [`ResourceLimits::prefer_fallible_allocations`].
     alloc_pref: AllocPref,
-    policy: Option<DecodePolicy>,
 }
 
 impl<'a> zencodec::decode::DecodeJob<'a> for TgaDecodeJob {
@@ -439,11 +440,6 @@ impl<'a> zencodec::decode::DecodeJob<'a> for TgaDecodeJob {
         self.max_input_bytes = limits.max_input_bytes;
         self.alloc_pref = AllocPref::from(limits.prefer_fallible_allocations);
         self.limits = Some(convert_limits(&limits));
-        self
-    }
-
-    fn with_policy(mut self, policy: DecodePolicy) -> Self {
-        self.policy = Some(policy);
         self
     }
 
@@ -475,11 +471,11 @@ impl<'a> zencodec::decode::DecodeJob<'a> for TgaDecodeJob {
             || (header.is_color_mapped() && header.color_map_depth == 32)
             || header.alpha_bits() > 0;
         let desc = if header.is_grayscale() {
-            PixelDescriptor::GRAY8_SRGB
+            PixelFormat::GRAY8_SRGB
         } else if has_alpha {
-            PixelDescriptor::RGBA8_SRGB
+            PixelFormat::RGBA8_SRGB
         } else {
-            PixelDescriptor::RGB8_SRGB
+            PixelFormat::RGB8_SRGB
         };
         Ok(
             OutputInfo::full_decode(header.width as u32, header.height as u32, desc)
@@ -518,7 +514,7 @@ impl<'a> zencodec::decode::DecodeJob<'a> for TgaDecodeJob {
     fn decoder(
         self,
         data: Cow<'a, [u8]>,
-        _preferred: &[PixelDescriptor],
+        _preferred: &[PixelFormat],
     ) -> Result<TgaDecoder<'a>, Self::Error> {
         if let Some(max) = self.max_input_bytes
             && data.len() as u64 > max
@@ -542,7 +538,7 @@ impl<'a> zencodec::decode::DecodeJob<'a> for TgaDecodeJob {
         self,
         data: Cow<'a, [u8]>,
         sink: &mut dyn zencodec::decode::DecodeRowSink,
-        preferred: &[PixelDescriptor],
+        preferred: &[PixelFormat],
     ) -> Result<OutputInfo, Self::Error> {
         zencodec::helpers::copy_decode_to_sink(self, data, sink, preferred, |e| {
             BitmapError::InvalidData(e.to_string()).into()
@@ -552,7 +548,7 @@ impl<'a> zencodec::decode::DecodeJob<'a> for TgaDecodeJob {
     fn streaming_decoder(
         self,
         data: Cow<'a, [u8]>,
-        _preferred: &[PixelDescriptor],
+        _preferred: &[PixelFormat],
     ) -> Result<TgaStreamingDecoder, Self::Error> {
         if let Some(max) = self.max_input_bytes
             && data.len() as u64 > max
@@ -578,7 +574,7 @@ impl<'a> zencodec::decode::DecodeJob<'a> for TgaDecodeJob {
         let out_channels = layout.bytes_per_pixel();
         let row_bytes = width as usize * out_channels;
 
-        let descriptor = layout_to_descriptor(layout);
+        let descriptor = layout_to_pixel_format(layout);
         let has_alpha = matches!(layout, crate::PixelLayout::Rgba8);
         let info = ImageInfo::new(width, height, ImageFormat::Tga)
             .with_alpha(has_alpha)
@@ -603,14 +599,14 @@ impl<'a> zencodec::decode::DecodeJob<'a> for TgaDecodeJob {
     fn animation_frame_decoder(
         self,
         _data: Cow<'a, [u8]>,
-        _preferred: &[PixelDescriptor],
+        _preferred: &[PixelFormat],
     ) -> Result<zencodec::Unsupported<At<zencodec::CodecError>>, Self::Error> {
         Err(BitmapError::from(zencodec::UnsupportedOperation::AnimationDecode).into())
     }
 
     fn dyn_incremental_decoder(
         self,
-        _preferred: &[PixelDescriptor],
+        _preferred: &[PixelFormat],
     ) -> Result<
         alloc::boxed::Box<zencodec::decode::DynIncrementalDecoder>,
         zencodec::decode::BoxedError,
@@ -666,7 +662,7 @@ impl zencodec::decode::Decode for TgaDecoder<'_> {
 /// row-level streaming impractical), then yields one row at a time.
 pub struct TgaStreamingDecoder {
     info: ImageInfo,
-    descriptor: PixelDescriptor,
+    descriptor: PixelFormat,
     width: u32,
     height: u32,
     decoded_bytes: Vec<u8>,
@@ -677,7 +673,7 @@ pub struct TgaStreamingDecoder {
 impl zencodec::decode::StreamingDecode for TgaStreamingDecoder {
     type Error = At<zencodec::CodecError>;
 
-    fn next_batch(&mut self) -> Result<Option<(u32, PixelSlice<'_>)>, Self::Error> {
+    fn next_batch(&mut self) -> Result<Option<(u32, PixelView<'_>)>, Self::Error> {
         if self.current_row >= self.height {
             return Ok(None);
         }
@@ -686,7 +682,7 @@ impl zencodec::decode::StreamingDecode for TgaStreamingDecoder {
         let offset = (y as usize) * self.row_bytes;
         let row_data = &self.decoded_bytes[offset..offset + self.row_bytes];
 
-        let slice = PixelSlice::new(row_data, self.width, 1, self.row_bytes, self.descriptor)
+        let slice = PixelView::new(row_data, self.width, 1, self.row_bytes, &self.descriptor)
             .map_err(|inner| {
                 At::<zencodec::CodecError>::from(BitmapError::InvalidData(inner.to_string()))
             })?;

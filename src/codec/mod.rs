@@ -12,7 +12,7 @@ use enough::Stop;
 use zencodec::decode::{DecodeCapabilities, DecodeOutput, DecodePolicy, OutputInfo};
 use zencodec::encode::{EncodeCapabilities, EncodeOutput};
 use zencodec::{ImageFormat, ImageInfo, Metadata, ResourceLimits};
-use zenpixels::{ChannelLayout, ChannelType, PixelBuffer, PixelDescriptor, PixelSlice};
+use zenpixels::{ChannelOrder, ColorSpace, PixelBuf, PixelFormat, PixelView, SampleType};
 
 use crate::error::BitmapError;
 use crate::limits::Limits;
@@ -52,14 +52,14 @@ pub(crate) fn trivial_encode_resources(
 ) -> zencodec::estimate::ResourceEstimate {
     use zencodec::estimate::{ResourceEstimate, ThreadingInformation};
 
-    let input = image.input_bytes();
+    let input = image.uncompressed_frame_bytes();
     let out = (input as f64 * out_ratio) as u64;
     // Peak ≈ input held while the output buffer is built; typical = input + out.
     let typ = input.saturating_add(out);
     let time_ms = (image.pixels() as f64 / 400_000.0) as u64;
 
     ResourceEstimate::new(typ, time_ms)
-        .with_peak_max(typ.saturating_add(input))
+        .with_peak_memory_bytes_max(typ.saturating_add(input))
         .with_threading(ThreadingInformation::SERIAL)
         .at_cores(compute.cores())
 }
@@ -71,8 +71,8 @@ pub(crate) fn trivial_encode_resources(
 /// coder, no multi-pass transform, no tile assembly. Peak heap is the decoded
 /// buffer plus a small fixed overhead (one scanline of scratch, the ≤256-entry
 /// BMP palette, the encoded input still mapped). [`ImageCharacteristics`]
-/// reports the *decoded* descriptor, so `image.input_bytes()` is exactly that
-/// output buffer (`pixels × bytes_per_pixel`).
+/// reports the *decoded* pixel format, so `image.uncompressed_frame_bytes()`
+/// is exactly that output buffer (`pixels × bytes_per_pixel`).
 ///
 /// Like [`trivial_encode_resources`] these numbers are **structural, not
 /// calibrated**; the `pixels / 400_000` time term is a coarse placeholder.
@@ -89,12 +89,12 @@ pub(crate) fn trivial_decode_resources(
     // formats allocate alongside the output.
     const FIXED_OVERHEAD: u64 = 64 * 1024;
 
-    let output = image.input_bytes();
+    let output = image.uncompressed_frame_bytes();
     let typ = output.saturating_add(FIXED_OVERHEAD);
     let time_ms = (image.pixels() as f64 / 400_000.0) as u64;
 
     ResourceEstimate::new(typ, time_ms)
-        .with_peak_max(typ.saturating_add(FIXED_OVERHEAD))
+        .with_peak_memory_bytes_max(typ.saturating_add(FIXED_OVERHEAD))
         .with_threading(ThreadingInformation::SERIAL)
         .at_cores(compute.cores())
 }
@@ -150,12 +150,11 @@ mod tga_codec;
 /// encodability via the →Gray path, so codecs that support grayscale can
 /// pass `|_| true` safely.
 pub(crate) fn reduce_for_raw_encode(
-    pixels: &zenpixels::PixelSlice<'_>,
-    can_encode: impl Fn(&PixelDescriptor) -> bool,
-) -> Option<zenpixels::PixelBuffer> {
-    use zenpixels_convert::load_bearing::PixelSliceLoadBearingExt;
-    let reduced = pixels.try_reduce_to_load_bearing_format()?;
-    if can_encode(&reduced.as_slice().descriptor()) {
+    pixels: &PixelView<'_>,
+    can_encode: impl Fn(&PixelFormat) -> bool,
+) -> Option<PixelBuf> {
+    let reduced = zenpixels_convert::compact_to_buf(pixels).ok()??;
+    if can_encode(reduced.format()) {
         Some(reduced)
     } else {
         None
@@ -167,6 +166,15 @@ pub use tga_codec::*;
 // ══════════════════════════════════════════════════════════════════════
 // Shared helpers
 // ══════════════════════════════════════════════════════════════════════
+
+pub(crate) fn contiguous_bytes<'a>(
+    pixels: &PixelView<'a>,
+) -> Result<Cow<'a, [u8]>, whereat::At<zencodec::CodecError>> {
+    pixels.to_contiguous_bytes().map_err(|e| match e.error() {
+        zenpixels::BufferError::AllocationFailed => BitmapError::OutOfMemory(e.to_string()).into(),
+        _ => BitmapError::InvalidData(e.to_string()).into(),
+    })
+}
 
 /// The job's `max_output_bytes` against `total`: the whole file, bytes already
 /// handed out included.
@@ -217,24 +225,33 @@ pub(crate) fn header_to_image_info(header: &crate::pnm::PnmHeader) -> ImageInfo 
         .with_source_encoding_details(BitmapSourceEncoding)
 }
 
-pub(crate) fn layout_to_descriptor(layout: crate::PixelLayout) -> PixelDescriptor {
+pub(crate) fn layout_to_pixel_format(layout: crate::PixelLayout) -> PixelFormat {
     use crate::PixelLayout;
     match layout {
-        PixelLayout::Gray8 => PixelDescriptor::GRAY8_SRGB,
-        PixelLayout::Gray16 => PixelDescriptor::GRAY16_SRGB,
-        PixelLayout::Rgb8 => PixelDescriptor::RGB8_SRGB,
-        PixelLayout::Rgba8 => PixelDescriptor::RGBA8_SRGB,
-        PixelLayout::GrayF32 => PixelDescriptor::GRAYF32_LINEAR,
-        PixelLayout::RgbF32 => PixelDescriptor::RGBAF32_LINEAR,
-        PixelLayout::Bgr8 | PixelLayout::Bgrx8 => PixelDescriptor::RGB8_SRGB,
-        PixelLayout::Bgra8 => PixelDescriptor::BGRA8_SRGB,
-        PixelLayout::Rgba16 => PixelDescriptor::RGBA16_SRGB,
+        PixelLayout::Gray8 => PixelFormat::GRAY8_SRGB,
+        PixelLayout::Gray16 => PixelFormat::GRAY16_SRGB,
+        PixelLayout::Rgb8 => PixelFormat::RGB8_SRGB,
+        PixelLayout::Rgba8 => PixelFormat::RGBA8_SRGB,
+        PixelLayout::GrayF32 => PixelFormat::GRAYF32_LINEAR,
+        PixelLayout::RgbF32 => PixelFormat::RGBAF32_LINEAR,
+        PixelLayout::Bgr8 | PixelLayout::Bgrx8 => PixelFormat::RGB8_SRGB,
+        PixelLayout::Bgra8 => PixelFormat::BGRA8_SRGB,
+        PixelLayout::Rgba16 => PixelFormat::RGBA16_SRGB,
+    }
+}
+
+fn buffer_err_to_bitmap(e: whereat::At<zenpixels::BufferError>) -> whereat::At<BitmapError> {
+    match e.error() {
+        zenpixels::BufferError::AllocationFailed => {
+            whereat::at!(BitmapError::OutOfMemory(e.to_string()))
+        }
+        _ => whereat::at!(BitmapError::InvalidData(e.to_string())),
     }
 }
 
 pub(crate) fn layout_to_pixel_buffer(
     decoded: &crate::decode::DecodeOutput<'_>,
-) -> crate::Result<PixelBuffer> {
+) -> crate::Result<PixelBuf> {
     use crate::PixelLayout;
     use rgb::AsPixels as _;
 
@@ -245,7 +262,11 @@ pub(crate) fn layout_to_pixel_buffer(
     match decoded.layout {
         PixelLayout::Gray8 => {
             let pixels: &[rgb::Gray<u8>] = bytes.as_pixels();
-            Ok(PixelBuffer::from_imgvec(imgref::ImgVec::new(pixels.to_vec(), w, h)).into())
+            PixelBuf::from_imgvec(
+                imgref::ImgVec::new(pixels.to_vec(), w, h),
+                ColorSpace::GRAY_SRGB,
+            )
+            .map_err(buffer_err_to_bitmap)
         }
         PixelLayout::Gray16 => {
             let pixels: Vec<rgb::Gray<u16>> = bytes
@@ -254,15 +275,21 @@ pub(crate) fn layout_to_pixel_buffer(
                 .iter()
                 .map(|c| rgb::Gray::new(u16::from_ne_bytes([c[0], c[1]])))
                 .collect();
-            Ok(PixelBuffer::from_imgvec(imgref::ImgVec::new(pixels, w, h)).into())
+            PixelBuf::from_imgvec(imgref::ImgVec::new(pixels, w, h), ColorSpace::GRAY_SRGB)
+                .map_err(buffer_err_to_bitmap)
         }
         PixelLayout::Rgb8 => {
             let pixels: &[rgb::Rgb<u8>] = bytes.as_pixels();
-            Ok(PixelBuffer::from_imgvec(imgref::ImgVec::new(pixels.to_vec(), w, h)).into())
+            PixelBuf::from_imgvec(imgref::ImgVec::new(pixels.to_vec(), w, h), ColorSpace::SRGB)
+                .map_err(buffer_err_to_bitmap)
         }
         PixelLayout::Rgba8 => {
             let pixels: &[rgb::Rgba<u8>] = bytes.as_pixels();
-            Ok(PixelBuffer::from_imgvec(imgref::ImgVec::new(pixels.to_vec(), w, h)).into())
+            PixelBuf::from_imgvec(
+                imgref::ImgVec::new(pixels.to_vec(), w, h),
+                ColorSpace::SRGB_ALPHA,
+            )
+            .map_err(buffer_err_to_bitmap)
         }
         PixelLayout::GrayF32 => {
             let pixels: Vec<rgb::Gray<f32>> = bytes
@@ -271,7 +298,8 @@ pub(crate) fn layout_to_pixel_buffer(
                 .iter()
                 .map(|c| rgb::Gray::new(f32::from_ne_bytes([c[0], c[1], c[2], c[3]])))
                 .collect();
-            Ok(PixelBuffer::from_imgvec(imgref::ImgVec::new(pixels, w, h)).into())
+            PixelBuf::from_imgvec(imgref::ImgVec::new(pixels, w, h), ColorSpace::GRAY_LINEAR)
+                .map_err(buffer_err_to_bitmap)
         }
         PixelLayout::RgbF32 => {
             // RgbF32 → promote to RgbaF32 (PFM has no alpha concept)
@@ -286,7 +314,11 @@ pub(crate) fn layout_to_pixel_buffer(
                     rgb::Rgba { r, g, b, a: 1.0 }
                 })
                 .collect();
-            Ok(PixelBuffer::from_imgvec(imgref::ImgVec::new(pixels, w, h)).into())
+            PixelBuf::from_imgvec(
+                imgref::ImgVec::new(pixels, w, h),
+                ColorSpace::LINEAR_SRGB_ALPHA,
+            )
+            .map_err(buffer_err_to_bitmap)
         }
         PixelLayout::Bgr8 => {
             // BGR → convert to RGB
@@ -300,11 +332,16 @@ pub(crate) fn layout_to_pixel_buffer(
                     b: c[0],
                 })
                 .collect();
-            Ok(PixelBuffer::from_imgvec(imgref::ImgVec::new(pixels, w, h)).into())
+            PixelBuf::from_imgvec(imgref::ImgVec::new(pixels, w, h), ColorSpace::SRGB)
+                .map_err(buffer_err_to_bitmap)
         }
         PixelLayout::Bgra8 => {
             let pixels: &[rgb::alt::BGRA<u8>] = bytes.as_pixels();
-            Ok(PixelBuffer::from_imgvec(imgref::ImgVec::new(pixels.to_vec(), w, h)).into())
+            PixelBuf::from_imgvec(
+                imgref::ImgVec::new(pixels.to_vec(), w, h),
+                ColorSpace::SRGB_ALPHA,
+            )
+            .map_err(buffer_err_to_bitmap)
         }
         PixelLayout::Bgrx8 => {
             // BGRX → convert to RGB (strip padding byte, swizzle BGR→RGB)
@@ -318,7 +355,8 @@ pub(crate) fn layout_to_pixel_buffer(
                     b: c[0],
                 })
                 .collect();
-            Ok(PixelBuffer::from_imgvec(imgref::ImgVec::new(pixels, w, h)).into())
+            PixelBuf::from_imgvec(imgref::ImgVec::new(pixels, w, h), ColorSpace::SRGB)
+                .map_err(buffer_err_to_bitmap)
         }
         PixelLayout::Rgba16 => {
             let pixels: Vec<rgb::Rgba<u16>> = bytes
@@ -332,7 +370,8 @@ pub(crate) fn layout_to_pixel_buffer(
                     a: u16::from_ne_bytes([c[6], c[7]]),
                 })
                 .collect();
-            Ok(PixelBuffer::from_imgvec(imgref::ImgVec::new(pixels, w, h)).into())
+            PixelBuf::from_imgvec(imgref::ImgVec::new(pixels, w, h), ColorSpace::SRGB_ALPHA)
+                .map_err(buffer_err_to_bitmap)
         }
     }
 }
@@ -456,13 +495,13 @@ mod tests {
     #[test]
     fn raw_encode_drops_dead_alpha_and_keeps_live_alpha() {
         use zencodec::encode::{EncodeJob as _, Encoder as _, EncoderConfig as _};
-        use zenpixels::{PixelDescriptor, PixelSlice};
+        use zenpixels::{PixelView, formats};
 
-        // Opaque RGBA8 (alpha all 255; RGBA8 carries AlphaMode::Straight,
+        // Opaque RGBA8 (alpha all 255; RGBA8_SRGB carries AlphaMode::Straight,
         // so the lane scan must prove it dead).
         let opaque: alloc::vec::Vec<u8> = (0..4 * 4).flat_map(|i| [i as u8, 10, 20, 255]).collect();
-        let desc = PixelDescriptor::RGBA8;
-        let slice = PixelSlice::new(&opaque, 4, 4, 16, desc).unwrap();
+        let desc = &formats::RGBA8_SRGB;
+        let slice = PixelView::new(&opaque, 4, 4, 16, desc).unwrap();
         let out = crate::codec::pnm_codec::PnmEncoderConfig::new()
             .job()
             .encoder()
@@ -476,7 +515,7 @@ mod tests {
         let live: alloc::vec::Vec<u8> = (0..4 * 4)
             .flat_map(|i| [i as u8, 10, 20, i as u8])
             .collect();
-        let slice = PixelSlice::new(&live, 4, 4, 16, desc).unwrap();
+        let slice = PixelView::new(&live, 4, 4, 16, desc).unwrap();
         let out = crate::codec::pnm_codec::PnmEncoderConfig::new()
             .job()
             .encoder()
@@ -493,9 +532,46 @@ mod tests {
     use zencodec::encode::{EncodeJob, Encoder, EncoderConfig};
 
     /// Helper: encode via the four-layer flow (type-erased).
-    fn encode_pixels(slice: PixelSlice<'_>) -> EncodeOutput {
+    fn encode_pixels(slice: PixelView<'_>) -> EncodeOutput {
         let config = PnmEncoderConfig::new();
         config.job().encoder().unwrap().encode(slice).unwrap()
+    }
+
+    trait DefaultTestColor: zenpixels::PixelType {
+        fn test_color() -> ColorSpace;
+    }
+    impl DefaultTestColor for rgb::Rgb<u8> {
+        fn test_color() -> ColorSpace {
+            ColorSpace::SRGB
+        }
+    }
+    impl DefaultTestColor for rgb::Rgba<u8> {
+        fn test_color() -> ColorSpace {
+            ColorSpace::SRGB_ALPHA
+        }
+    }
+    impl DefaultTestColor for rgb::alt::BGRA<u8> {
+        fn test_color() -> ColorSpace {
+            ColorSpace::SRGB_ALPHA
+        }
+    }
+    impl DefaultTestColor for rgb::Gray<u8> {
+        fn test_color() -> ColorSpace {
+            ColorSpace::GRAY_SRGB
+        }
+    }
+    impl DefaultTestColor for rgb::Rgb<f32> {
+        fn test_color() -> ColorSpace {
+            ColorSpace::LINEAR_SRGB
+        }
+    }
+    impl DefaultTestColor for rgb::Gray<f32> {
+        fn test_color() -> ColorSpace {
+            ColorSpace::GRAY_LINEAR
+        }
+    }
+    fn view<P: DefaultTestColor>(img: &imgref::ImgVec<P>) -> PixelView<'_> {
+        PixelView::from_imgref(img.as_ref(), P::test_color()).unwrap()
     }
 
     #[test]
@@ -546,14 +622,14 @@ mod tests {
             },
         ];
         let img = imgref::ImgVec::new(pixels.clone(), 2, 2);
-        let output = encode_pixels(PixelSlice::from(img.as_ref()).erase());
+        let output = encode_pixels(view(&img));
         assert_eq!(output.format(), ImageFormat::Pnm);
 
         let decoded = decode_bytes(output.data());
         assert_eq!(decoded.width(), 2);
         assert_eq!(decoded.height(), 2);
         let buf = decoded.into_buffer();
-        let rgb_img = buf.try_as_imgref::<rgb::Rgb<u8>>().unwrap();
+        let rgb_img = buf.as_view().as_imgref::<rgb::Rgb<u8>>().unwrap();
         assert_eq!(rgb_img.buf(), &pixels);
     }
 
@@ -566,11 +642,11 @@ mod tests {
             rgb::Gray::new(64),
         ];
         let img = imgref::ImgVec::new(pixels.clone(), 2, 2);
-        let output = encode_pixels(PixelSlice::from(img.as_ref()).erase());
+        let output = encode_pixels(view(&img));
 
         let decoded = decode_bytes(output.data());
         let buf = decoded.into_buffer();
-        let gray_img = buf.try_as_imgref::<rgb::Gray<u8>>().unwrap();
+        let gray_img = buf.as_view().as_imgref::<rgb::Gray<u8>>().unwrap();
         assert_eq!(gray_img.buf(), &pixels);
     }
 
@@ -603,12 +679,12 @@ mod tests {
             },
         ];
         let img = imgref::ImgVec::new(pixels.clone(), 2, 2);
-        let output = encode_pixels(PixelSlice::from(img.as_ref()).erase());
+        let output = encode_pixels(view(&img));
 
         let decoded = decode_bytes(output.data());
         assert!(decoded.has_alpha());
         let buf = decoded.into_buffer();
-        let rgba_img = buf.try_as_imgref::<rgb::Rgba<u8>>().unwrap();
+        let rgba_img = buf.as_view().as_imgref::<rgb::Rgba<u8>>().unwrap();
         assert_eq!(rgba_img.buf(), &pixels);
     }
 
@@ -643,11 +719,11 @@ mod tests {
             },
         ];
         let img = imgref::ImgVec::new(pixels, 2, 2);
-        let output = encode_pixels(PixelSlice::from(img.as_ref()).erase());
+        let output = encode_pixels(view(&img));
 
         let decoded = decode_bytes(output.data());
         let buf = decoded.into_buffer();
-        let rgb_img = buf.try_as_imgref::<rgb::Rgb<u8>>().unwrap();
+        let rgb_img = buf.as_view().as_imgref::<rgb::Rgb<u8>>().unwrap();
         let rgb_buf = rgb_img.buf();
         assert_eq!(rgb_buf[0], rgb::Rgb { r: 255, g: 0, b: 0 });
         assert_eq!(rgb_buf[1], rgb::Rgb { r: 0, g: 255, b: 0 });
@@ -666,7 +742,7 @@ mod tests {
     fn probe_extracts_info() {
         let pixels = vec![rgb::Rgb::<u8> { r: 1, g: 2, b: 3 }; 6];
         let img = imgref::ImgVec::new(pixels, 3, 2);
-        let output = encode_pixels(PixelSlice::from(img.as_ref()).erase());
+        let output = encode_pixels(view(&img));
 
         let dec = PnmDecoderConfig::new();
         let info = dec.job().probe(output.data()).unwrap();
@@ -709,7 +785,7 @@ mod tests {
 
         let big_pixels = vec![rgb::Rgb::<u8> { r: 0, g: 0, b: 0 }; 100 * 100];
         let img = imgref::ImgVec::new(big_pixels, 100, 100);
-        let output = encode_pixels(PixelSlice::from(img.as_ref()).erase());
+        let output = encode_pixels(view(&img));
 
         let dec = PnmDecoderConfig::new();
         let result = dec
@@ -734,13 +810,13 @@ mod tests {
             },
         ];
         let img = imgref::ImgVec::new(pixels, 2, 2);
-        let output = encode_pixels(PixelSlice::from(img.as_ref()).erase());
+        let output = encode_pixels(view(&img));
 
         let decoded = decode_bytes(output.data());
         // Verify pixel data through PixelSlice
         let ps = decoded.pixels();
         assert_eq!(ps.width(), 2);
-        assert_eq!(ps.rows(), 2);
+        assert_eq!(ps.height(), 2);
         // First pixel should be red (255, 0, 0)
         let row0 = ps.row(0);
         assert_eq!(row0[0], 255); // R
@@ -773,7 +849,7 @@ mod tests {
             },
         ];
         let img = imgref::ImgVec::new(pixels, 2, 2);
-        let output = encode_pixels(PixelSlice::from(img.as_ref()).erase());
+        let output = encode_pixels(view(&img));
         assert_eq!(output.format(), ImageFormat::Pnm);
 
         let decoded = decode_bytes(output.data());
@@ -791,7 +867,7 @@ mod tests {
             rgb::Gray::new(1.0),
         ];
         let img = imgref::ImgVec::new(pixels, 2, 2);
-        let output = encode_pixels(PixelSlice::from(img.as_ref()).erase());
+        let output = encode_pixels(view(&img));
 
         let decoded = decode_bytes(output.data());
         assert_eq!(decoded.width(), 2);
@@ -814,7 +890,7 @@ mod tests {
     fn output_info_matches_decode() {
         let pixels = vec![rgb::Rgb::<u8> { r: 1, g: 2, b: 3 }; 6];
         let img = imgref::ImgVec::new(pixels, 3, 2);
-        let output = encode_pixels(PixelSlice::from(img.as_ref()).erase());
+        let output = encode_pixels(view(&img));
 
         let dec = PnmDecoderConfig::new();
         let info = dec.job().output_info(output.data()).unwrap();
@@ -841,7 +917,7 @@ mod tests {
         let img = imgref::ImgVec::new(pixels, 2, 2);
         let config = PnmEncoderConfig::new();
 
-        let slice = PixelSlice::from(img.as_ref()).erase();
+        let slice = view(&img);
         let output = config.job().encoder().unwrap().encode(slice).unwrap();
         assert_eq!(output.format(), ImageFormat::Pnm);
         assert!(!output.data().is_empty());
@@ -858,7 +934,7 @@ mod tests {
             4
         ];
         let img = imgref::ImgVec::new(pixels, 2, 2);
-        let output = encode_pixels(PixelSlice::from(img.as_ref()).erase());
+        let output = encode_pixels(view(&img));
 
         let config = PnmDecoderConfig::new();
         let decoded = config
@@ -894,7 +970,11 @@ mod tests {
                 .unwrap()
                 .decode()
                 .unwrap();
-            out.into_buffer().as_slice().contiguous_bytes().to_vec()
+            out.into_buffer()
+                .as_view()
+                .to_contiguous_bytes()
+                .unwrap()
+                .to_vec()
         };
 
         let assert_all_modes_agree = |encoded: &[u8]| {
@@ -920,7 +1000,7 @@ mod tests {
             })
             .collect();
         let img8 = imgref::ImgVec::new(rgb8, 4, 3);
-        let enc8 = encode_pixels(PixelSlice::from(img8.as_ref()).erase());
+        let enc8 = encode_pixels(view(&img8));
         assert_all_modes_agree(enc8.data());
 
         // (2) ASCII PGM (P2) with maxval != 255 → the owned
@@ -950,7 +1030,7 @@ mod tests {
             .job()
             .encoder()
             .unwrap()
-            .encode(PixelSlice::from(img.as_ref()).erase())
+            .encode(view(&img))
             .unwrap();
 
         let decode_bytes = |pref: Option<AllocPreference>| -> Vec<u8> {
@@ -966,7 +1046,11 @@ mod tests {
                 .unwrap()
                 .decode()
                 .unwrap();
-            out.into_buffer().as_slice().contiguous_bytes().to_vec()
+            out.into_buffer()
+                .as_view()
+                .to_contiguous_bytes()
+                .unwrap()
+                .to_vec()
         };
 
         let default = decode_bytes(None);
@@ -1017,7 +1101,7 @@ mod tests {
             .job()
             .encoder()
             .unwrap()
-            .encode(PixelSlice::from(img.as_ref()).erase())
+            .encode(view(&img))
             .unwrap();
         assert_eq!(encoded.format(), ImageFormat::Farbfeld);
 
@@ -1051,7 +1135,7 @@ mod tests {
             .job()
             .encoder()
             .unwrap()
-            .encode(PixelSlice::from(img.as_ref()).erase())
+            .encode(view(&img))
             .unwrap();
 
         let info = FarbfeldDecoderConfig::new()
@@ -1079,7 +1163,7 @@ mod tests {
             .job()
             .encoder()
             .unwrap()
-            .encode(PixelSlice::from(img.as_ref()).erase())
+            .encode(view(&img))
             .unwrap();
         assert_eq!(encoded.format(), ImageFormat::Qoi);
 
@@ -1090,7 +1174,7 @@ mod tests {
             .decode()
             .unwrap();
         let buf = decoded.into_buffer();
-        let rgb_img = buf.try_as_imgref::<rgb::Rgb<u8>>().unwrap();
+        let rgb_img = buf.as_view().as_imgref::<rgb::Rgb<u8>>().unwrap();
         assert_eq!(rgb_img.buf(), &pixels);
     }
 
@@ -1119,7 +1203,7 @@ mod tests {
             .job()
             .encoder()
             .unwrap()
-            .encode(PixelSlice::from(img.as_ref()).erase())
+            .encode(view(&img))
             .expect("all-gray RGB must encode as QOI RGB, not narrow to unencodable Gray8");
         // Round-trips bit-exactly as RGB (QOI has no grayscale layout).
         let decoded = QoiDecoderConfig::new()
@@ -1129,7 +1213,7 @@ mod tests {
             .decode()
             .unwrap();
         let buf = decoded.into_buffer();
-        let rgb_img = buf.try_as_imgref::<rgb::Rgb<u8>>().unwrap();
+        let rgb_img = buf.as_view().as_imgref::<rgb::Rgb<u8>>().unwrap();
         assert_eq!(rgb_img.buf(), &pixels);
     }
 
@@ -1154,7 +1238,7 @@ mod tests {
             .job()
             .encoder()
             .unwrap()
-            .encode(PixelSlice::from(img.as_ref()).erase())
+            .encode(view(&img))
             .expect("all-gray RGB must encode as 24-bit BMP, not narrow to unencodable Gray8");
         // Decodes without error; every output byte is the gray level
         // regardless of whether decode reports Gray8 or RGB.
@@ -1166,7 +1250,11 @@ mod tests {
             .unwrap();
         let buf = decoded.into_buffer();
         assert!(
-            buf.as_slice().contiguous_bytes().iter().all(|&b| b == 0x42),
+            buf.as_view()
+                .to_contiguous_bytes()
+                .unwrap()
+                .iter()
+                .all(|&b| b == 0x42),
             "every decoded sample must be the 0x42 gray level"
         );
     }
@@ -1205,7 +1293,7 @@ mod tests {
             .job()
             .encoder()
             .unwrap()
-            .encode(PixelSlice::from(img.as_ref()).erase())
+            .encode(view(&img))
             .unwrap();
 
         let decoded = QoiDecoderConfig::new()
@@ -1216,7 +1304,7 @@ mod tests {
             .unwrap();
         assert!(decoded.has_alpha());
         let buf = decoded.into_buffer();
-        let rgba_img = buf.try_as_imgref::<rgb::Rgba<u8>>().unwrap();
+        let rgba_img = buf.as_view().as_imgref::<rgb::Rgba<u8>>().unwrap();
         assert_eq!(rgba_img.buf(), &pixels);
     }
 
@@ -1237,7 +1325,7 @@ mod tests {
             .job()
             .encoder()
             .unwrap()
-            .encode(PixelSlice::from(img.as_ref()).erase())
+            .encode(view(&img))
             .unwrap();
 
         let info = QoiDecoderConfig::new().job().probe(encoded.data()).unwrap();
@@ -1271,7 +1359,7 @@ mod tests {
             .job()
             .encoder()
             .unwrap()
-            .encode(PixelSlice::from(img.as_ref()).erase())
+            .encode(view(&img))
             .unwrap();
 
         let mut stream = QoiDecoderConfig::new()
@@ -1285,15 +1373,15 @@ mod tests {
         // Row 0
         let (y, batch) = stream.next_batch().unwrap().unwrap();
         assert_eq!(y, 0);
-        assert_eq!(batch.rows(), 1);
+        assert_eq!(batch.height(), 1);
         assert_eq!(batch.width(), 2);
-        let row0 = batch.contiguous_bytes();
+        let row0 = batch.to_contiguous_bytes().unwrap();
         assert_eq!(&row0[..], &[255, 0, 0, 0, 255, 0]);
 
         // Row 1
         let (y, batch) = stream.next_batch().unwrap().unwrap();
         assert_eq!(y, 1);
-        let row1 = batch.contiguous_bytes();
+        let row1 = batch.to_contiguous_bytes().unwrap();
         assert_eq!(&row1[..], &[0, 0, 255, 42, 42, 42]);
 
         // Done
@@ -1333,14 +1421,10 @@ mod tests {
         let mut encoder = QoiEncoderConfig::new().job().encoder().unwrap();
 
         let img0 = imgref::ImgVec::new(row0.clone(), 2, 1);
-        encoder
-            .push_rows(PixelSlice::from(img0.as_ref()).erase())
-            .unwrap();
+        encoder.push_rows(view(&img0)).unwrap();
 
         let img1 = imgref::ImgVec::new(row1.clone(), 2, 1);
-        encoder
-            .push_rows(PixelSlice::from(img1.as_ref()).erase())
-            .unwrap();
+        encoder.push_rows(view(&img1)).unwrap();
 
         let output = encoder.finish().unwrap();
         assert_eq!(output.format(), ImageFormat::Qoi);
@@ -1353,7 +1437,7 @@ mod tests {
             .decode()
             .unwrap();
         let buf = decoded.into_buffer();
-        let result = buf.try_as_imgref::<rgb::Rgb<u8>>().unwrap();
+        let result = buf.as_view().as_imgref::<rgb::Rgb<u8>>().unwrap();
         assert_eq!(result.width(), 2);
         assert_eq!(result.height(), 2);
         let all_pixels: Vec<rgb::Rgb<u8>> = row0.into_iter().chain(row1).collect();
@@ -1364,14 +1448,14 @@ mod tests {
     fn pnm_decode_descriptors_exclude_rgba16() {
         // PNM decoder downscales non-gray 16-bit to 8-bit, so RGBA16 must
         // not appear in the supported decode descriptors.
-        let descs = PnmDecoderConfig::supported_descriptors();
+        let descs = PnmDecoderConfig::supported_pixel_formats();
         assert!(
-            !descs.contains(&PixelDescriptor::RGBA16_SRGB),
+            !descs.contains(&PixelFormat::RGBA16_SRGB),
             "PNM_DECODE_DESCRIPTORS should not contain RGBA16_SRGB"
         );
         // Gray16 IS preserved, so it should be present.
         assert!(
-            descs.contains(&PixelDescriptor::GRAY16_SRGB),
+            descs.contains(&PixelFormat::GRAY16_SRGB),
             "PNM_DECODE_DESCRIPTORS should contain GRAY16_SRGB"
         );
     }
@@ -1403,21 +1487,21 @@ mod tests {
     #[test]
     fn qoi_encode_descriptors() {
         use zencodec::encode::EncoderConfig;
-        let descs = QoiEncoderConfig::supported_descriptors();
-        assert!(descs.contains(&PixelDescriptor::RGB8_SRGB));
-        assert!(descs.contains(&PixelDescriptor::RGBA8_SRGB));
-        assert!(descs.contains(&PixelDescriptor::BGRA8_SRGB));
-        assert!(!descs.contains(&PixelDescriptor::GRAY8_SRGB));
+        let descs = QoiEncoderConfig::supported_pixel_formats();
+        assert!(descs.contains(&PixelFormat::RGB8_SRGB));
+        assert!(descs.contains(&PixelFormat::RGBA8_SRGB));
+        assert!(descs.contains(&PixelFormat::BGRA8_SRGB));
+        assert!(!descs.contains(&PixelFormat::GRAY8_SRGB));
     }
 
     #[cfg(feature = "qoi")]
     #[test]
     fn qoi_decode_descriptors() {
         use zencodec::decode::DecoderConfig;
-        let descs = QoiDecoderConfig::supported_descriptors();
-        assert!(descs.contains(&PixelDescriptor::RGB8_SRGB));
-        assert!(descs.contains(&PixelDescriptor::RGBA8_SRGB));
-        assert!(!descs.contains(&PixelDescriptor::BGRA8_SRGB));
+        let descs = QoiDecoderConfig::supported_pixel_formats();
+        assert!(descs.contains(&PixelFormat::RGB8_SRGB));
+        assert!(descs.contains(&PixelFormat::RGBA8_SRGB));
+        assert!(!descs.contains(&PixelFormat::BGRA8_SRGB));
     }
 
     #[cfg(feature = "qoi")]
@@ -1440,7 +1524,7 @@ mod tests {
             .job()
             .encoder()
             .unwrap()
-            .encode(PixelSlice::from(img.as_ref()).erase())
+            .encode(view(&img))
             .unwrap();
 
         let info = QoiDecoderConfig::new()
@@ -1450,7 +1534,7 @@ mod tests {
         assert_eq!(info.width, 2);
         assert_eq!(info.height, 2);
         assert!(info.has_alpha);
-        assert_eq!(info.native_format, PixelDescriptor::RGBA8_SRGB);
+        assert_eq!(info.native_format, PixelFormat::RGBA8_SRGB);
     }
 
     #[cfg(feature = "qoi")]
@@ -1470,7 +1554,7 @@ mod tests {
             .job()
             .encoder()
             .unwrap()
-            .encode(PixelSlice::from(img.as_ref()).erase())
+            .encode(view(&img))
             .unwrap();
         let result = QoiDecoderConfig::new()
             .job()
@@ -1490,7 +1574,7 @@ mod tests {
             .job()
             .encoder()
             .unwrap()
-            .encode(PixelSlice::from(img.as_ref()).erase())
+            .encode(view(&img))
             .unwrap();
 
         // max_width too small
@@ -1516,7 +1600,7 @@ mod tests {
             .job()
             .encoder()
             .unwrap()
-            .encode(PixelSlice::from(img.as_ref()).erase())
+            .encode(view(&img))
             .unwrap();
 
         // max_height too small — should fail at streaming_decoder creation
@@ -1540,7 +1624,7 @@ mod tests {
             .job()
             .encoder()
             .unwrap()
-            .encode(PixelSlice::from(img.as_ref()).erase())
+            .encode(view(&img))
             .unwrap();
 
         let limits = ResourceLimits::none().with_max_input_bytes(5); // too small
@@ -1588,7 +1672,7 @@ mod tests {
             .job()
             .encoder()
             .unwrap()
-            .encode(PixelSlice::from(img.as_ref()).erase())
+            .encode(view(&img))
             .unwrap();
 
         let mut stream = QoiDecoderConfig::new()
@@ -1601,13 +1685,13 @@ mod tests {
         // Row 0
         let (y, batch) = stream.next_batch().unwrap().unwrap();
         assert_eq!(y, 0);
-        let row0 = batch.contiguous_bytes();
+        let row0 = batch.to_contiguous_bytes().unwrap();
         assert_eq!(&row0[..], &[255, 0, 0, 255, 0, 255, 0, 128]);
 
         // Row 1
         let (y, batch) = stream.next_batch().unwrap().unwrap();
         assert_eq!(y, 1);
-        let row1 = batch.contiguous_bytes();
+        let row1 = batch.to_contiguous_bytes().unwrap();
         assert_eq!(&row1[..], &[0, 0, 255, 64, 42, 42, 42, 0]);
 
         // Done
@@ -1630,7 +1714,7 @@ mod tests {
             .job()
             .encoder()
             .unwrap()
-            .encode(PixelSlice::from(img.as_ref()).erase())
+            .encode(view(&img))
             .unwrap();
 
         let mut stream = QoiDecoderConfig::new()
@@ -1641,8 +1725,8 @@ mod tests {
         let (y, batch) = stream.next_batch().unwrap().unwrap();
         assert_eq!(y, 0);
         assert_eq!(batch.width(), 1);
-        assert_eq!(batch.rows(), 1);
-        assert_eq!(&batch.contiguous_bytes()[..], &[99, 88, 77]);
+        assert_eq!(batch.height(), 1);
+        assert_eq!(&batch.to_contiguous_bytes().unwrap()[..], &[99, 88, 77]);
 
         assert!(stream.next_batch().unwrap().is_none());
     }
@@ -1675,14 +1759,10 @@ mod tests {
         let mut encoder = QoiEncoderConfig::new().job().encoder().unwrap();
 
         let img0 = imgref::ImgVec::new(row0.clone(), 3, 1);
-        encoder
-            .push_rows(PixelSlice::from(img0.as_ref()).erase())
-            .unwrap();
+        encoder.push_rows(view(&img0)).unwrap();
 
         let img1 = imgref::ImgVec::new(row1.clone(), 3, 1);
-        encoder
-            .push_rows(PixelSlice::from(img1.as_ref()).erase())
-            .unwrap();
+        encoder.push_rows(view(&img1)).unwrap();
 
         let output = encoder.finish().unwrap();
 
@@ -1694,7 +1774,7 @@ mod tests {
             .unwrap();
         assert!(decoded.has_alpha());
         let buf = decoded.into_buffer();
-        let result = buf.try_as_imgref::<rgb::Rgba<u8>>().unwrap();
+        let result = buf.as_view().as_imgref::<rgb::Rgba<u8>>().unwrap();
         assert_eq!(result.width(), 3);
         assert_eq!(result.height(), 2);
     }
@@ -1708,14 +1788,12 @@ mod tests {
 
         let row0 = vec![rgb::Rgb { r: 0u8, g: 0, b: 0 }; 3];
         let img0 = imgref::ImgVec::new(row0, 3, 1);
-        encoder
-            .push_rows(PixelSlice::from(img0.as_ref()).erase())
-            .unwrap();
+        encoder.push_rows(view(&img0)).unwrap();
 
         // Different width — should error
         let row1 = vec![rgb::Rgb { r: 0u8, g: 0, b: 0 }; 5];
         let img1 = imgref::ImgVec::new(row1, 5, 1);
-        let result = encoder.push_rows(PixelSlice::from(img1.as_ref()).erase());
+        let result = encoder.push_rows(view(&img1));
         assert!(result.is_err());
     }
 
@@ -1761,9 +1839,9 @@ mod tests {
     #[cfg(feature = "bmp")]
     #[test]
     fn bmp_decode_descriptors_include_gray8() {
-        let descs = BmpDecoderConfig::supported_descriptors();
+        let descs = BmpDecoderConfig::supported_pixel_formats();
         assert!(
-            descs.contains(&PixelDescriptor::GRAY8_SRGB),
+            descs.contains(&PixelFormat::GRAY8_SRGB),
             "BMP_DECODE_DESCRIPTORS should contain GRAY8_SRGB"
         );
     }
@@ -1803,7 +1881,7 @@ mod tests {
             .job()
             .encoder()
             .unwrap()
-            .encode(PixelSlice::from(img.as_ref()).erase())
+            .encode(view(&img))
             .unwrap();
         assert_eq!(encoded.format(), ImageFormat::Hdr);
 
@@ -1818,7 +1896,7 @@ mod tests {
 
         // HDR decodes to RgbaF32 (promoted from RgbF32)
         let buf = decoded.into_buffer();
-        let rgba_img = buf.try_as_imgref::<rgb::Rgba<f32>>().unwrap();
+        let rgba_img = buf.as_view().as_imgref::<rgb::Rgba<f32>>().unwrap();
         let result = rgba_img.buf();
 
         // RGBE is lossy — verify within epsilon
@@ -1870,7 +1948,7 @@ mod tests {
             .job()
             .encoder()
             .unwrap()
-            .encode(PixelSlice::from(img.as_ref()).erase())
+            .encode(view(&img))
             .unwrap();
 
         let info = HdrDecoderConfig::new().job().probe(encoded.data()).unwrap();
@@ -1921,7 +1999,7 @@ mod tests {
             .job()
             .encoder()
             .unwrap()
-            .encode(PixelSlice::from(img.as_ref()).erase())
+            .encode(view(&img))
             .unwrap();
 
         let mut stream = HdrDecoderConfig::new()
@@ -1938,9 +2016,9 @@ mod tests {
         // Row 0
         let (y, batch) = stream.next_batch().unwrap().unwrap();
         assert_eq!(y, 0);
-        assert_eq!(batch.rows(), 1);
+        assert_eq!(batch.height(), 1);
         assert_eq!(batch.width(), 2);
-        let row0_bytes = batch.contiguous_bytes();
+        let row0_bytes = batch.to_contiguous_bytes().unwrap();
         // 2 pixels * 3 floats * 4 bytes = 24 bytes
         assert_eq!(row0_bytes.len(), 24);
         let r0 = f32::from_le_bytes([row0_bytes[0], row0_bytes[1], row0_bytes[2], row0_bytes[3]]);
@@ -1949,7 +2027,7 @@ mod tests {
         // Row 1
         let (y, batch) = stream.next_batch().unwrap().unwrap();
         assert_eq!(y, 1);
-        assert_eq!(batch.rows(), 1);
+        assert_eq!(batch.height(), 1);
 
         // Done
         assert!(stream.next_batch().unwrap().is_none());
@@ -1989,14 +2067,10 @@ mod tests {
         let mut encoder = HdrEncoderConfig::new().job().encoder().unwrap();
 
         let img0 = imgref::ImgVec::new(row0.clone(), 2, 1);
-        encoder
-            .push_rows(PixelSlice::from(img0.as_ref()).erase())
-            .unwrap();
+        encoder.push_rows(view(&img0)).unwrap();
 
         let img1 = imgref::ImgVec::new(row1.clone(), 2, 1);
-        encoder
-            .push_rows(PixelSlice::from(img1.as_ref()).erase())
-            .unwrap();
+        encoder.push_rows(view(&img1)).unwrap();
 
         let output = encoder.finish().unwrap();
         assert_eq!(output.format(), ImageFormat::Hdr);
@@ -2012,7 +2086,7 @@ mod tests {
         assert_eq!(decoded.height(), 2);
 
         let buf = decoded.into_buffer();
-        let rgba_img = buf.try_as_imgref::<rgb::Rgba<f32>>().unwrap();
+        let rgba_img = buf.as_view().as_imgref::<rgb::Rgba<f32>>().unwrap();
         let result = rgba_img.buf();
         let all_pixels: Vec<rgb::Rgb<f32>> = row0.into_iter().chain(row1).collect();
 
@@ -2088,7 +2162,7 @@ mod tests {
             .job()
             .encoder()
             .unwrap()
-            .encode(PixelSlice::from(img.as_ref()).erase())
+            .encode(view(&img))
             .unwrap();
         let result = HdrDecoderConfig::new()
             .job()
@@ -2123,7 +2197,7 @@ mod tests {
             .job()
             .encoder()
             .unwrap()
-            .encode(PixelSlice::from(img.as_ref()).erase())
+            .encode(view(&img))
             .unwrap();
 
         let decoded = TgaDecoderConfig::new()
@@ -2133,7 +2207,7 @@ mod tests {
             .decode()
             .unwrap();
         let buf = decoded.into_buffer();
-        let rgb_img = buf.try_as_imgref::<rgb::Rgb<u8>>().unwrap();
+        let rgb_img = buf.as_view().as_imgref::<rgb::Rgb<u8>>().unwrap();
         assert_eq!(rgb_img.buf(), &pixels);
     }
 
@@ -2154,7 +2228,7 @@ mod tests {
             .job()
             .encoder()
             .unwrap()
-            .encode(PixelSlice::from(img.as_ref()).erase())
+            .encode(view(&img))
             .unwrap();
 
         let decoded = TgaDecoderConfig::new()
@@ -2164,7 +2238,7 @@ mod tests {
             .decode()
             .unwrap();
         let buf = decoded.into_buffer();
-        let gray_img = buf.try_as_imgref::<rgb::Gray<u8>>().unwrap();
+        let gray_img = buf.as_view().as_imgref::<rgb::Gray<u8>>().unwrap();
         assert_eq!(gray_img.buf(), &pixels);
     }
 
@@ -2188,7 +2262,7 @@ mod tests {
             .job()
             .encoder()
             .unwrap()
-            .encode(PixelSlice::from(img.as_ref()).erase())
+            .encode(view(&img))
             .unwrap();
 
         let info = TgaDecoderConfig::new().job().probe(encoded.data()).unwrap();
@@ -2231,7 +2305,7 @@ mod tests {
             .job()
             .encoder()
             .unwrap()
-            .encode(PixelSlice::from(img.as_ref()).erase())
+            .encode(view(&img))
             .unwrap();
 
         let mut stream = TgaDecoderConfig::new()
@@ -2244,7 +2318,10 @@ mod tests {
 
         let (y, batch) = stream.next_batch().unwrap().unwrap();
         assert_eq!(y, 0);
-        assert_eq!(&batch.contiguous_bytes()[..], &[10, 20, 30, 40, 50, 60]);
+        assert_eq!(
+            &batch.to_contiguous_bytes().unwrap()[..],
+            &[10, 20, 30, 40, 50, 60]
+        );
 
         let (y, _) = stream.next_batch().unwrap().unwrap();
         assert_eq!(y, 1);
@@ -2265,9 +2342,7 @@ mod tests {
             rgb::Rgb { r: 4, g: 5, b: 6 },
         ];
         let img0 = imgref::ImgVec::new(row0, 2, 1);
-        encoder
-            .push_rows(PixelSlice::from(img0.as_ref()).erase())
-            .unwrap();
+        encoder.push_rows(view(&img0)).unwrap();
 
         let row1 = vec![
             rgb::Rgb { r: 7u8, g: 8, b: 9 },
@@ -2278,9 +2353,7 @@ mod tests {
             },
         ];
         let img1 = imgref::ImgVec::new(row1, 2, 1);
-        encoder
-            .push_rows(PixelSlice::from(img1.as_ref()).erase())
-            .unwrap();
+        encoder.push_rows(view(&img1)).unwrap();
 
         let output = encoder.finish().unwrap();
 
@@ -2291,7 +2364,7 @@ mod tests {
             .decode()
             .unwrap();
         let buf = decoded.into_buffer();
-        let result = buf.try_as_imgref::<rgb::Rgb<u8>>().unwrap();
+        let result = buf.as_view().as_imgref::<rgb::Rgb<u8>>().unwrap();
         assert_eq!(result.width(), 2);
         assert_eq!(result.height(), 2);
     }
@@ -2334,7 +2407,7 @@ mod tests {
             .job()
             .encoder()
             .unwrap()
-            .encode(PixelSlice::from(img.as_ref()).erase())
+            .encode(view(&img))
             .unwrap();
         let result = TgaDecoderConfig::new()
             .job()

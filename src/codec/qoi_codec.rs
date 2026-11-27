@@ -27,14 +27,13 @@ static QOI_DECODE_CAPS: DecodeCapabilities = DecodeCapabilities::new()
     .with_enforces_max_input_bytes(true)
     .with_inventory(cfg!(feature = "inventory"));
 
-static QOI_ENCODE_DESCRIPTORS: &[PixelDescriptor] = &[
-    PixelDescriptor::RGB8_SRGB,
-    PixelDescriptor::RGBA8_SRGB,
-    PixelDescriptor::BGRA8_SRGB,
+static QOI_ENCODE_FORMATS: &[PixelFormat] = &[
+    PixelFormat::RGB8_SRGB,
+    PixelFormat::RGBA8_SRGB,
+    PixelFormat::BGRA8_SRGB,
 ];
 
-static QOI_DECODE_DESCRIPTORS: &[PixelDescriptor] =
-    &[PixelDescriptor::RGB8_SRGB, PixelDescriptor::RGBA8_SRGB];
+static QOI_DECODE_FORMATS: &[PixelFormat] = &[PixelFormat::RGB8_SRGB, PixelFormat::RGBA8_SRGB];
 
 // ══════════════════════════════════════════════════════════════════════
 // QOI codec
@@ -73,8 +72,8 @@ impl zencodec::encode::EncoderConfig for QoiEncoderConfig {
         ImageFormat::Qoi
     }
 
-    fn supported_descriptors() -> &'static [PixelDescriptor] {
-        QOI_ENCODE_DESCRIPTORS
+    fn supported_pixel_formats() -> &'static [PixelFormat] {
+        QOI_ENCODE_FORMATS
     }
 
     fn capabilities() -> &'static EncodeCapabilities {
@@ -124,7 +123,7 @@ impl zencodec::encode::EncodeJob for QoiEncodeJob {
         self
     }
 
-    fn with_metadata(self, _meta: Metadata) -> Self {
+    fn with_unfiltered_metadata(self, _meta: Metadata) -> Self {
         self
     }
 
@@ -220,7 +219,7 @@ impl zencodec::encode::Encoder for QoiEncoder {
         16
     }
 
-    fn encode(self, pixels: PixelSlice<'_>) -> Result<EncodeOutput, Self::Error> {
+    fn encode(self, pixels: PixelView<'_>) -> Result<EncodeOutput, Self::Error> {
         // The usage paths are exclusive.
         if self.begun || self.stream.is_some() {
             return Err(BitmapError::InvalidData("encode after begin or push_rows".into()).into());
@@ -236,7 +235,7 @@ impl zencodec::encode::Encoder for QoiEncoder {
     /// patched at `finish`. Output grows by at most `pixels * (channels + 1)`
     /// bytes per call; the kernel's run state carries across calls, so the
     /// result is byte-identical to `encode`.
-    fn push_rows(&mut self, rows: PixelSlice<'_>) -> Result<(), Self::Error> {
+    fn push_rows(&mut self, rows: PixelView<'_>) -> Result<(), Self::Error> {
         self.push_rows_inner(rows)?;
         let total = self.sent + self.pending_output().len() as u64;
         super::check_output_total(self.limits.as_ref(), total)
@@ -246,10 +245,13 @@ impl zencodec::encode::Encoder for QoiEncoder {
         &mut self,
         width: u32,
         height: u32,
-        descriptor: PixelDescriptor,
+        descriptor: PixelFormat,
     ) -> Result<zencodec::encode::OutputTiming, Self::Error> {
         if self.begun {
             return Err(BitmapError::InvalidData("begin called twice".into()).into());
+        }
+        if width == 0 || height == 0 {
+            return Err(BitmapError::InvalidData("dimensions must be non-zero".into()).into());
         }
         let timing = self.begin_inner(width, height, descriptor)?;
         self.begun = true;
@@ -355,13 +357,13 @@ impl QoiEncoder {
     fn start_stream(
         &mut self,
         width: u32,
-        desc: PixelDescriptor,
+        desc: &PixelFormat,
         height: Option<u32>,
     ) -> Result<(), At<zencodec::CodecError>> {
         use crate::qoi::rapid_qoi::{QOI_HEADER_SIZE, QOI_MAGIC};
-        let channels: usize = match (desc.channel_type(), desc.layout()) {
-            (ChannelType::U8, ChannelLayout::Rgb) => 3,
-            (ChannelType::U8, ChannelLayout::Rgba | ChannelLayout::Bgra) => 4,
+        let channels: usize = match (desc.layout.sample, desc.layout.order) {
+            (SampleType::U8, ChannelOrder::Rgb) => 3,
+            (SampleType::U8, ChannelOrder::Rgba | ChannelOrder::Bgra) => 4,
             _ => {
                 return Err(<Self as zencodec::encode::Encoder>::reject(
                     zencodec::UnsupportedOperation::PixelFormat,
@@ -385,7 +387,7 @@ impl QoiEncoder {
             width,
             rows: 0,
             channels,
-            needs_swizzle: desc.layout() == ChannelLayout::Bgra,
+            needs_swizzle: desc.layout.order == ChannelOrder::Bgra,
             swizzle_buf: Vec::new(),
             len,
             drained: 0,
@@ -425,8 +427,8 @@ impl zencodec::decode::DecoderConfig for QoiDecoderConfig {
         &[ImageFormat::Qoi]
     }
 
-    fn supported_descriptors() -> &'static [PixelDescriptor] {
-        QOI_DECODE_DESCRIPTORS
+    fn supported_pixel_formats() -> &'static [PixelFormat] {
+        QOI_DECODE_FORMATS
     }
 
     fn capabilities() -> &'static DecodeCapabilities {
@@ -449,7 +451,6 @@ impl zencodec::decode::DecoderConfig for QoiDecoderConfig {
             pulse: zencodec::SharedPulse::default(),
             max_input_bytes: None,
             alloc_pref: AllocPref::CodecDefault,
-            policy: None,
         }
     }
 }
@@ -465,7 +466,6 @@ pub struct QoiDecodeJob {
     /// Allocation-fallibility preference from
     /// [`ResourceLimits::prefer_fallible_allocations`].
     alloc_pref: AllocPref,
-    policy: Option<DecodePolicy>,
 }
 
 impl<'a> zencodec::decode::DecodeJob<'a> for QoiDecodeJob {
@@ -483,11 +483,6 @@ impl<'a> zencodec::decode::DecodeJob<'a> for QoiDecodeJob {
         self.max_input_bytes = limits.max_input_bytes;
         self.alloc_pref = AllocPref::from(limits.prefer_fallible_allocations);
         self.limits = Some(convert_limits(&limits));
-        self
-    }
-
-    fn with_policy(mut self, policy: DecodePolicy) -> Self {
-        self.policy = Some(policy);
         self
     }
 
@@ -510,9 +505,9 @@ impl<'a> zencodec::decode::DecodeJob<'a> for QoiDecodeJob {
         let hdr = crate::qoi::decode::parse_header(data).map_err(zencodec::CodecError::of)?;
         let (width, height, has_alpha) = (hdr.width, hdr.height, hdr.has_alpha);
         let desc = if has_alpha {
-            PixelDescriptor::RGBA8_SRGB
+            PixelFormat::RGBA8_SRGB
         } else {
-            PixelDescriptor::RGB8_SRGB
+            PixelFormat::RGB8_SRGB
         };
         Ok(OutputInfo::full_decode(width, height, desc).with_alpha(has_alpha))
     }
@@ -538,7 +533,7 @@ impl<'a> zencodec::decode::DecodeJob<'a> for QoiDecodeJob {
     fn decoder(
         self,
         data: Cow<'a, [u8]>,
-        _preferred: &[PixelDescriptor],
+        _preferred: &[PixelFormat],
     ) -> Result<QoiDecoder<'a>, Self::Error> {
         if let Some(max) = self.max_input_bytes
             && data.len() as u64 > max
@@ -562,7 +557,7 @@ impl<'a> zencodec::decode::DecodeJob<'a> for QoiDecodeJob {
         self,
         data: Cow<'a, [u8]>,
         sink: &mut dyn zencodec::decode::DecodeRowSink,
-        preferred: &[PixelDescriptor],
+        preferred: &[PixelFormat],
     ) -> Result<OutputInfo, Self::Error> {
         zencodec::helpers::copy_decode_to_sink(self, data, sink, preferred, |e| {
             BitmapError::InvalidData(e.to_string()).into()
@@ -572,7 +567,7 @@ impl<'a> zencodec::decode::DecodeJob<'a> for QoiDecodeJob {
     fn streaming_decoder(
         self,
         data: Cow<'a, [u8]>,
-        _preferred: &[PixelDescriptor],
+        _preferred: &[PixelFormat],
     ) -> Result<QoiStreamingDecoder<'a>, Self::Error> {
         if let Some(max) = self.max_input_bytes
             && data.len() as u64 > max
@@ -603,9 +598,9 @@ impl<'a> zencodec::decode::DecodeJob<'a> for QoiDecodeJob {
         .map_err(zencodec::CodecError::of)?;
 
         let descriptor = if has_alpha {
-            PixelDescriptor::RGBA8_SRGB
+            PixelFormat::RGBA8_SRGB
         } else {
-            PixelDescriptor::RGB8_SRGB
+            PixelFormat::RGB8_SRGB
         };
         let info = ImageInfo::new(width, height, ImageFormat::Qoi)
             .with_alpha(has_alpha)
@@ -621,14 +616,14 @@ impl<'a> zencodec::decode::DecodeJob<'a> for QoiDecodeJob {
     fn animation_frame_decoder(
         self,
         _data: Cow<'a, [u8]>,
-        _preferred: &[PixelDescriptor],
+        _preferred: &[PixelFormat],
     ) -> Result<zencodec::Unsupported<At<zencodec::CodecError>>, Self::Error> {
         Err(BitmapError::from(zencodec::UnsupportedOperation::AnimationDecode).into())
     }
 
     fn dyn_incremental_decoder(
         self,
-        preferred: &[PixelDescriptor],
+        preferred: &[PixelFormat],
     ) -> Result<
         alloc::boxed::Box<zencodec::decode::DynIncrementalDecoder>,
         zencodec::decode::BoxedError,
@@ -644,7 +639,7 @@ impl QoiDecodeJob {
     /// Create an incremental (sans-I/O) decoder.
     pub fn into_incremental_decoder(
         self,
-        _preferred: &[PixelDescriptor],
+        _preferred: &[PixelFormat],
     ) -> Result<QoiIncrementalDecoder, At<zencodec::CodecError>> {
         let limits = self.limits.or(self.config.limits);
         Ok(QoiIncrementalDecoder {
@@ -694,7 +689,7 @@ pub struct QoiIncrementalDecoder {
     /// Absolute offset of the next byte to decode.
     pos: u64,
     info: Option<ImageInfo>,
-    descriptor: Option<PixelDescriptor>,
+    descriptor: Option<PixelFormat>,
     width: u32,
     height: u32,
     has_alpha: bool,
@@ -752,13 +747,10 @@ impl QoiIncrementalDecoder {
         )
         .map_err(|e| zencodec::decode::StepError::Codec(zencodec::CodecError::of(e)))?;
 
-        // Same labelling as the one-shot path (`layout_to_pixel_buffer`
-        // builds from typed `rgb` pixels, whose descriptor leaves the
-        // transfer unknown), so every decode path agrees on the descriptor.
         let descriptor = if has_alpha {
-            PixelDescriptor::RGBA8
+            PixelFormat::RGBA8_SRGB
         } else {
-            PixelDescriptor::RGB8
+            PixelFormat::RGB8_SRGB
         };
         self.info = Some(
             ImageInfo::new(width, height, ImageFormat::Qoi)
@@ -771,7 +763,7 @@ impl QoiIncrementalDecoder {
         self.height = height;
         self.has_alpha = has_alpha;
         self.row_bytes = row_bytes;
-        self.descriptor = Some(descriptor);
+        self.descriptor = Some(descriptor.clone());
         sink.begin(width, height, descriptor)
             .map_err(zencodec::decode::StepError::Sink)
     }
@@ -823,7 +815,7 @@ impl QoiIncrementalDecoder {
             }
             return Ok(self.need(QOI_HEADER_BYTES));
         }
-        let desc = self.descriptor.expect("set with info");
+        let desc = self.descriptor.as_ref().expect("set with info").clone();
         let (width, height, row_bytes) = (self.width, self.height, self.row_bytes);
 
         if self.next_row >= height {
@@ -853,7 +845,7 @@ impl QoiIncrementalDecoder {
         let mut used = 0usize;
         {
             let mut dst = sink
-                .provide_next_buffer(y, rows, width, desc)
+                .provide_next_buffer(zencodec::decode::RowStrip::new(y, width, rows), desc)
                 .map_err(zencodec::decode::StepError::Sink)?;
             for r in 0..rows {
                 let out = &mut dst.row_mut(r)[..row_bytes];
@@ -913,8 +905,8 @@ impl zencodec::decode::IncrementalDecode for QoiIncrementalDecoder {
         self.info.as_ref()
     }
 
-    fn output_descriptor(&self) -> Option<PixelDescriptor> {
-        self.descriptor
+    fn output_pixel_format(&self) -> Option<PixelFormat> {
+        self.descriptor.clone()
     }
 
     fn access_pattern(&self) -> zencodec::source::AccessPattern {
@@ -960,7 +952,7 @@ impl zencodec::decode::Decode for QoiDecoder<'_> {
 pub struct QoiStreamingDecoder<'a> {
     data: Cow<'a, [u8]>,
     info: ImageInfo,
-    descriptor: PixelDescriptor,
+    descriptor: PixelFormat,
     width: u32,
     height: u32,
     has_alpha: bool,
@@ -979,7 +971,7 @@ impl<'a> QoiStreamingDecoder<'a> {
     fn create(
         data: Cow<'a, [u8]>,
         info: ImageInfo,
-        descriptor: PixelDescriptor,
+        descriptor: PixelFormat,
         width: u32,
         height: u32,
         has_alpha: bool,
@@ -1006,7 +998,7 @@ impl<'a> QoiStreamingDecoder<'a> {
 impl zencodec::decode::StreamingDecode for QoiStreamingDecoder<'_> {
     type Error = At<zencodec::CodecError>;
 
-    fn next_batch(&mut self) -> Result<Option<(u32, PixelSlice<'_>)>, Self::Error> {
+    fn next_batch(&mut self) -> Result<Option<(u32, PixelView<'_>)>, Self::Error> {
         if self.current_row >= self.height {
             return Ok(None);
         }
@@ -1037,7 +1029,7 @@ impl zencodec::decode::StreamingDecode for QoiStreamingDecoder<'_> {
         let y = self.current_row;
         self.current_row += 1;
         let stride = self.row_buf.len();
-        let slice = PixelSlice::new(&self.row_buf, self.width, 1, stride, self.descriptor)
+        let slice = PixelView::new(&self.row_buf, self.width, 1, stride, &self.descriptor)
             .map_err(|inner| {
                 At::<zencodec::CodecError>::from(BitmapError::InvalidData(inner.to_string()))
             })?;
@@ -1055,7 +1047,7 @@ impl QoiEncoder {
         &mut self,
         width: u32,
         height: u32,
-        descriptor: PixelDescriptor,
+        descriptor: PixelFormat,
     ) -> Result<zencodec::encode::OutputTiming, At<zencodec::CodecError>> {
         if self.stream.is_some() {
             return Err(BitmapError::InvalidData("begin after rows were pushed".into()).into());
@@ -1065,17 +1057,17 @@ impl QoiEncoder {
                 .check(width, height)
                 .map_err(zencodec::CodecError::of)?;
         }
-        self.start_stream(width, descriptor, Some(height))?;
+        self.start_stream(width, &descriptor, Some(height))?;
         // Each pixel is coded as it arrives; only an open run waits.
         Ok(zencodec::encode::OutputTiming::streaming(0))
     }
 
-    fn push_rows_inner(&mut self, rows: PixelSlice<'_>) -> Result<(), At<zencodec::CodecError>> {
-        let desc = rows.descriptor();
-        let channels: usize = match (desc.channel_type(), desc.layout()) {
-            (ChannelType::U8, ChannelLayout::Rgb) => 3,
-            (ChannelType::U8, ChannelLayout::Rgba) => 4,
-            (ChannelType::U8, ChannelLayout::Bgra) => 4,
+    fn push_rows_inner(&mut self, rows: PixelView<'_>) -> Result<(), At<zencodec::CodecError>> {
+        let desc = rows.format();
+        let channels: usize = match (desc.layout.sample, desc.layout.order) {
+            (SampleType::U8, ChannelOrder::Rgb) => 3,
+            (SampleType::U8, ChannelOrder::Rgba) => 4,
+            (SampleType::U8, ChannelOrder::Bgra) => 4,
             _ => {
                 return Err(Self::reject(zencodec::UnsupportedOperation::PixelFormat));
             }
@@ -1089,7 +1081,7 @@ impl QoiEncoder {
         let st = self.stream.as_mut().expect("started above");
         if st.width != rows.width()
             || st.channels != channels
-            || st.needs_swizzle != (desc.layout() == ChannelLayout::Bgra)
+            || st.needs_swizzle != (desc.layout.order == ChannelOrder::Bgra)
         {
             return Err(BitmapError::InvalidData(
                 "push_rows: width or pixel layout changed".into(),
@@ -1097,14 +1089,14 @@ impl QoiEncoder {
             .into());
         }
         if let Some(declared) = st.declared_height
-            && total_rows_would_exceed(st.rows, rows.rows(), declared)
+            && total_rows_would_exceed(st.rows, rows.height(), declared)
         {
             return Err(BitmapError::InvalidData(alloc::format!(
                 "push_rows: more than the {declared} rows declared at begin"
             ))
             .into());
         }
-        let total_rows = st.rows.checked_add(rows.rows()).ok_or_else(|| {
+        let total_rows = st.rows.checked_add(rows.height()).ok_or_else(|| {
             At::<zencodec::CodecError>::from(BitmapError::DimensionsTooLarge {
                 width: st.width,
                 height: u32::MAX,
@@ -1116,7 +1108,7 @@ impl QoiEncoder {
                 .map_err(zencodec::CodecError::of)?;
         }
 
-        let bytes = rows.contiguous_bytes();
+        let bytes = super::contiguous_bytes(&rows)?;
         let pixels: &[u8] = if st.needs_swizzle {
             st.swizzle_buf.clear();
             st.swizzle_buf.extend_from_slice(&bytes);
@@ -1184,10 +1176,7 @@ impl QoiEncoder {
         Ok(EncodeOutput::new(st.out, ImageFormat::Qoi))
     }
 
-    fn encode_inner(
-        self,
-        pixels: PixelSlice<'_>,
-    ) -> Result<EncodeOutput, At<zencodec::CodecError>> {
+    fn encode_inner(self, pixels: PixelView<'_>) -> Result<EncodeOutput, At<zencodec::CodecError>> {
         // Bit-exact load-bearing narrowing (dead alpha / chroma-free /
         // replicated-low-bits) before format mapping — see
         // `super::reduce_for_raw_encode`. QOI has no grayscale layout, so
@@ -1195,30 +1184,30 @@ impl QoiEncoder {
         // RGB) while still allowing dead-alpha and bit-depth reductions.
         let reduced = super::reduce_for_raw_encode(&pixels, |d| {
             matches!(
-                (d.channel_type(), d.layout()),
-                (ChannelType::U8, ChannelLayout::Rgb)
-                    | (ChannelType::U8, ChannelLayout::Rgba)
-                    | (ChannelType::U8, ChannelLayout::Bgra)
+                (d.layout.sample, d.layout.order),
+                (SampleType::U8, ChannelOrder::Rgb)
+                    | (SampleType::U8, ChannelOrder::Rgba)
+                    | (SampleType::U8, ChannelOrder::Bgra)
             )
         });
         let pixels = match &reduced {
-            Some(buf) => buf.as_slice(),
+            Some(buf) => buf.as_view(),
             None => pixels,
         };
         let stop: &dyn Stop = &self.pulse;
-        let desc = pixels.descriptor();
+        let desc = pixels.format();
         let w = pixels.width();
-        let h = pixels.rows();
+        let h = pixels.height();
 
         if let Some(limits) = self.effective_limits() {
             limits.check(w, h).map_err(zencodec::CodecError::of)?;
         }
 
-        let bytes = pixels.contiguous_bytes();
-        let layout = match (desc.channel_type(), desc.layout()) {
-            (ChannelType::U8, ChannelLayout::Rgb) => crate::PixelLayout::Rgb8,
-            (ChannelType::U8, ChannelLayout::Rgba) => crate::PixelLayout::Rgba8,
-            (ChannelType::U8, ChannelLayout::Bgra) => crate::PixelLayout::Bgra8,
+        let bytes = super::contiguous_bytes(&pixels)?;
+        let layout = match (desc.layout.sample, desc.layout.order) {
+            (SampleType::U8, ChannelOrder::Rgb) => crate::PixelLayout::Rgb8,
+            (SampleType::U8, ChannelOrder::Rgba) => crate::PixelLayout::Rgba8,
+            (SampleType::U8, ChannelOrder::Bgra) => crate::PixelLayout::Bgra8,
             // A well-formed request for a pixel format this encoder does not
             // support — caller-request-origin, routed via the existing
             // zencodec::UnsupportedOperation::PixelFormat axis.
