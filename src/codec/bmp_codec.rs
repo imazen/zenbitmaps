@@ -267,7 +267,7 @@ impl zencodec::encode::Encoder for BmpEncoder {
                 .check(width, height)
                 .map_err(zencodec::CodecError::of)?;
         }
-        let row_bytes = width as usize * descriptor.layout.bytes_per_pixel();
+        let row_bytes = width as usize * descriptor.layout().bytes_per_pixel();
         let acc = self.rows.as_mut().expect("rows were just initialized");
         acc.data
             .try_reserve(row_bytes * rows.height() as usize)
@@ -296,7 +296,7 @@ impl zencodec::encode::Encoder for BmpEncoder {
                 BitmapError::InvalidData("finish: fewer rows than begin declared".into()).into(),
             );
         }
-        let stride = rows.width as usize * rows.descriptor.layout.bytes_per_pixel();
+        let stride = rows.width as usize * rows.descriptor.layout().bytes_per_pixel();
         let pixels = PixelView::new(
             &rows.data,
             rows.width,
@@ -311,7 +311,7 @@ impl zencodec::encode::Encoder for BmpEncoder {
 
 /// The BMP layout that stores `desc` directly, and whether it has alpha.
 fn bmp_layout(desc: &PixelFormat) -> Option<(crate::PixelLayout, bool)> {
-    match (desc.layout.sample, desc.layout.order) {
+    match (desc.layout().sample(), desc.layout().order()) {
         (SampleType::U8, ChannelOrder::Rgb) => Some((crate::PixelLayout::Rgb8, false)),
         (SampleType::U8, ChannelOrder::Rgba) => Some((crate::PixelLayout::Rgba8, true)),
         (SampleType::U8, ChannelOrder::Bgra) => Some((crate::PixelLayout::Bgra8, true)),
@@ -332,7 +332,7 @@ impl BmpEncoder {
         // while still allowing dead-alpha and bit-depth reductions.
         let reduced = super::reduce_for_raw_encode(&pixels, |d| {
             matches!(
-                (d.layout.sample, d.layout.order),
+                (d.layout().sample(), d.layout().order()),
                 (SampleType::U8, ChannelOrder::Rgb)
                     | (SampleType::U8, ChannelOrder::Rgba)
                     | (SampleType::U8, ChannelOrder::Bgra)

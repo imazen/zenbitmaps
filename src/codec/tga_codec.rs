@@ -187,7 +187,7 @@ impl TgaEncoder {
 fn pixel_slice_to_tga_layout(
     desc: &PixelFormat,
 ) -> Result<crate::PixelLayout, At<zencodec::CodecError>> {
-    match (desc.layout.sample, desc.layout.order) {
+    match (desc.layout().sample(), desc.layout().order()) {
         (SampleType::U8, ChannelOrder::Rgb) => Ok(crate::PixelLayout::Rgb8),
         (SampleType::U8, ChannelOrder::Rgba) => Ok(crate::PixelLayout::Rgba8),
         (SampleType::U8, ChannelOrder::Gray) => Ok(crate::PixelLayout::Gray8),

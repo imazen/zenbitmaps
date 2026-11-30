@@ -48,7 +48,7 @@ zenbench = "0.1.10"
 zencodec-testkit = ">=0.3.0, <0.5.0"
 # Drivers for the incremental (sans-I/O) path (benches + tests); unpublished,
 # so it comes from the zencodec repo at the same commit the patch below pins.
-zencodec-io = { git = "https://github.com/imazen/zencodec", rev = "c52b17d196474bdb44821079d0487468e8b5979b", features = ["std"] }
+zencodec-io = { git = "https://github.com/imazen/zencodec", rev = "969ddd62f4defd2e80685e3c3cab8794c318f3be", features = ["std"] }
 # Real-photo benchmark inputs (benches/qoi_photos.rs): decode the corpus
 # PNGs and resample them to each benchmarked size with our own crates.
 zenpng = ">=0.2.0, <0.4.0"
@@ -120,12 +120,12 @@ required-features = ["simd"]
 # Swap for published versions when released.
 [patch.crates-io]
 zenflate = { git = "https://github.com/imazen/zenflate", rev = "7270e38faca9cdbae793938fa229d40ac4fe4c39" }
-zencodec = { git = "https://github.com/imazen/zencodec", rev = "c52b17d196474bdb44821079d0487468e8b5979b" }
-zencodec-io = { git = "https://github.com/imazen/zencodec", rev = "c52b17d196474bdb44821079d0487468e8b5979b" }
-zencodec-testkit = { git = "https://github.com/imazen/zencodec", rev = "c52b17d196474bdb44821079d0487468e8b5979b" }
-zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "07a9efb91a3e2d1a693db1b0d057377efcd35966" }
-zenpixels-convert = { git = "https://github.com/imazen/zenpixels", rev = "07a9efb91a3e2d1a693db1b0d057377efcd35966" }
+zencodec = { git = "https://github.com/imazen/zencodec", rev = "969ddd62f4defd2e80685e3c3cab8794c318f3be" }
+zencodec-io = { git = "https://github.com/imazen/zencodec", rev = "969ddd62f4defd2e80685e3c3cab8794c318f3be" }
+zencodec-testkit = { git = "https://github.com/imazen/zencodec", rev = "969ddd62f4defd2e80685e3c3cab8794c318f3be" }
+zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "2e5a1735f60dec2888ed07db29be936cdf9bf9db" }
+zenpixels-convert = { git = "https://github.com/imazen/zenpixels", rev = "2e5a1735f60dec2888ed07db29be936cdf9bf9db" }
 garb = { git = "https://github.com/imazen/garb", rev = "457ff8b9153e9d675a39dc098052b2ffeb6206fa" }
 linear-srgb = { git = "https://github.com/imazen/linear-srgb", rev = "ae83f19426737635fee3dd16f228681019f52585" }
-zenpng = { git = "https://github.com/imazen/zenpng", rev = "a25ffa82da11610e86c869529fed3c12cc9ec613" }
-zenresize = { git = "https://github.com/imazen/zenresize", rev = "f6e5cdee90a0b468b2a97d21205f67f82ddca232" }
+zenpng = { git = "https://github.com/imazen/zenpng", rev = "d00977dd5d3cfe275dee3656404229972783e99d" }
+zenresize = { git = "https://github.com/imazen/zenresize", rev = "13dd36ad56348f72a00d966cec98428cc4b27854" }

@@ -171,7 +171,7 @@ pub struct FarbfeldEncoder {
 fn farbfeld_file(
     desc: &PixelFormat,
 ) -> Result<super::row_stream::RowFile, At<zencodec::CodecError>> {
-    let layout = match (desc.layout.sample, desc.layout.order) {
+    let layout = match (desc.layout().sample(), desc.layout().order()) {
         (SampleType::U16, ChannelOrder::Rgba) => crate::PixelLayout::Rgba16,
         (SampleType::U8, ChannelOrder::Rgba) => crate::PixelLayout::Rgba8,
         (SampleType::U8, ChannelOrder::Rgb) => crate::PixelLayout::Rgb8,
@@ -630,7 +630,7 @@ impl FarbfeldEncoder {
         }
 
         let bytes = super::contiguous_bytes(&pixels)?;
-        let layout = match (desc.layout.sample, desc.layout.order) {
+        let layout = match (desc.layout().sample(), desc.layout().order()) {
             (SampleType::U16, ChannelOrder::Rgba) => crate::PixelLayout::Rgba16,
             (SampleType::U8, ChannelOrder::Rgba) => crate::PixelLayout::Rgba8,
             (SampleType::U8, ChannelOrder::Rgb) => crate::PixelLayout::Rgb8,

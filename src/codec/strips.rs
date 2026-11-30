@@ -504,7 +504,7 @@ impl<F: StripFormat> IncrementalDecode for StripDecoder<F> {
 /// Strip height: as many rows as fit [`STRIP_TARGET_BYTES`] of output.
 fn rows_per_strip(width: u32, height: u32, desc: &PixelFormat) -> u32 {
     let row = (width as usize)
-        .saturating_mul(desc.layout.bytes_per_pixel())
+        .saturating_mul(desc.layout().bytes_per_pixel())
         .max(1);
     ((STRIP_TARGET_BYTES / row).max(1) as u32).min(height.max(1))
 }
@@ -523,7 +523,7 @@ fn copy_rows(
     src: PixelView<'_>,
 ) -> Result<(), StepError<At<CodecError>>> {
     let (w, n, desc) = (src.width(), src.height(), src.format().clone());
-    let row_bytes = w as usize * desc.layout.bytes_per_pixel();
+    let row_bytes = w as usize * desc.layout().bytes_per_pixel();
     let mut dst = sink
         .provide_next_buffer(RowStrip::new(y, w, n), desc)
         .map_err(StepError::Sink)?;

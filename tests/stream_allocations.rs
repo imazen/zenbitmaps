@@ -34,7 +34,7 @@ where
     <C::Job as EncodeJob>::Enc: Encoder,
 {
     let (w, strip, h) = (512u32, 8u32, 32u32);
-    let stride = w as usize * desc.layout.bytes_per_pixel();
+    let stride = w as usize * desc.layout().bytes_per_pixel();
     let px = noise(stride * h as usize);
     let mut enc = cfg.job().encoder().unwrap();
     enc.begin(w, h, desc.clone()).unwrap();

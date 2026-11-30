@@ -183,7 +183,7 @@ fn hdr_file(desc: &PixelFormat) -> Result<super::row_stream::RowFile, At<zencode
 fn pixel_slice_to_hdr_layout(
     desc: &PixelFormat,
 ) -> Result<crate::PixelLayout, At<zencodec::CodecError>> {
-    match (desc.layout.sample, desc.layout.order) {
+    match (desc.layout().sample(), desc.layout().order()) {
         (SampleType::F32, ChannelOrder::Rgb) => Ok(crate::PixelLayout::RgbF32),
         (SampleType::U8, ChannelOrder::Rgb) => Ok(crate::PixelLayout::Rgb8),
         // A well-formed request for a pixel format this encoder does not

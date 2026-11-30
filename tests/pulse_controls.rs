@@ -106,7 +106,7 @@ where
         .decode()
         .unwrap();
     let decoded = decoded.pixels();
-    let row = decoded.width() as usize * decoded.format().layout.bytes_per_pixel();
+    let row = decoded.width() as usize * decoded.format().layout().bytes_per_pixel();
     let expected: Vec<u8> = (0..decoded.height())
         .flat_map(|y| decoded.row(y)[..row].to_vec())
         .collect();

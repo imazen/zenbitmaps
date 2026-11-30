@@ -223,7 +223,7 @@ impl RowStream {
 /// descriptors.
 pub(crate) fn pnm_file(desc: &PixelFormat) -> Option<RowFile> {
     use crate::pnm::PnmFormat;
-    Some(match (desc.layout.sample, desc.layout.order) {
+    Some(match (desc.layout().sample(), desc.layout().order()) {
         (SampleType::U8, ChannelOrder::Rgb) => RowFile::Pnm(PnmFormat::Ppm, PixelLayout::Rgb8),
         (SampleType::U8, ChannelOrder::Rgba) => RowFile::Pnm(PnmFormat::Pam, PixelLayout::Rgba8),
         (SampleType::U8, ChannelOrder::Gray) => RowFile::Pnm(PnmFormat::Pgm, PixelLayout::Gray8),

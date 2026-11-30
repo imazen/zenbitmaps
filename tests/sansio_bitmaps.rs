@@ -37,7 +37,7 @@ fn one_shot<C: DecoderConfig>(cfg: &C, data: &[u8]) -> Option<Pixels> {
         .decode()
         .ok()?;
     let s = out.pixels();
-    let row = s.width() as usize * s.format().layout.bytes_per_pixel();
+    let row = s.width() as usize * s.format().layout().bytes_per_pixel();
     let mut bytes = Vec::new();
     for y in 0..s.height() {
         bytes.extend_from_slice(&s.row(y)[..row]);
@@ -431,7 +431,7 @@ fn stream_encode<C: EncoderConfig>(
 where
     <C::Job as EncodeJob>::Enc: Encoder,
 {
-    let stride = w as usize * desc.layout.bytes_per_pixel();
+    let stride = w as usize * desc.layout().bytes_per_pixel();
     let mut enc = cfg.clone().job().encoder().unwrap();
     if let Some(timing) = declare {
         assert_eq!(enc.begin(w, h, desc.clone()).unwrap(), timing);
@@ -488,9 +488,9 @@ fn check_stream<C: EncoderConfig>(
     }
     // Strided strips (rows padded apart) are written a row at a time, with
     // no gathering copy; the bytes are the same.
-    let row_bytes = w as usize * desc.layout.bytes_per_pixel();
+    let row_bytes = w as usize * desc.layout().bytes_per_pixel();
     // Three pixels of padding: a stride must hold whole pixels.
-    let padded_stride = row_bytes + 3 * desc.layout.bytes_per_pixel();
+    let padded_stride = row_bytes + 3 * desc.layout().bytes_per_pixel();
     let mut padded = vec![0xEEu8; padded_stride * h as usize];
     for y in 0..h as usize {
         padded[y * padded_stride..][..row_bytes]
@@ -524,7 +524,7 @@ fn check_stream<C: EncoderConfig>(
         assert_eq!(out, expected, "{name} strided strips of {strip}");
     }
     // Declared height is enforced.
-    let stride = w as usize * desc.layout.bytes_per_pixel();
+    let stride = w as usize * desc.layout().bytes_per_pixel();
     let mut enc = cfg.clone().job().encoder().unwrap();
     enc.begin(w, h - 1, desc.clone()).unwrap();
     let all = PixelView::new(pixels, w, h, stride, desc).unwrap();

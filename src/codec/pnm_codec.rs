@@ -237,7 +237,7 @@ impl PnmEncoder {
                 limits,
                 self.stop(),
             )?),
-            None if matches!(desc.layout.sample, SampleType::F32) => {
+            None if matches!(desc.layout().sample(), SampleType::F32) => {
                 if let (Some(l), Some(h)) = (&limits, height) {
                     l.check(width, h).map_err(zencodec::CodecError::of)?;
                 }
@@ -796,7 +796,7 @@ impl PnmEncoder {
                     )
                     .into());
                 }
-                let row_bytes = *width as usize * descriptor.layout.bytes_per_pixel();
+                let row_bytes = *width as usize * descriptor.layout().bytes_per_pixel();
                 for y in 0..rows.height() {
                     data.extend_from_slice(&rows.row(y)[..row_bytes]);
                 }
@@ -824,7 +824,7 @@ impl PnmEncoder {
                     )
                     .into());
                 }
-                let row_bytes = width as usize * descriptor.layout.bytes_per_pixel();
+                let row_bytes = width as usize * descriptor.layout().bytes_per_pixel();
                 let slice =
                     PixelView::new(&data, width, rows, row_bytes, &descriptor).map_err(|e| {
                         At::<zencodec::CodecError>::from(BitmapError::InvalidData(e.to_string()))
@@ -853,7 +853,7 @@ impl PnmEncoder {
             limits.check(w, h).map_err(zencodec::CodecError::of)?;
         }
 
-        match (desc.layout.sample, desc.layout.order) {
+        match (desc.layout().sample(), desc.layout().order()) {
             (SampleType::U8, ChannelOrder::Rgb) => {
                 let bytes = super::contiguous_bytes(&pixels)?;
                 let encoded = pnm::encode(
@@ -921,7 +921,7 @@ impl PnmEncoder {
             }
             (SampleType::F32, ChannelOrder::Rgba) => {
                 // PFM has no alpha channel — drop alpha and write PFM color.
-                let bpp = desc.layout.bytes_per_pixel();
+                let bpp = desc.layout().bytes_per_pixel();
                 let mut rgb_bytes = Vec::with_capacity(w as usize * h as usize * 12);
                 for y in 0..h {
                     let row = pixels.row(y);

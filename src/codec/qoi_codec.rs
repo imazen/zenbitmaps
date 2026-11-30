@@ -361,7 +361,7 @@ impl QoiEncoder {
         height: Option<u32>,
     ) -> Result<(), At<zencodec::CodecError>> {
         use crate::qoi::rapid_qoi::{QOI_HEADER_SIZE, QOI_MAGIC};
-        let channels: usize = match (desc.layout.sample, desc.layout.order) {
+        let channels: usize = match (desc.layout().sample(), desc.layout().order()) {
             (SampleType::U8, ChannelOrder::Rgb) => 3,
             (SampleType::U8, ChannelOrder::Rgba | ChannelOrder::Bgra) => 4,
             _ => {
@@ -387,7 +387,7 @@ impl QoiEncoder {
             width,
             rows: 0,
             channels,
-            needs_swizzle: desc.layout.order == ChannelOrder::Bgra,
+            needs_swizzle: desc.layout().order() == ChannelOrder::Bgra,
             swizzle_buf: Vec::new(),
             len,
             drained: 0,
@@ -1064,7 +1064,7 @@ impl QoiEncoder {
 
     fn push_rows_inner(&mut self, rows: PixelView<'_>) -> Result<(), At<zencodec::CodecError>> {
         let desc = rows.format();
-        let channels: usize = match (desc.layout.sample, desc.layout.order) {
+        let channels: usize = match (desc.layout().sample(), desc.layout().order()) {
             (SampleType::U8, ChannelOrder::Rgb) => 3,
             (SampleType::U8, ChannelOrder::Rgba) => 4,
             (SampleType::U8, ChannelOrder::Bgra) => 4,
@@ -1081,7 +1081,7 @@ impl QoiEncoder {
         let st = self.stream.as_mut().expect("started above");
         if st.width != rows.width()
             || st.channels != channels
-            || st.needs_swizzle != (desc.layout.order == ChannelOrder::Bgra)
+            || st.needs_swizzle != (desc.layout().order() == ChannelOrder::Bgra)
         {
             return Err(BitmapError::InvalidData(
                 "push_rows: width or pixel layout changed".into(),
@@ -1184,7 +1184,7 @@ impl QoiEncoder {
         // RGB) while still allowing dead-alpha and bit-depth reductions.
         let reduced = super::reduce_for_raw_encode(&pixels, |d| {
             matches!(
-                (d.layout.sample, d.layout.order),
+                (d.layout().sample(), d.layout().order()),
                 (SampleType::U8, ChannelOrder::Rgb)
                     | (SampleType::U8, ChannelOrder::Rgba)
                     | (SampleType::U8, ChannelOrder::Bgra)
@@ -1204,7 +1204,7 @@ impl QoiEncoder {
         }
 
         let bytes = super::contiguous_bytes(&pixels)?;
-        let layout = match (desc.layout.sample, desc.layout.order) {
+        let layout = match (desc.layout().sample(), desc.layout().order()) {
             (SampleType::U8, ChannelOrder::Rgb) => crate::PixelLayout::Rgb8,
             (SampleType::U8, ChannelOrder::Rgba) => crate::PixelLayout::Rgba8,
             (SampleType::U8, ChannelOrder::Bgra) => crate::PixelLayout::Bgra8,
