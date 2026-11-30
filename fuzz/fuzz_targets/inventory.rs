@@ -14,12 +14,12 @@ fuzz_target!(|data: &[u8]| {
     // The BMP walker takes different paths under Strict and Permissive.
     for policy in [
         zencodec::decode::DecodePolicy::none().with_strict(true),
-        zencodec::decode::DecodePolicy::permissive(),
+        zencodec::decode::DecodePolicy::none().with_allow_truncated(true),
     ] {
-        if let Ok(inv) = zenbitmaps::BmpDecoderConfig::new()
+        if let Ok(job) = zenbitmaps::BmpDecoderConfig::new()
             .job()
-            .with_policy(policy)
-            .inventory(data)
+            .try_with_policy(policy)
+            && let Ok(inv) = job.inventory(data)
         {
             inv.validate().expect("BMP inventory must tile the input");
         }

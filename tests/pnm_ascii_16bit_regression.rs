@@ -33,7 +33,7 @@ fn ascii_pnm_16bit_no_oob_panic_51() {
         // panicked pre-fix (declared stride·height overran the short data).
         // Reaching past it means the buffer is self-consistent.
         let px = out.pixels();
-        assert!(px.width() >= 1 && px.rows() >= 1);
+        assert!(px.width() >= 1 && px.height() >= 1);
     }
 }
 

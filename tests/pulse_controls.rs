@@ -14,7 +14,7 @@ use zencodec::encode::{EncodeJob, Encoder, EncoderConfig};
 use zencodec::how_far::{Child, Execution, PhaseSpec, PlanError, Pulse, Report};
 use zencodec::{CodecError, ErrorCategory, SharedPulse};
 use zencodec_io::{CollectSink, DriveFailure, drive_from_slice};
-use zenpixels::{PixelDescriptor, PixelSlice};
+use zenpixels::{PixelView, formats};
 
 /// A deadline that has passed once `polls` reaches `fail_at`, and stays passed.
 struct Deadline {
@@ -73,7 +73,7 @@ fn each_stop_point<T>(what: &str, mut run: impl FnMut(Deadline) -> Result<T, At<
     }
 }
 
-fn check_format<E, D>(what: &str, enc: E, dec: D, pixels: PixelSlice<'_>)
+fn check_format<E, D>(what: &str, enc: E, dec: D, pixels: PixelView<'_>)
 where
     E: EncoderConfig<Error = At<CodecError>>,
     <E::Job as EncodeJob>::Enc: Encoder<Error = At<CodecError>>,
@@ -106,8 +106,8 @@ where
         .decode()
         .unwrap();
     let decoded = decoded.pixels();
-    let row = decoded.width() as usize * decoded.descriptor().bytes_per_pixel();
-    let expected: Vec<u8> = (0..decoded.rows())
+    let row = decoded.width() as usize * decoded.format().layout().bytes_per_pixel();
+    let expected: Vec<u8> = (0..decoded.height())
         .flat_map(|y| decoded.row(y)[..row].to_vec())
         .collect();
     let polls = Arc::new(AtomicUsize::new(0));
@@ -144,17 +144,18 @@ where
         }
     }
 
-    // The deprecated cancellation-only adapter still reaches the retained pulse.
+    // The cancellation-only StopOnly adapter also reaches the retained pulse.
     let polls = Arc::new(AtomicUsize::new(0));
-    #[allow(deprecated)]
     let error = dec
         .clone()
         .job()
-        .with_stop(zencodec::StopToken::new(deadline(&polls, 0)))
+        .with_pulse(SharedPulse::new(zencodec::how_far::StopOnly::new(
+            deadline(&polls, 0),
+        )))
         .decoder(Cow::Borrowed(bytes), &[])
         .and_then(|d| d.decode())
         .unwrap_err();
-    assert_timed_out(&error, &format!("{what} legacy with_stop"));
+    assert_timed_out(&error, &format!("{what} StopOnly adapter"));
 }
 
 fn rgb8(width: u32, height: u32) -> Vec<u8> {
@@ -170,8 +171,7 @@ fn every_format_polls_the_retained_and_borrowed_pulse() {
     // between strips.
     let (w, h) = (512u32, 384u32);
     let bytes = rgb8(w, h);
-    let pixels =
-        || PixelSlice::new(&bytes, w, h, w as usize * 3, PixelDescriptor::RGB8_SRGB).unwrap();
+    let pixels = || PixelView::new(&bytes, w, h, w as usize * 3, &formats::RGB8_SRGB).unwrap();
     check_format(
         "pnm",
         PnmEncoderConfig::new(),
@@ -214,14 +214,7 @@ fn every_format_polls_the_retained_and_borrowed_pulse() {
             "hdr",
             HdrEncoderConfig::new(),
             HdrDecoderConfig::new(),
-            PixelSlice::new(
-                &floats,
-                w,
-                h,
-                w as usize * 12,
-                PixelDescriptor::RGBF32_LINEAR,
-            )
-            .unwrap(),
+            PixelView::new(&floats, w, h, w as usize * 12, &formats::RGBF32_LINEAR).unwrap(),
         );
     }
 }

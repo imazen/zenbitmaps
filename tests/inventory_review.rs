@@ -31,7 +31,13 @@ fn decode<C: DecoderConfig>(cfg: C, data: &[u8]) -> Result<(u32, u32, Vec<u8>), 
         .map_err(|e| e.to_string())?;
     let out = dec.decode().map_err(|e| e.to_string())?;
     let px = out.pixels();
-    Ok((px.width(), px.rows(), px.contiguous_bytes().into_owned()))
+    Ok((
+        px.width(),
+        px.height(),
+        px.to_contiguous_bytes()
+            .map_err(|e| e.to_string())?
+            .into_owned(),
+    ))
 }
 
 /// The leaf part containing byte `at`, as "kind tag range disposition".
@@ -207,7 +213,12 @@ fn check_bmp_policy(
     what: &str,
     fails: &mut Vec<String>,
 ) {
-    let job = || BmpDecoderConfig::new().job().with_policy(policy);
+    let job = || {
+        BmpDecoderConfig::new()
+            .job()
+            .try_with_policy(policy)
+            .unwrap()
+    };
     let inv = job().inventory(data).unwrap();
     inv.validate()
         .unwrap_or_else(|e| panic!("{what}: invalid inventory: {e}\n{inv}"));
@@ -217,7 +228,11 @@ fn check_bmp_policy(
             .map_err(|e| e.to_string())?
             .decode()
             .map_err(|e| e.to_string())?;
-        Ok(out.pixels().contiguous_bytes().into_owned())
+        Ok(out
+            .pixels()
+            .to_contiguous_bytes()
+            .map_err(|e| e.to_string())?
+            .into_owned())
     };
     let Ok(base) = dec(data) else { return };
     for at in 0..data.len() {
@@ -535,7 +550,8 @@ fn bmp_strict_zero_resolution_is_structure() {
     let strict = zencodec::decode::DecodePolicy::none().with_strict(true);
     let inv = BmpDecoderConfig::new()
         .job()
-        .with_policy(strict)
+        .try_with_policy(strict)
+        .unwrap()
         .inventory(&v)
         .unwrap();
     inv.validate().unwrap();
@@ -552,7 +568,12 @@ fn bmp_strict_zero_resolution_is_structure() {
     // And a flipped density really does fail under Strict.
     let mut m = v.clone();
     m[14 + 26] = 0x5A;
-    let job = || BmpDecoderConfig::new().job().with_policy(strict);
+    let job = || {
+        BmpDecoderConfig::new()
+            .job()
+            .try_with_policy(strict)
+            .unwrap()
+    };
     assert!(
         job()
             .decoder(Cow::Borrowed(&v), &[])
@@ -649,7 +670,7 @@ fn bmp_rejected_file_keeps_headers_and_is_malformed_after() {
 fn randomized_unconsumed_bytes_never_matter() {
     let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
     let mut fails = Vec::new();
-    let perm = zencodec::decode::DecodePolicy::permissive;
+    let perm = || zencodec::decode::DecodePolicy::none().with_allow_truncated(true);
     let strict = || zencodec::decode::DecodePolicy::none().with_strict(true);
     for case in 0..400 {
         let depth = [4u16, 8, 16, 32][rng.below(4) as usize];

@@ -15,7 +15,7 @@ use zencodec::encode::OutputBuffer;
 use enough::Stop;
 use whereat::At;
 use zencodec::CodecError;
-use zenpixels::{ChannelLayout, ChannelType, PixelDescriptor, PixelSlice};
+use zenpixels::{ChannelOrder, PixelFormat, PixelView, SampleType};
 
 use crate::PixelLayout;
 use crate::error::BitmapError;
@@ -87,7 +87,7 @@ impl RowFile {
 /// The streaming state of one encode.
 pub(crate) struct RowStream {
     file: RowFile,
-    descriptor: PixelDescriptor,
+    descriptor: PixelFormat,
     width: u32,
     rows: u32,
     declared: Option<u32>,
@@ -108,7 +108,7 @@ impl RowStream {
         file: RowFile,
         width: u32,
         height: Option<u32>,
-        descriptor: PixelDescriptor,
+        descriptor: PixelFormat,
         limits: Option<Limits>,
         stop: &dyn Stop,
     ) -> Result<Self, At<CodecError>> {
@@ -133,15 +133,15 @@ impl RowStream {
     /// Encode and append a strip.
     pub(crate) fn push(
         &mut self,
-        rows: PixelSlice<'_>,
+        rows: PixelView<'_>,
         stop: &dyn Stop,
     ) -> Result<(), At<CodecError>> {
-        if rows.width() != self.width || rows.descriptor() != self.descriptor {
+        if rows.width() != self.width || rows.format() != &self.descriptor {
             return Err(err(BitmapError::InvalidData(
                 "push_rows: width or pixel format changed".into(),
             )));
         }
-        let total = self.rows.checked_add(rows.rows()).ok_or_else(|| {
+        let total = self.rows.checked_add(rows.height()).ok_or_else(|| {
             err(BitmapError::DimensionsTooLarge {
                 width: self.width,
                 height: u32::MAX,
@@ -164,8 +164,8 @@ impl RowStream {
         let out = self.out.vec_mut();
         let start = out.len();
         let written = match rows.as_contiguous_bytes() {
-            Some(bytes) => file.append_rows(bytes, width, rows.rows(), out, stop),
-            None => (0..rows.rows())
+            Some(bytes) => file.append_rows(bytes, width, rows.height(), out, stop),
+            None => (0..rows.height())
                 .try_for_each(|y| file.append_rows(rows.row(y), width, 1, out, stop)),
         };
         if let Err(e) = written {
@@ -221,13 +221,13 @@ impl RowStream {
 /// load-bearing narrowing a streaming encoder cannot know about in advance.
 /// `None` for PFM (stored bottom-up, so it cannot stream) and unsupported
 /// descriptors.
-pub(crate) fn pnm_file(desc: PixelDescriptor) -> Option<RowFile> {
+pub(crate) fn pnm_file(desc: &PixelFormat) -> Option<RowFile> {
     use crate::pnm::PnmFormat;
-    Some(match (desc.channel_type(), desc.layout()) {
-        (ChannelType::U8, ChannelLayout::Rgb) => RowFile::Pnm(PnmFormat::Ppm, PixelLayout::Rgb8),
-        (ChannelType::U8, ChannelLayout::Rgba) => RowFile::Pnm(PnmFormat::Pam, PixelLayout::Rgba8),
-        (ChannelType::U8, ChannelLayout::Gray) => RowFile::Pnm(PnmFormat::Pgm, PixelLayout::Gray8),
-        (ChannelType::U8, ChannelLayout::Bgra) => RowFile::Pnm(PnmFormat::Ppm, PixelLayout::Bgra8),
+    Some(match (desc.layout().sample(), desc.layout().order()) {
+        (SampleType::U8, ChannelOrder::Rgb) => RowFile::Pnm(PnmFormat::Ppm, PixelLayout::Rgb8),
+        (SampleType::U8, ChannelOrder::Rgba) => RowFile::Pnm(PnmFormat::Pam, PixelLayout::Rgba8),
+        (SampleType::U8, ChannelOrder::Gray) => RowFile::Pnm(PnmFormat::Pgm, PixelLayout::Gray8),
+        (SampleType::U8, ChannelOrder::Bgra) => RowFile::Pnm(PnmFormat::Ppm, PixelLayout::Bgra8),
         _ => return None,
     })
 }

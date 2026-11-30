@@ -28,10 +28,10 @@ use enough::Stop;
 use whereat::At;
 use zencodec::decode::{
     BatchMeta, DecodeRowSink, Event, IncrementalDecode, Input, InputRequest, MetadataUpdate,
-    OutputInfo, Progress, StepError,
+    OutputInfo, Progress, RowStrip, StepError,
 };
 use zencodec::{CodecError, ImageInfo};
-use zenpixels::{PixelBuffer, PixelDescriptor, PixelSlice};
+use zenpixels::{PixelBuf, PixelFormat, PixelView};
 
 use crate::PixelLayout;
 use crate::error::BitmapError;
@@ -125,8 +125,8 @@ fn bitmap(e: At<BitmapError>) -> StepError<At<CodecError>> {
 pub(crate) struct StripDecoder<F> {
     format: F,
     geometry: Option<Geometry>,
-    /// Descriptor rows are emitted in, once known.
-    descriptor: Option<PixelDescriptor>,
+    /// Pixel format rows are emitted in, once known.
+    descriptor: Option<PixelFormat>,
     /// Internal rows already carry the emitted bytes (no conversion).
     passthrough: bool,
     began: bool,
@@ -135,7 +135,7 @@ pub(crate) struct StripDecoder<F> {
     pos: u64,
     rows_per_strip: u32,
     /// A whole-file decode waiting to be handed to the sink.
-    whole: Option<PixelBuffer>,
+    whole: Option<PixelBuf>,
     header_want: usize,
     need: [InputRequest; 1],
     done: Option<OutputInfo>,
@@ -192,11 +192,11 @@ impl<F: StripFormat> StripDecoder<F> {
         y: u32,
         rows: &crate::decode::DecodeOutput<'_>,
     ) -> Result<(), StepError<At<CodecError>>> {
-        let desc = self.descriptor.expect("set with geometry");
+        let desc = self.descriptor.as_ref().expect("set with geometry").clone();
         if self.passthrough {
             let row_bytes = rows.width as usize * rows.layout.bytes_per_pixel();
             let mut dst = sink
-                .provide_next_buffer(y, rows.height, rows.width, desc)
+                .provide_next_buffer(RowStrip::new(y, rows.width, rows.height), desc)
                 .map_err(StepError::Sink)?;
             for (r, src) in rows.pixels().chunks_exact(row_bytes).enumerate() {
                 dst.row_mut(r as u32)[..row_bytes].copy_from_slice(src);
@@ -204,7 +204,7 @@ impl<F: StripFormat> StripDecoder<F> {
             return Ok(());
         }
         let buf = super::layout_to_pixel_buffer(rows).map_err(bitmap)?;
-        copy_rows(sink, y, buf.as_slice())
+        copy_rows(sink, y, buf.as_view())
     }
 
     fn begin(
@@ -212,11 +212,12 @@ impl<F: StripFormat> StripDecoder<F> {
         sink: &mut dyn DecodeRowSink,
         width: u32,
         height: u32,
-        desc: PixelDescriptor,
+        desc: PixelFormat,
     ) -> Result<(), StepError<At<CodecError>>> {
+        self.rows_per_strip = rows_per_strip(width, height, &desc);
+        sink.begin(width, height, desc.clone())
+            .map_err(StepError::Sink)?;
         self.descriptor = Some(desc);
-        self.rows_per_strip = rows_per_strip(width, height, desc);
-        sink.begin(width, height, desc).map_err(StepError::Sink)?;
         self.began = true;
         Ok(())
     }
@@ -224,7 +225,8 @@ impl<F: StripFormat> StripDecoder<F> {
     fn finish(&mut self, sink: &mut dyn DecodeRowSink) -> StepResult {
         sink.finish().map_err(StepError::Sink)?;
         let g = self.geometry.as_ref().expect("header parsed");
-        let info = OutputInfo::full_decode(g.width, g.height, self.descriptor.expect("began"));
+        let info =
+            OutputInfo::full_decode(g.width, g.height, self.descriptor.clone().expect("began"));
         self.done = Some(info.clone());
         Ok(Progress::new(0, Event::Done(info)))
     }
@@ -282,8 +284,13 @@ impl<F: StripFormat> StripDecoder<F> {
         if let Some(buf) = self.whole.take() {
             let y = self.next_row;
             let n = remaining.min(self.rows_per_strip);
-            let all = buf.as_slice();
-            let copied = copy_rows(sink, y, all.sub_rows(y, n));
+            let all = buf.as_view();
+            let sub = all.sub_rows(y, n).map_err(|e| {
+                codec(BitmapError::InvalidData(
+                    alloc::string::ToString::to_string(&e),
+                ))
+            })?;
+            let copied = copy_rows(sink, y, sub);
             self.whole = Some(buf);
             copied?;
             self.next_row += n;
@@ -431,8 +438,8 @@ impl<F: StripFormat> StripDecoder<F> {
                     .decode_whole(input.bytes, pulse)
                     .map_err(codec)?;
                 let buf = out.into_buffer();
-                let s = buf.as_slice();
-                let (w, h, desc) = (s.width(), s.rows(), s.descriptor());
+                let s = buf.as_view();
+                let (w, h, desc) = (s.width(), s.height(), s.format().clone());
                 if width != 0 && (w, h) != (width, height) {
                     return Err(codec(BitmapError::InvalidData(alloc::format!(
                         "header said {width}x{height}, decode produced {w}x{h}"
@@ -480,8 +487,8 @@ impl<F: StripFormat> IncrementalDecode for StripDecoder<F> {
         self.geometry.as_ref().map(|g| &g.info)
     }
 
-    fn output_descriptor(&self) -> Option<PixelDescriptor> {
-        self.descriptor
+    fn output_pixel_format(&self) -> Option<PixelFormat> {
+        self.descriptor.clone()
     }
 
     fn access_pattern(&self) -> zencodec::source::AccessPattern {
@@ -495,32 +502,30 @@ impl<F: StripFormat> IncrementalDecode for StripDecoder<F> {
 }
 
 /// Strip height: as many rows as fit [`STRIP_TARGET_BYTES`] of output.
-fn rows_per_strip(width: u32, height: u32, desc: PixelDescriptor) -> u32 {
+fn rows_per_strip(width: u32, height: u32, desc: &PixelFormat) -> u32 {
     let row = (width as usize)
-        .saturating_mul(desc.bytes_per_pixel())
+        .saturating_mul(desc.layout().bytes_per_pixel())
         .max(1);
     ((STRIP_TARGET_BYTES / row).max(1) as u32).min(height.max(1))
 }
 
-/// The descriptor the one-shot path labels a layout with, taken from the
+/// The format the one-shot path labels a layout with, taken from the
 /// one-shot conversion itself so the two can never disagree.
-pub(crate) fn emitted_descriptor(layout: PixelLayout) -> crate::Result<PixelDescriptor> {
+pub(crate) fn emitted_descriptor(layout: PixelLayout) -> crate::Result<PixelFormat> {
     let one = alloc::vec![0u8; layout.bytes_per_pixel()];
     let probe = crate::decode::DecodeOutput::owned(one, 1, 1, layout);
-    Ok(super::layout_to_pixel_buffer(&probe)?
-        .as_slice()
-        .descriptor())
+    Ok(super::layout_to_pixel_buffer(&probe)?.format().clone())
 }
 
 fn copy_rows(
     sink: &mut dyn DecodeRowSink,
     y: u32,
-    src: PixelSlice<'_>,
+    src: PixelView<'_>,
 ) -> Result<(), StepError<At<CodecError>>> {
-    let (w, n, desc) = (src.width(), src.rows(), src.descriptor());
-    let row_bytes = w as usize * desc.bytes_per_pixel();
+    let (w, n, desc) = (src.width(), src.height(), src.format().clone());
+    let row_bytes = w as usize * desc.layout().bytes_per_pixel();
     let mut dst = sink
-        .provide_next_buffer(y, n, w, desc)
+        .provide_next_buffer(RowStrip::new(y, w, n), desc)
         .map_err(StepError::Sink)?;
     for r in 0..n {
         dst.row_mut(r)[..row_bytes].copy_from_slice(&src.row(r)[..row_bytes]);

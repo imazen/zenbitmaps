@@ -27,10 +27,9 @@ static HDR_DECODE_CAPS: DecodeCapabilities = DecodeCapabilities::new()
     .with_enforces_max_input_bytes(true)
     .with_inventory(cfg!(feature = "inventory"));
 
-static HDR_ENCODE_DESCRIPTORS: &[PixelDescriptor] =
-    &[PixelDescriptor::RGBF32_LINEAR, PixelDescriptor::RGB8_SRGB];
+static HDR_ENCODE_FORMATS: &[PixelFormat] = &[PixelFormat::RGBF32_LINEAR, PixelFormat::RGB8_SRGB];
 
-static HDR_DECODE_DESCRIPTORS: &[PixelDescriptor] = &[PixelDescriptor::RGBF32_LINEAR];
+static HDR_DECODE_FORMATS: &[PixelFormat] = &[PixelFormat::RGBF32_LINEAR];
 
 // ══════════════════════════════════════════════════════════════════════
 // HDR codec
@@ -69,8 +68,8 @@ impl zencodec::encode::EncoderConfig for HdrEncoderConfig {
         ImageFormat::Hdr
     }
 
-    fn supported_descriptors() -> &'static [PixelDescriptor] {
-        HDR_ENCODE_DESCRIPTORS
+    fn supported_pixel_formats() -> &'static [PixelFormat] {
+        HDR_ENCODE_FORMATS
     }
 
     fn capabilities() -> &'static EncodeCapabilities {
@@ -119,7 +118,7 @@ impl zencodec::encode::EncodeJob for HdrEncodeJob {
         self
     }
 
-    fn with_metadata(self, _meta: Metadata) -> Self {
+    fn with_unfiltered_metadata(self, _meta: Metadata) -> Self {
         self
     }
 
@@ -175,18 +174,18 @@ impl HdrEncoder {
     }
 }
 
-fn hdr_file(desc: PixelDescriptor) -> Result<super::row_stream::RowFile, At<zencodec::CodecError>> {
+fn hdr_file(desc: &PixelFormat) -> Result<super::row_stream::RowFile, At<zencodec::CodecError>> {
     Ok(super::row_stream::RowFile::Hdr(pixel_slice_to_hdr_layout(
         desc,
     )?))
 }
 
 fn pixel_slice_to_hdr_layout(
-    desc: PixelDescriptor,
+    desc: &PixelFormat,
 ) -> Result<crate::PixelLayout, At<zencodec::CodecError>> {
-    match (desc.channel_type(), desc.layout()) {
-        (ChannelType::F32, ChannelLayout::Rgb) => Ok(crate::PixelLayout::RgbF32),
-        (ChannelType::U8, ChannelLayout::Rgb) => Ok(crate::PixelLayout::Rgb8),
+    match (desc.layout().sample(), desc.layout().order()) {
+        (SampleType::F32, ChannelOrder::Rgb) => Ok(crate::PixelLayout::RgbF32),
+        (SampleType::U8, ChannelOrder::Rgb) => Ok(crate::PixelLayout::Rgb8),
         // A well-formed request for a pixel format this encoder does not
         // support — caller-request-origin, routed via the existing
         // zencodec::UnsupportedOperation::PixelFormat axis.
@@ -205,7 +204,7 @@ impl zencodec::encode::Encoder for HdrEncoder {
         1
     }
 
-    fn encode(self, pixels: PixelSlice<'_>) -> Result<EncodeOutput, Self::Error> {
+    fn encode(self, pixels: PixelView<'_>) -> Result<EncodeOutput, Self::Error> {
         // The usage paths are exclusive.
         if self.begun || self.stream.is_some() {
             return Err(BitmapError::InvalidData("encode after begin or push_rows".into()).into());
@@ -220,10 +219,13 @@ impl zencodec::encode::Encoder for HdrEncoder {
         &mut self,
         width: u32,
         height: u32,
-        descriptor: PixelDescriptor,
+        descriptor: PixelFormat,
     ) -> Result<zencodec::encode::OutputTiming, Self::Error> {
         if self.begun {
             return Err(BitmapError::InvalidData("begin called twice".into()).into());
+        }
+        if width == 0 || height == 0 {
+            return Err(BitmapError::InvalidData("dimensions must be non-zero".into()).into());
         }
         let timing = self.begin_inner(width, height, descriptor)?;
         self.begun = true;
@@ -233,7 +235,7 @@ impl zencodec::encode::Encoder for HdrEncoder {
 
     /// Encode a strip as it arrives; after `begin` the bytes stream through
     /// `pending_output`. Byte-identical to `encode` on the same pixels.
-    fn push_rows(&mut self, rows: PixelSlice<'_>) -> Result<(), Self::Error> {
+    fn push_rows(&mut self, rows: PixelView<'_>) -> Result<(), Self::Error> {
         self.push_rows_inner(rows)?;
         let total = self.sent + self.pending_output().len() as u64;
         super::check_output_total(self.limits.as_ref(), total)
@@ -294,8 +296,8 @@ impl zencodec::decode::DecoderConfig for HdrDecoderConfig {
         &[ImageFormat::Hdr]
     }
 
-    fn supported_descriptors() -> &'static [PixelDescriptor] {
-        HDR_DECODE_DESCRIPTORS
+    fn supported_pixel_formats() -> &'static [PixelFormat] {
+        HDR_DECODE_FORMATS
     }
 
     fn capabilities() -> &'static DecodeCapabilities {
@@ -318,7 +320,6 @@ impl zencodec::decode::DecoderConfig for HdrDecoderConfig {
             pulse: zencodec::SharedPulse::default(),
             max_input_bytes: None,
             alloc_pref: AllocPref::CodecDefault,
-            policy: None,
         }
     }
 }
@@ -334,7 +335,6 @@ pub struct HdrDecodeJob {
     /// Allocation-fallibility preference from
     /// [`ResourceLimits::prefer_fallible_allocations`].
     alloc_pref: AllocPref,
-    policy: Option<DecodePolicy>,
 }
 
 impl<'a> zencodec::decode::DecodeJob<'a> for HdrDecodeJob {
@@ -355,11 +355,6 @@ impl<'a> zencodec::decode::DecodeJob<'a> for HdrDecodeJob {
         self
     }
 
-    fn with_policy(mut self, policy: DecodePolicy) -> Self {
-        self.policy = Some(policy);
-        self
-    }
-
     fn probe(&self, data: &[u8]) -> Result<ImageInfo, Self::Error> {
         let (width, height, _offset) =
             crate::hdr::decode::parse_header(data).map_err(zencodec::CodecError::of)?;
@@ -369,10 +364,7 @@ impl<'a> zencodec::decode::DecodeJob<'a> for HdrDecodeJob {
     fn output_info(&self, data: &[u8]) -> Result<OutputInfo, Self::Error> {
         let (width, height, _offset) =
             crate::hdr::decode::parse_header(data).map_err(zencodec::CodecError::of)?;
-        Ok(
-            OutputInfo::full_decode(width, height, PixelDescriptor::RGBF32_LINEAR)
-                .with_alpha(false),
-        )
+        Ok(OutputInfo::full_decode(width, height, PixelFormat::RGBF32_LINEAR).with_alpha(false))
     }
 
     #[cfg(feature = "inventory")]
@@ -396,7 +388,7 @@ impl<'a> zencodec::decode::DecodeJob<'a> for HdrDecodeJob {
     fn decoder(
         self,
         data: Cow<'a, [u8]>,
-        _preferred: &[PixelDescriptor],
+        _preferred: &[PixelFormat],
     ) -> Result<HdrDecoder<'a>, Self::Error> {
         if let Some(max) = self.max_input_bytes
             && data.len() as u64 > max
@@ -420,7 +412,7 @@ impl<'a> zencodec::decode::DecodeJob<'a> for HdrDecodeJob {
         self,
         data: Cow<'a, [u8]>,
         sink: &mut dyn zencodec::decode::DecodeRowSink,
-        preferred: &[PixelDescriptor],
+        preferred: &[PixelFormat],
     ) -> Result<OutputInfo, Self::Error> {
         zencodec::helpers::copy_decode_to_sink(self, data, sink, preferred, |e| {
             BitmapError::InvalidData(e.to_string()).into()
@@ -430,7 +422,7 @@ impl<'a> zencodec::decode::DecodeJob<'a> for HdrDecodeJob {
     fn streaming_decoder(
         self,
         data: Cow<'a, [u8]>,
-        _preferred: &[PixelDescriptor],
+        _preferred: &[PixelFormat],
     ) -> Result<HdrStreamingDecoder, Self::Error> {
         if let Some(max) = self.max_input_bytes
             && data.len() as u64 > max
@@ -487,14 +479,14 @@ impl<'a> zencodec::decode::DecodeJob<'a> for HdrDecodeJob {
     fn animation_frame_decoder(
         self,
         _data: Cow<'a, [u8]>,
-        _preferred: &[PixelDescriptor],
+        _preferred: &[PixelFormat],
     ) -> Result<zencodec::Unsupported<At<zencodec::CodecError>>, Self::Error> {
         Err(BitmapError::from(zencodec::UnsupportedOperation::AnimationDecode).into())
     }
 
     fn dyn_incremental_decoder(
         self,
-        _preferred: &[PixelDescriptor],
+        _preferred: &[PixelFormat],
     ) -> Result<
         alloc::boxed::Box<zencodec::decode::DynIncrementalDecoder>,
         zencodec::decode::BoxedError,
@@ -641,7 +633,7 @@ pub struct HdrStreamingDecoder {
 impl zencodec::decode::StreamingDecode for HdrStreamingDecoder {
     type Error = At<zencodec::CodecError>;
 
-    fn next_batch(&mut self) -> Result<Option<(u32, PixelSlice<'_>)>, Self::Error> {
+    fn next_batch(&mut self) -> Result<Option<(u32, PixelView<'_>)>, Self::Error> {
         if self.current_row >= self.height {
             return Ok(None);
         }
@@ -650,12 +642,12 @@ impl zencodec::decode::StreamingDecode for HdrStreamingDecoder {
         let offset = (y as usize) * self.row_bytes;
         let row_data = &self.decoded_bytes[offset..offset + self.row_bytes];
 
-        let slice = PixelSlice::new(
+        let slice = PixelView::new(
             row_data,
             self.width,
             1,
             self.row_bytes,
-            PixelDescriptor::RGBF32_LINEAR,
+            &zenpixels::formats::RGBF32_LINEAR,
         )
         .map_err(|inner| {
             At::<zencodec::CodecError>::from(BitmapError::InvalidData(inner.to_string()))
@@ -675,12 +667,12 @@ impl HdrEncoder {
         &mut self,
         width: u32,
         height: u32,
-        descriptor: PixelDescriptor,
+        descriptor: PixelFormat,
     ) -> Result<zencodec::encode::OutputTiming, At<zencodec::CodecError>> {
         if self.stream.is_some() {
             return Err(BitmapError::InvalidData("begin after rows were pushed".into()).into());
         }
-        let file = hdr_file(descriptor)?;
+        let file = hdr_file(&descriptor)?;
         let limits = self.effective_limits();
         let stop: &dyn Stop = &self.pulse;
         self.stream = Some(super::row_stream::RowStream::start(
@@ -695,16 +687,16 @@ impl HdrEncoder {
         Ok(zencodec::encode::OutputTiming::streaming(0))
     }
 
-    fn push_rows_inner(&mut self, rows: PixelSlice<'_>) -> Result<(), At<zencodec::CodecError>> {
+    fn push_rows_inner(&mut self, rows: PixelView<'_>) -> Result<(), At<zencodec::CodecError>> {
         let stop: &dyn Stop = &self.pulse;
         if self.stream.is_none() {
-            let file = hdr_file(rows.descriptor())?;
+            let file = hdr_file(rows.format())?;
             let limits = self.effective_limits();
             self.stream = Some(super::row_stream::RowStream::start(
                 file,
                 rows.width(),
                 None,
-                rows.descriptor(),
+                rows.format().clone(),
                 limits,
                 stop,
             )?);
@@ -725,20 +717,17 @@ impl HdrEncoder {
         Ok(EncodeOutput::new(stream.finish(stop)?, ImageFormat::Hdr))
     }
 
-    fn encode_inner(
-        self,
-        pixels: PixelSlice<'_>,
-    ) -> Result<EncodeOutput, At<zencodec::CodecError>> {
+    fn encode_inner(self, pixels: PixelView<'_>) -> Result<EncodeOutput, At<zencodec::CodecError>> {
         let stop: &dyn Stop = &self.pulse;
         let w = pixels.width();
-        let h = pixels.rows();
+        let h = pixels.height();
 
         if let Some(limits) = self.effective_limits() {
             limits.check(w, h).map_err(zencodec::CodecError::of)?;
         }
 
-        let layout = pixel_slice_to_hdr_layout(pixels.descriptor())?;
-        let bytes = pixels.contiguous_bytes();
+        let layout = pixel_slice_to_hdr_layout(pixels.format())?;
+        let bytes = super::contiguous_bytes(&pixels)?;
         let encoded =
             crate::hdr::encode(&bytes, w, h, layout, stop).map_err(zencodec::CodecError::of)?;
         Ok(EncodeOutput::new(encoded, ImageFormat::Hdr))

@@ -25,35 +25,30 @@ imgref = { version = "1.12.3", default-features = false, optional = true }
 rgb = { version = "0.8.53", default-features = false, features = ["as-bytes"], optional = true }
 thiserror = { version = "2.0.21", default-features = false }
 whereat = { version = "0.1.5", default-features = false }
-# The Pulse migration needs zencodec 0.2; a 0.1 range let the lock pick the
-# the paired PNG test dependency now uses the same shared core family.
-zencodec = { version = ">=0.2.0, <0.4.0", optional = true }
+# The zenpixels 0.5 / zencodec 0.3 family; [patch.crates-io] below resolves
+# unpublished commits so only one copy of each crate resolves in Cargo.lock.
+zencodec = { version = ">=0.3.0, <0.5.0", optional = true }
 # zennode is not yet published; uncomment when it's on crates.io
 # zennode = { path = "../zennode/zennode", default-features = false, features = ["derive"], optional = true }
-zenpixels = { version = ">=0.2.13, <0.4.0", default-features = false, features = ["imgref"], optional = true }
+zenpixels = { version = ">=0.5.0, <0.6.0", default-features = false, features = ["imgref"], optional = true }
 # Load-bearing descriptor narrowing for the zencodec encode path — raw
 # formats pay full price for dead lanes, so the reduction wins more here
 # than for any entropy-coded codec.
-zenpixels-convert = { version = ">=0.2.13, <0.4.0", default-features = false, optional = true }
+zenpixels-convert = { version = ">=0.5.0, <0.6.0", default-features = false, optional = true }
 # SIMD acceleration
 archmage = { version = ">=0.9.29, <0.10.0", default-features = false, optional = true }
-garb = { version = "0.2.8", default-features = false, optional = true }
+garb = { version = "0.2.9", default-features = false, optional = true }
 
 [dev-dependencies]
 archmage = { version = ">=0.9.29, <0.10.0", features = ["std", "testable_dispatch"] }
 zenutils-fuzz = "0.1.0"
 zenbench = "0.1.10"
-# zencodec conformance harness. Provides check_decode_truncation_series
-# (EOF/truncation). The PUBLISHED testkit 0.1.0 declares `zencodec ^0.1.26`,
-# which unifies with the [dependencies] entry above on one crates.io zencodec
-# today — but that caret will NOT admit zencodec 0.2.0, so testkit must
-# republish with its own widened `>=0.1.26, <0.3.0` (already in its manifest,
-# zencodec repo `4391021`) before 0.2.0 ships, or this dev-dep graph gains a
-# second zencodec copy.
-zencodec-testkit = ">=0.2.0, <0.4.0"
+# zencodec conformance harness. Provides check_decode_truncation_series,
+# incremental/streaming honesty checks, and policy/inventory checks.
+zencodec-testkit = ">=0.3.0, <0.5.0"
 # Drivers for the incremental (sans-I/O) path (benches + tests); unpublished,
 # so it comes from the zencodec repo at the same commit the patch below pins.
-zencodec-io = { git = "https://github.com/imazen/zencodec", rev = "feb09f9fd25e90e49a30d7161db8f3b558dfb2a6", features = ["std"] }
+zencodec-io = { git = "https://github.com/imazen/zencodec", rev = "969ddd62f4defd2e80685e3c3cab8794c318f3be", features = ["std"] }
 # Real-photo benchmark inputs (benches/qoi_photos.rs): decode the corpus
 # PNGs and resample them to each benchmarked size with our own crates.
 zenpng = ">=0.2.0, <0.4.0"
@@ -121,22 +116,16 @@ name = "swizzle"
 harness = false
 required-features = ["simd"]
 
-# Structural inventories (imazen/zencodec#133). Swap for the released
-# zencodec/zencodec-testkit before merge.
+# Stage D zenpixels 0.5 + zencodec 0.3 / zenmeta 0.2 pins.
+# Swap for published versions when released.
 [patch.crates-io]
-# PNG strip compression requires this tested source; dependency patches do not propagate.
-zenflate = { git = "https://github.com/imazen/zenflate", rev = "a0ea03637a2cc9a193e343018ae2cfb1a6c31edd" }
-zencodec-io = { git = "https://github.com/imazen/zencodec", rev = "feb09f9fd25e90e49a30d7161db8f3b558dfb2a6" }
-zencodec-coroutine = { git = "https://github.com/imazen/zencodec", rev = "feb09f9fd25e90e49a30d7161db8f3b558dfb2a6" }
-zenmeta = { git = "https://github.com/imazen/zencodec", rev = "feb09f9fd25e90e49a30d7161db8f3b558dfb2a6" }
-zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "283655c5424e0ad7ebc6d2acd94670fac1e29158" }
-zenpixels-convert = { git = "https://github.com/imazen/zenpixels", rev = "283655c5424e0ad7ebc6d2acd94670fac1e29158" }
-
-zenpng = { git = "https://github.com/imazen/zenpng", rev = "7b6d1436db5d771fc43226c146847fc76305afde" }
-# zencodec's Pulse operation controls (zencodec 0.2, ideal-api 79676215) are
-# unpublished: pin the interface crate, zencodec-io and the testkit to the same
-# zencodec commit so one zencodec resolves. Drop these when zencodec and the
-# testkit publish that API.
-zencodec = { git = "https://github.com/imazen/zencodec", rev = "feb09f9fd25e90e49a30d7161db8f3b558dfb2a6" }
-zencodec-testkit = { git = "https://github.com/imazen/zencodec", rev = "feb09f9fd25e90e49a30d7161db8f3b558dfb2a6" }
-# PNG test inputs use the same current core family.
+zenflate = { git = "https://github.com/imazen/zenflate", rev = "7270e38faca9cdbae793938fa229d40ac4fe4c39" }
+zencodec = { git = "https://github.com/imazen/zencodec", rev = "969ddd62f4defd2e80685e3c3cab8794c318f3be" }
+zencodec-io = { git = "https://github.com/imazen/zencodec", rev = "969ddd62f4defd2e80685e3c3cab8794c318f3be" }
+zencodec-testkit = { git = "https://github.com/imazen/zencodec", rev = "969ddd62f4defd2e80685e3c3cab8794c318f3be" }
+zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "2e5a1735f60dec2888ed07db29be936cdf9bf9db" }
+zenpixels-convert = { git = "https://github.com/imazen/zenpixels", rev = "2e5a1735f60dec2888ed07db29be936cdf9bf9db" }
+garb = { git = "https://github.com/imazen/garb", rev = "457ff8b9153e9d675a39dc098052b2ffeb6206fa" }
+linear-srgb = { git = "https://github.com/imazen/linear-srgb", rev = "ae83f19426737635fee3dd16f228681019f52585" }
+zenpng = { git = "https://github.com/imazen/zenpng", rev = "d00977dd5d3cfe275dee3656404229972783e99d" }
+zenresize = { git = "https://github.com/imazen/zenresize", rev = "13dd36ad56348f72a00d966cec98428cc4b27854" }

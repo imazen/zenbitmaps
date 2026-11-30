@@ -19,7 +19,7 @@ use zenbitmaps::{PixelLayout, QoiDecoderConfig, QoiEncoderConfig};
 use zencodec::decode::{DecodeJob, DecoderConfig};
 use zencodec::encode::{EncodeJob, Encoder, EncoderConfig};
 use zencodec_io::{CollectSink, EncoderSink, drive_from_slice, pump_read_to_sink};
-use zenpixels::{PixelDescriptor, PixelSlice};
+use zenpixels::{PixelView, formats};
 
 #[global_allocator]
 static ALLOC: zenbench::AllocProfiler = zenbench::AllocProfiler::system();
@@ -82,12 +82,12 @@ fn encode_streaming(pixels: &[u8], side: u32, strip: u32) -> Vec<u8> {
     while y < side {
         let rows = (side - y).min(strip);
         let start = y as usize * stride;
-        let s = PixelSlice::new(
+        let s = PixelView::new(
             &pixels[start..start + rows as usize * stride],
             side,
             rows,
             stride,
-            PixelDescriptor::RGBA8,
+            &formats::RGBA8_SRGB,
         )
         .unwrap();
         enc.push_rows(s).unwrap();
@@ -168,12 +168,12 @@ zenbench::main!(|suite| {
                 g.bench("Encoder::encode", move |b| {
                     b.iter(|| {
                         let enc = QoiEncoderConfig::new().job().encoder().unwrap();
-                        let s = PixelSlice::new(
+                        let s = PixelView::new(
                             pixels,
                             side,
                             side,
                             side as usize * 4,
-                            PixelDescriptor::RGBA8,
+                            &formats::RGBA8_SRGB,
                         )
                         .unwrap();
                         black_box(enc.encode(s).unwrap())

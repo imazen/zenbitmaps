@@ -35,27 +35,27 @@ static PNM_DECODE_CAPS: DecodeCapabilities = DecodeCapabilities::new()
     .with_inventory(cfg!(feature = "inventory"));
 
 // Note: U16 encode is not implemented — RGBA16_SRGB intentionally absent.
-static PNM_ENCODE_DESCRIPTORS: &[PixelDescriptor] = &[
-    PixelDescriptor::RGB8_SRGB,
-    PixelDescriptor::RGBA8_SRGB,
-    PixelDescriptor::GRAY8_SRGB,
-    PixelDescriptor::BGRA8_SRGB,
-    PixelDescriptor::RGBF32_LINEAR,
-    PixelDescriptor::RGBAF32_LINEAR,
-    PixelDescriptor::GRAYF32_LINEAR,
+static PNM_ENCODE_FORMATS: &[PixelFormat] = &[
+    PixelFormat::RGB8_SRGB,
+    PixelFormat::RGBA8_SRGB,
+    PixelFormat::GRAY8_SRGB,
+    PixelFormat::BGRA8_SRGB,
+    PixelFormat::RGBF32_LINEAR,
+    PixelFormat::RGBAF32_LINEAR,
+    PixelFormat::GRAYF32_LINEAR,
 ];
 
 // Note: RgbF32 is promoted to RgbaF32 in decode, so RGBF32_LINEAR is absent.
 // Note: RGBA16_SRGB is absent because the PNM decoder downscales non-gray
 // 16-bit to 8-bit (only Gray16 is preserved at 16-bit).
-static PNM_DECODE_DESCRIPTORS: &[PixelDescriptor] = &[
-    PixelDescriptor::RGB8_SRGB,
-    PixelDescriptor::RGBA8_SRGB,
-    PixelDescriptor::GRAY8_SRGB,
-    PixelDescriptor::GRAY16_SRGB,
-    PixelDescriptor::BGRA8_SRGB,
-    PixelDescriptor::RGBAF32_LINEAR,
-    PixelDescriptor::GRAYF32_LINEAR,
+static PNM_DECODE_FORMATS: &[PixelFormat] = &[
+    PixelFormat::RGB8_SRGB,
+    PixelFormat::RGBA8_SRGB,
+    PixelFormat::GRAY8_SRGB,
+    PixelFormat::GRAY16_SRGB,
+    PixelFormat::BGRA8_SRGB,
+    PixelFormat::RGBAF32_LINEAR,
+    PixelFormat::GRAYF32_LINEAR,
 ];
 
 // ══════════════════════════════════════════════════════════════════════
@@ -96,8 +96,8 @@ impl zencodec::encode::EncoderConfig for PnmEncoderConfig {
         ImageFormat::Pnm
     }
 
-    fn supported_descriptors() -> &'static [PixelDescriptor] {
-        PNM_ENCODE_DESCRIPTORS
+    fn supported_pixel_formats() -> &'static [PixelFormat] {
+        PNM_ENCODE_FORMATS
     }
 
     fn capabilities() -> &'static EncodeCapabilities {
@@ -145,7 +145,7 @@ impl zencodec::encode::EncodeJob for PnmEncodeJob {
         self
     }
 
-    fn with_metadata(self, _meta: Metadata) -> Self {
+    fn with_unfiltered_metadata(self, _meta: Metadata) -> Self {
         self
     }
 
@@ -195,7 +195,7 @@ enum PnmStream {
         width: u32,
         rows: u32,
         declared: Option<u32>,
-        descriptor: PixelDescriptor,
+        descriptor: PixelFormat,
     },
 }
 
@@ -225,10 +225,10 @@ impl PnmEncoder {
         &mut self,
         width: u32,
         height: Option<u32>,
-        desc: PixelDescriptor,
+        desc: PixelFormat,
     ) -> Result<(), At<zencodec::CodecError>> {
         let limits = self.effective_limits();
-        let stream = match super::row_stream::pnm_file(desc) {
+        let stream = match super::row_stream::pnm_file(&desc) {
             Some(file) => PnmStream::Rows(super::row_stream::RowStream::start(
                 file,
                 width,
@@ -237,7 +237,7 @@ impl PnmEncoder {
                 limits,
                 self.stop(),
             )?),
-            None if matches!(desc.channel_type(), ChannelType::F32) => {
+            None if matches!(desc.layout().sample(), SampleType::F32) => {
                 if let (Some(l), Some(h)) = (&limits, height) {
                     l.check(width, h).map_err(zencodec::CodecError::of)?;
                 }
@@ -271,10 +271,13 @@ impl zencodec::encode::Encoder for PnmEncoder {
         &mut self,
         width: u32,
         height: u32,
-        descriptor: PixelDescriptor,
+        descriptor: PixelFormat,
     ) -> Result<zencodec::encode::OutputTiming, Self::Error> {
         if self.begun {
             return Err(BitmapError::InvalidData("begin called twice".into()).into());
+        }
+        if width == 0 || height == 0 {
+            return Err(BitmapError::InvalidData("dimensions must be non-zero".into()).into());
         }
         let timing = self.begin_inner(width, height, descriptor)?;
         self.begun = true;
@@ -285,7 +288,7 @@ impl zencodec::encode::Encoder for PnmEncoder {
     /// Encode a strip as it arrives (PGM/PPM/PAM; PFM waits for `finish`).
     /// Unlike `encode`, rows are written in the layout given: whether alpha
     /// is dead cannot be known until the last row.
-    fn push_rows(&mut self, rows: PixelSlice<'_>) -> Result<(), Self::Error> {
+    fn push_rows(&mut self, rows: PixelView<'_>) -> Result<(), Self::Error> {
         self.push_rows_inner(rows)?;
         let total = self.sent + self.pending_output().len() as u64;
         super::check_output_total(self.limits.as_ref(), total)
@@ -319,7 +322,7 @@ impl zencodec::encode::Encoder for PnmEncoder {
         Ok(out)
     }
 
-    fn encode(self, pixels: PixelSlice<'_>) -> Result<EncodeOutput, Self::Error> {
+    fn encode(self, pixels: PixelView<'_>) -> Result<EncodeOutput, Self::Error> {
         // The usage paths are exclusive.
         if self.begun || self.stream.is_some() {
             return Err(BitmapError::InvalidData("encode after begin or push_rows".into()).into());
@@ -362,8 +365,8 @@ impl zencodec::decode::DecoderConfig for PnmDecoderConfig {
         &[ImageFormat::Pnm]
     }
 
-    fn supported_descriptors() -> &'static [PixelDescriptor] {
-        PNM_DECODE_DESCRIPTORS
+    fn supported_pixel_formats() -> &'static [PixelFormat] {
+        PNM_DECODE_FORMATS
     }
 
     fn capabilities() -> &'static DecodeCapabilities {
@@ -386,7 +389,6 @@ impl zencodec::decode::DecoderConfig for PnmDecoderConfig {
             pulse: zencodec::SharedPulse::default(),
             max_input_bytes: None,
             alloc_pref: AllocPref::CodecDefault,
-            policy: None,
         }
     }
 }
@@ -403,7 +405,6 @@ pub struct PnmDecodeJob {
     /// [`ResourceLimits::prefer_fallible_allocations`] at the decode boundary
     /// (`CodecDefault` until `with_limits` is called).
     alloc_pref: AllocPref,
-    policy: Option<DecodePolicy>,
 }
 
 impl<'a> zencodec::decode::DecodeJob<'a> for PnmDecodeJob {
@@ -424,11 +425,6 @@ impl<'a> zencodec::decode::DecodeJob<'a> for PnmDecodeJob {
         self
     }
 
-    fn with_policy(mut self, policy: DecodePolicy) -> Self {
-        self.policy = Some(policy);
-        self
-    }
-
     fn probe(&self, data: &[u8]) -> Result<ImageInfo, Self::Error> {
         let header = pnm::decode::parse_header(data).map_err(zencodec::CodecError::of)?;
         Ok(header_to_image_info(&header))
@@ -440,7 +436,7 @@ impl<'a> zencodec::decode::DecodeJob<'a> for PnmDecodeJob {
             header.layout,
             crate::PixelLayout::Rgba8 | crate::PixelLayout::Bgra8 | crate::PixelLayout::Rgba16
         );
-        let native_format = layout_to_descriptor(header.layout);
+        let native_format = layout_to_pixel_format(header.layout);
         Ok(
             OutputInfo::full_decode(header.width, header.height, native_format)
                 .with_alpha(has_alpha),
@@ -481,7 +477,7 @@ impl<'a> zencodec::decode::DecodeJob<'a> for PnmDecodeJob {
     fn decoder(
         self,
         data: Cow<'a, [u8]>,
-        _preferred: &[PixelDescriptor],
+        _preferred: &[PixelFormat],
     ) -> Result<PnmDecoder<'a>, Self::Error> {
         if let Some(max) = self.max_input_bytes
             && data.len() as u64 > max
@@ -505,7 +501,7 @@ impl<'a> zencodec::decode::DecodeJob<'a> for PnmDecodeJob {
         self,
         data: Cow<'a, [u8]>,
         sink: &mut dyn zencodec::decode::DecodeRowSink,
-        preferred: &[PixelDescriptor],
+        preferred: &[PixelFormat],
     ) -> Result<OutputInfo, Self::Error> {
         zencodec::helpers::copy_decode_to_sink(self, data, sink, preferred, |e| {
             BitmapError::InvalidData(e.to_string()).into()
@@ -515,7 +511,7 @@ impl<'a> zencodec::decode::DecodeJob<'a> for PnmDecodeJob {
     fn streaming_decoder(
         self,
         _data: Cow<'a, [u8]>,
-        _preferred: &[PixelDescriptor],
+        _preferred: &[PixelFormat],
     ) -> Result<zencodec::Unsupported<At<zencodec::CodecError>>, Self::Error> {
         Err(BitmapError::from(zencodec::UnsupportedOperation::RowLevelDecode).into())
     }
@@ -523,14 +519,14 @@ impl<'a> zencodec::decode::DecodeJob<'a> for PnmDecodeJob {
     fn animation_frame_decoder(
         self,
         _data: Cow<'a, [u8]>,
-        _preferred: &[PixelDescriptor],
+        _preferred: &[PixelFormat],
     ) -> Result<zencodec::Unsupported<At<zencodec::CodecError>>, Self::Error> {
         Err(BitmapError::from(zencodec::UnsupportedOperation::AnimationDecode).into())
     }
 
     fn dyn_incremental_decoder(
         self,
-        _preferred: &[PixelDescriptor],
+        _preferred: &[PixelFormat],
     ) -> Result<
         alloc::boxed::Box<zencodec::decode::DynIncrementalDecoder>,
         zencodec::decode::BoxedError,
@@ -759,7 +755,7 @@ impl PnmEncoder {
         &mut self,
         width: u32,
         height: u32,
-        descriptor: PixelDescriptor,
+        descriptor: PixelFormat,
     ) -> Result<zencodec::encode::OutputTiming, At<zencodec::CodecError>> {
         if self.stream.is_some() {
             return Err(BitmapError::InvalidData("begin after rows were pushed".into()).into());
@@ -773,9 +769,9 @@ impl PnmEncoder {
         })
     }
 
-    fn push_rows_inner(&mut self, rows: PixelSlice<'_>) -> Result<(), At<zencodec::CodecError>> {
+    fn push_rows_inner(&mut self, rows: PixelView<'_>) -> Result<(), At<zencodec::CodecError>> {
         if self.stream.is_none() {
-            self.start_stream(rows.width(), None, rows.descriptor())?;
+            self.start_stream(rows.width(), None, rows.format().clone())?;
         }
         let stop: &dyn Stop = &self.pulse;
         match self.stream.as_mut().expect("started above") {
@@ -787,21 +783,21 @@ impl PnmEncoder {
                 declared,
                 descriptor,
             } => {
-                if rows.width() != *width || rows.descriptor() != *descriptor {
+                if rows.width() != *width || rows.format() != descriptor {
                     return Err(BitmapError::InvalidData(
                         "push_rows: width or pixel format changed".into(),
                     )
                     .into());
                 }
-                let total = n.saturating_add(rows.rows());
+                let total = n.saturating_add(rows.height());
                 if declared.is_some_and(|d| total > d) {
                     return Err(BitmapError::InvalidData(
                         "push_rows: more rows than declared at begin".into(),
                     )
                     .into());
                 }
-                let row_bytes = *width as usize * descriptor.bytes_per_pixel();
-                for y in 0..rows.rows() {
+                let row_bytes = *width as usize * descriptor.layout().bytes_per_pixel();
+                for y in 0..rows.height() {
                     data.extend_from_slice(&rows.row(y)[..row_bytes]);
                 }
                 *n = total;
@@ -828,9 +824,9 @@ impl PnmEncoder {
                     )
                     .into());
                 }
-                let row_bytes = width as usize * descriptor.bytes_per_pixel();
+                let row_bytes = width as usize * descriptor.layout().bytes_per_pixel();
                 let slice =
-                    PixelSlice::new(&data, width, rows, row_bytes, descriptor).map_err(|e| {
+                    PixelView::new(&data, width, rows, row_bytes, &descriptor).map_err(|e| {
                         At::<zencodec::CodecError>::from(BitmapError::InvalidData(e.to_string()))
                     })?;
                 self.encode_inner(slice)
@@ -838,31 +834,28 @@ impl PnmEncoder {
         }
     }
 
-    fn encode_inner(
-        self,
-        pixels: PixelSlice<'_>,
-    ) -> Result<EncodeOutput, At<zencodec::CodecError>> {
+    fn encode_inner(self, pixels: PixelView<'_>) -> Result<EncodeOutput, At<zencodec::CodecError>> {
         // Bit-exact load-bearing narrowing (dead alpha / chroma-free /
         // replicated-low-bits) before format mapping — see
         // `super::reduce_for_raw_encode`. PNM encodes grayscale, so every
         // narrowing target is encodable and the reduction is always safe.
         let reduced = super::reduce_for_raw_encode(&pixels, |_| true);
         let pixels = match &reduced {
-            Some(buf) => buf.as_slice(),
+            Some(buf) => buf.as_view(),
             None => pixels,
         };
         let stop: &dyn Stop = &self.pulse;
-        let desc = pixels.descriptor();
+        let desc = pixels.format();
         let w = pixels.width();
-        let h = pixels.rows();
+        let h = pixels.height();
 
         if let Some(limits) = self.effective_limits() {
             limits.check(w, h).map_err(zencodec::CodecError::of)?;
         }
 
-        match (desc.channel_type(), desc.layout()) {
-            (ChannelType::U8, ChannelLayout::Rgb) => {
-                let bytes = pixels.contiguous_bytes();
+        match (desc.layout().sample(), desc.layout().order()) {
+            (SampleType::U8, ChannelOrder::Rgb) => {
+                let bytes = super::contiguous_bytes(&pixels)?;
                 let encoded = pnm::encode(
                     &bytes,
                     w,
@@ -874,8 +867,8 @@ impl PnmEncoder {
                 .map_err(zencodec::CodecError::of)?;
                 Ok(EncodeOutput::new(encoded, ImageFormat::Pnm))
             }
-            (ChannelType::U8, ChannelLayout::Rgba) => {
-                let bytes = pixels.contiguous_bytes();
+            (SampleType::U8, ChannelOrder::Rgba) => {
+                let bytes = super::contiguous_bytes(&pixels)?;
                 let encoded = pnm::encode(
                     &bytes,
                     w,
@@ -887,8 +880,8 @@ impl PnmEncoder {
                 .map_err(zencodec::CodecError::of)?;
                 Ok(EncodeOutput::new(encoded, ImageFormat::Pnm))
             }
-            (ChannelType::U8, ChannelLayout::Gray) => {
-                let bytes = pixels.contiguous_bytes();
+            (SampleType::U8, ChannelOrder::Gray) => {
+                let bytes = super::contiguous_bytes(&pixels)?;
                 let encoded = pnm::encode(
                     &bytes,
                     w,
@@ -900,8 +893,8 @@ impl PnmEncoder {
                 .map_err(zencodec::CodecError::of)?;
                 Ok(EncodeOutput::new(encoded, ImageFormat::Pnm))
             }
-            (ChannelType::U8, ChannelLayout::Bgra) => {
-                let bytes = pixels.contiguous_bytes();
+            (SampleType::U8, ChannelOrder::Bgra) => {
+                let bytes = super::contiguous_bytes(&pixels)?;
                 let encoded = pnm::encode(
                     &bytes,
                     w,
@@ -913,8 +906,8 @@ impl PnmEncoder {
                 .map_err(zencodec::CodecError::of)?;
                 Ok(EncodeOutput::new(encoded, ImageFormat::Pnm))
             }
-            (ChannelType::F32, ChannelLayout::Rgb) => {
-                let bytes = pixels.contiguous_bytes();
+            (SampleType::F32, ChannelOrder::Rgb) => {
+                let bytes = super::contiguous_bytes(&pixels)?;
                 let encoded = pnm::encode(
                     &bytes,
                     w,
@@ -926,9 +919,9 @@ impl PnmEncoder {
                 .map_err(zencodec::CodecError::of)?;
                 Ok(EncodeOutput::new(encoded, ImageFormat::Pnm))
             }
-            (ChannelType::F32, ChannelLayout::Rgba) => {
+            (SampleType::F32, ChannelOrder::Rgba) => {
                 // PFM has no alpha channel — drop alpha and write PFM color.
-                let bpp = desc.bytes_per_pixel();
+                let bpp = desc.layout().bytes_per_pixel();
                 let mut rgb_bytes = Vec::with_capacity(w as usize * h as usize * 12);
                 for y in 0..h {
                     let row = pixels.row(y);
@@ -947,8 +940,8 @@ impl PnmEncoder {
                 .map_err(zencodec::CodecError::of)?;
                 Ok(EncodeOutput::new(encoded, ImageFormat::Pnm))
             }
-            (ChannelType::F32, ChannelLayout::Gray) => {
-                let bytes = pixels.contiguous_bytes();
+            (SampleType::F32, ChannelOrder::Gray) => {
+                let bytes = super::contiguous_bytes(&pixels)?;
                 let encoded = pnm::encode(
                     &bytes,
                     w,
