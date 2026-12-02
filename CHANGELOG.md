@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
-- Independent Netpbm diagnostic reproduces noncanonical Gray16 MAXVAL handling for P5/P7 without changing the established decode contracts (`cc47ca86`).
+- Independent Netpbm diagnostic reproduces noncanonical Gray16 MAXVAL handling for P5/P7 without changing the established decode contracts (`4016e793`).
 
 - Fresh zeroed buffers request allocator-zeroed storage in every allocation mode; allocation failure policy and buffer contents are preserved.
 
@@ -17,7 +17,7 @@ All notable changes to this project will be documented in this file.
   revision `f5a7fd46`): every encode/decode job implements
   `with_pulse` and retains the caller's `SharedPulse`, incremental `step` takes
   `Option<&dyn Pulse>`, and byte requests are `InputRequest`
-  (`8cce050d`, optional migration `20484698`). Pulses are
+  (`c1805f4a`, optional migration `e82fe143`). Pulses are
   checked for cancellation only; no zenbitmaps stage reports progress.
 
 ### Dependency compatibility
@@ -25,11 +25,11 @@ All notable changes to this project will be documented in this file.
 - The optional-control root now uses core `feb09f9f`, paired pixels `283655c5`
   and PNG `7b6d1436`. Native PNG tests share the core family, removing the old
   split without changing its layout assertion. The portable root passed 26
-  pulse/QOI/bitmap controls on `54f98180`; strict Clippy found an inventory-only
-  helper compiled without its consumer. Repair `769e6547` now passes strict
+  pulse/QOI/bitmap controls on `c14ee708`; strict Clippy found an inventory-only
+  helper compiled without its consumer. Repair `ad38b84a` now passes strict
   Clippy with and without inventory. The standalone fuzz graph now resolves
   one shared family and all fuzz bins compile after the targeted pixel update;
-  only core, pixels and converter changed in its lock (`5abfba28`).
+  only core, pixels and converter changed in its lock (`ed818526`).
   The combined three-codec wrapper
   retained its failure: rc1, 373s, peak-RSS 0.81GiB, min-avail 13902MiB,
   peak-load 2.45 (not per-codec performance).
@@ -42,7 +42,7 @@ All notable changes to this project will be documented in this file.
   its own graph, so its compatibility patch is dropped. Review pin only: not for
   main until zencodec 0.2 ships.
 
-- Admit archmage/magetypes 0.9.31-beta.1 in the current-main tool graph while retaining compatible stable requirements (`758045b7`). Strict library lint and all 24 library tests pass.
+- Admit archmage/magetypes 0.9.31-beta.1 in the current-main tool graph while retaining compatible stable requirements (`bde1123f`). Strict library lint and all 24 library tests pass.
 
 ### Changed
 
@@ -73,7 +73,7 @@ All notable changes to this project will be documented in this file.
   path whose `finish` runs the one-shot encode on the pushed rows (byte-identical,
   declaration enforced). A pulse that stops inside native strip decoding is
   `StepError::Cancelled` with its reason, as at the step boundary, instead of a
-  codec error (`8cce050d`; `tests/pulse_controls.rs`, `tests/sansio_bitmaps.rs`).
+  codec error (`c1805f4a`; `tests/pulse_controls.rs`, `tests/sansio_bitmaps.rs`).
 
 - BMP BI_BITFIELDS masks wider than 8 bits (10:10:10:2, 11:11:10) were narrowed
   to 8 bits per channel, dropping 2–3 low bits of every sample. They now decode to
@@ -92,7 +92,7 @@ All notable changes to this project will be documented in this file.
   now allocates nothing where it made 4 allocations (`tests/stream_allocations.rs`,
   which fails on the old path). Strided strips are checked byte-identical in
   `tests/sansio_bitmaps.rs`.
-- Farbfeld encoding of supported layouts with zero height returns the existing header-only result on 32-bit targets, including widths whose row-byte products overflow; initial cancellation and unsupported-layout rejection are preserved (`325bd951`).
+- Farbfeld encoding of supported layouts with zero height returns the existing header-only result on 32-bit targets, including widths whose row-byte products overflow; initial cancellation and unsupported-layout rejection are preserved (`7036ed64`).
 
 ### Added
 
@@ -105,9 +105,9 @@ All notable changes to this project will be documented in this file.
 - Retain a development-only farbfeld parity tool with immutable source snapshots, native i686 coverage and independent byte oracles.
 
 - Standalone farbfeld Coz/timing worker with complete-operation counters and
-  full-output SHA256 checks; production code unchanged (359df268).
+  full-output SHA256 checks; production code unchanged (eb8988d2).
 - QOI incremental decoding on zencodec's sans-I/O contract (PR 32,
-  `bc4397a`, `0c018f4`, and the v2 port): `QoiIncrementalDecoder` holds no
+  `25a9561`, `b404e58`, and the v2 port): `QoiIncrementalDecoder` holds no
   input and decodes every row the offered bytes guarantee straight into the
   sink; `DecodeCapabilities::incremental` is declared.
 - Incremental decode for every format on a shared strip decoder: binary
@@ -162,7 +162,7 @@ All notable changes to this project will be documented in this file.
 ### QUEUED BREAKING CHANGES
 
 - Published 0.1.5 audit: `BitmapError::UnsupportedVariant` gained a payload,
-  and 39 codec-trait errors now use `At<CodecError>` (already in `e5035995`).
+  and 39 codec-trait errors now use `At<CodecError>` (already in `2c3df105`).
   See [metadata integration](docs/METADATA_INTEGRATION.md).
 
 ### Metadata inventory
@@ -176,7 +176,7 @@ All notable changes to this project will be documented in this file.
   Native/i686, ExifTool and ImageMagick checks passed.
 
 ### Changed
-- Dependency floors raised to the tested versions: `enough` 0.4.4, `archmage` 0.9.29, `garb` 0.2.8, `imgref` 1.12.3, `rgb` 0.8.53, `thiserror` 2.0.21; dev: `zenbench` 0.1.10, `codec-corpus` 1.1.0. All compatible; no majors were available (5d8eef4).
+- Dependency floors raised to the tested versions: `enough` 0.4.4, `archmage` 0.9.29, `garb` 0.2.8, `imgref` 1.12.3, `rgb` 0.8.53, `thiserror` 2.0.21; dev: `zenbench` 0.1.10, `codec-corpus` 1.1.0. All compatible; no majors were available (8da8c57).
 
 - **`zencodec` / `zencodec-testkit` / `zenpixels` / `zenpixels-convert`
   requirements now span the published minor and the next one**: `zencodec
@@ -343,7 +343,7 @@ All notable changes to this project will be documented in this file.
   harness dev-dependency is the published `zencodec-testkit 0.1.0`; the
   temporary `[patch.crates-io] zencodec = { git, .. }` pin for the
   pre-release taxonomy (and its interim v0.1.26 release-tag retarget,
-  `c0e2e0a`) is removed — the whole dependency graph resolves from crates.io.
+  `4cb72a4`) is removed — the whole dependency graph resolves from crates.io.
 - deps: migrate to published zencodec 0.1.24 estimate API; drop the temporary
   `[patch.crates-io] zencodec = { git, rev = "0f71295" }` pin (the `estimate` API
   is now on crates.io). The shared `codec::trivial_encode_resources` helper follows
@@ -507,7 +507,7 @@ All notable changes to this project will be documented in this file.
   `Fuzz (fuzz_roundtrip)` failure on 8bpp BMPs (the no-palette Gray8 crash and
   the paletted finding-#1 class). Encoders were already correct; the bug was
   purely in decode. Regression tests in `tests/roundtrip.rs` cover odd/even
-  width Gray8 and odd-width paletted 8bpp (bc497d28).
+  width Gray8 and odd-width paletted 8bpp (8860526d).
 - QOI decode no longer panics (`mid > len`) on spec-valid files where a
   `QOI_OP_RUN` chunk's run-length reaches the output-buffer edge / crosses a
   row boundary. The vendored `decode_range` clamps the run to the remaining
@@ -544,23 +544,23 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
-- Nightly fuzz workflow: 60s smoke on push, 5 min nightly (f4de1bf)
-- Fuzz dictionary for BMP/PNM targets (ccea1c4)
-- BMP roundtrip fuzz crash regression seed (cf3c0ad)
-- Declare `hdr` and `tga` features, add zenbench dev-dep (022a599)
+- Nightly fuzz workflow: 60s smoke on push, 5 min nightly (ff3c341)
+- Fuzz dictionary for BMP/PNM targets (f3e0750)
+- BMP roundtrip fuzz crash regression seed (748be18)
+- Declare `hdr` and `tga` features, add zenbench dev-dep (4eb96f1)
 
 ### Changed
 
-- Bump zencodec to 0.1.13 (2085784)
+- Bump zencodec to 0.1.13 (31be1d7)
 
 ### Fixed
 
-- Restore `qoi` and `simd` features and deps for semver compatibility (a08c0bc)
-- Reject BMP decompression bombs with insufficient pixel data (5455574)
-- Correct BMP paletted row padding and palette handling (#3) (2c8f5d2, 2f587b3)
-- Make memory cap configurable and remove dead code (8f64f60)
-- Replace nonexistent `Limits::check_memory` with `check_output_size` (eeca252)
-- Reject oversized dimensions to prevent OOM from crafted input (79014dc)
+- Restore `qoi` and `simd` features and deps for semver compatibility (737f138)
+- Reject BMP decompression bombs with insufficient pixel data (be8312b)
+- Correct BMP paletted row padding and palette handling (#3) (34521b2, fa3bdd9)
+- Make memory cap configurable and remove dead code (6c27738)
+- Replace nonexistent `Limits::check_memory` with `check_output_size` (9a63e82)
+- Reject oversized dimensions to prevent OOM from crafted input (816eda1)
 
 ## 0.1.3 — 2026-04-01
 
