@@ -54,11 +54,11 @@ pub(crate) enum AllocPref {
 }
 
 #[cfg(feature = "zencodec")]
-impl From<zencodec::AllocPreference> for AllocPref {
-    fn from(p: zencodec::AllocPreference) -> Self {
+impl From<zencodec::resources::AllocPreference> for AllocPref {
+    fn from(p: zencodec::resources::AllocPreference) -> Self {
         match p {
-            zencodec::AllocPreference::Fallible => AllocPref::Fallible,
-            zencodec::AllocPreference::Infallible => AllocPref::Infallible,
+            zencodec::resources::AllocPreference::Fallible => AllocPref::Fallible,
+            zencodec::resources::AllocPreference::Infallible => AllocPref::Infallible,
             // CodecDefault + any future `#[non_exhaustive]` variant.
             _ => AllocPref::CodecDefault,
         }
@@ -237,7 +237,7 @@ mod tests {
     #[cfg(feature = "zencodec")]
     #[test]
     fn from_zencodec_alloc_preference_maps_each_mode() {
-        use zencodec::AllocPreference;
+        use zencodec::resources::AllocPreference;
         assert_eq!(
             AllocPref::from(AllocPreference::Fallible),
             AllocPref::Fallible

@@ -2,17 +2,26 @@
 use std::borrow::Cow;
 use zencodec::Metadata;
 use zencodec::decode::{Decode, DecodeJob, DecodePolicy, DecoderConfig};
-use zencodec::encode::{AnimationFrameEncoder, EncodeJob, EncodePolicy, Encoder, EncoderConfig};
-use zenpixels::{PixelDescriptor, PixelSlice};
+use zencodec::encode::{
+    AnimationFrameEncoder, EncodeJob, EncodePolicy, Encoder, EncoderConfig, RowEncoder,
+};
+use zenpixels::{PixelView, formats};
 
-fn check<E, D>(enc: E, dec: D, pixels: PixelSlice<'_>)
+fn check<E, D>(enc: E, dec: D, pixels: PixelView<'_>)
 where
     E: EncoderConfig + 'static,
     D: DecoderConfig + 'static,
     <E::Job as EncodeJob>::Enc: Encoder<Error = E::Error> + Send,
+    <E::Job as EncodeJob>::RowEnc: RowEncoder + Send,
     <E::Job as EncodeJob>::AnimationFrameEnc: AnimationFrameEncoder,
 {
-    let bytes = enc.clone().job().encode(pixels.clone()).unwrap();
+    let bytes = enc
+        .clone()
+        .job()
+        .encoder()
+        .unwrap()
+        .encode(pixels.clone())
+        .unwrap();
     let expected = dec
         .clone()
         .job()
@@ -23,7 +32,7 @@ where
         .metadata();
     for (policy, accepted) in [
         (EncodePolicy::none(), true),
-        (EncodePolicy::strip_all(), false),
+        (EncodePolicy::none().with_strict(true), false),
     ] {
         zencodec_testkit::check_encode_policy_admission(
             enc.clone(),
@@ -39,7 +48,7 @@ where
     }
     for (policy, accepted) in [
         (DecodePolicy::none(), true),
-        (DecodePolicy::strict(), false),
+        (DecodePolicy::untrusted_minimal(), false),
     ] {
         zencodec_testkit::check_decode_policy_admission(
             dec.clone(),
@@ -61,7 +70,7 @@ fn all_available_formats_accept_strided_fixtures_and_honor_contracts() {
     use zenbitmaps::*;
     // Poison padding is outside the two RGB pixels in each row.
     let bytes = [1, 2, 3, 4, 5, 6, 255, 255, 255, 7, 8, 9, 10, 11, 12];
-    let pixels = || PixelSlice::new(&bytes, 2, 2, 9, PixelDescriptor::RGB8_SRGB).unwrap();
+    let pixels = || PixelView::new(&bytes, 2, 2, 9, &formats::RGB8_SRGB).unwrap();
     check(PnmEncoderConfig::new(), PnmDecoderConfig::new(), pixels());
     check(
         FarbfeldEncoderConfig::new(),
@@ -85,7 +94,7 @@ fn all_available_formats_accept_strided_fixtures_and_honor_contracts() {
         check(
             HdrEncoderConfig::new(),
             HdrDecoderConfig::new(),
-            PixelSlice::new(&bytes, 2, 2, 36, PixelDescriptor::RGBF32_LINEAR).unwrap(),
+            PixelView::new(&bytes, 2, 2, 36, &formats::RGBF32_LINEAR).unwrap(),
         );
     }
 }

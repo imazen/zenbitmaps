@@ -242,6 +242,108 @@ pub(crate) fn decode_scanline(
 }
 
 #[cfg(feature = "zencodec")]
+/// Decode one RGBE scanline starting at `data[pos]` directly into `row_out`
+/// (`w * 16` bytes of native-endian RGBA f32 with `a = 1.0`), returning the
+/// byte position after the scanline.
+pub(crate) fn decode_scanline_rgba_f32(
+    data: &[u8],
+    mut pos: usize,
+    w: usize,
+    scanline_buf: &mut [u8],
+    row_out: &mut [u8],
+) -> crate::Result<usize> {
+    if pos + 4 > data.len() {
+        return Err(at!(BitmapError::UnexpectedEof));
+    }
+
+    if (8..=0x7FFF).contains(&w) && data[pos] == 2 && data[pos + 1] == 2 && data[pos + 2] < 128 {
+        let encoded_width = ((data[pos + 2] as usize) << 8) | (data[pos + 3] as usize);
+        if encoded_width != w {
+            return Err(at!(BitmapError::InvalidData(alloc::format!(
+                "HDR RLE: scanline width mismatch (expected {w}, got {encoded_width})"
+            ))));
+        }
+        pos += 4;
+
+        for ch in 0..4 {
+            let mut col = 0;
+            while col < w {
+                if pos >= data.len() {
+                    return Err(at!(BitmapError::UnexpectedEof));
+                }
+                let code = data[pos];
+                pos += 1;
+
+                if code > 128 {
+                    let count = (code - 128) as usize;
+                    if col + count > w {
+                        return Err(at!(BitmapError::InvalidData(
+                            "HDR RLE: run overflows scanline".into(),
+                        )));
+                    }
+                    if pos >= data.len() {
+                        return Err(at!(BitmapError::UnexpectedEof));
+                    }
+                    let val = data[pos];
+                    pos += 1;
+                    for i in 0..count {
+                        scanline_buf[(col + i) * 4 + ch] = val;
+                    }
+                    col += count;
+                } else {
+                    let count = code as usize;
+                    if count == 0 {
+                        return Err(at!(BitmapError::InvalidData(
+                            "HDR RLE: zero-length literal run".into(),
+                        )));
+                    }
+                    if col + count > w {
+                        return Err(at!(BitmapError::InvalidData(
+                            "HDR RLE: literal overflows scanline".into(),
+                        )));
+                    }
+                    if pos + count > data.len() {
+                        return Err(at!(BitmapError::UnexpectedEof));
+                    }
+                    for i in 0..count {
+                        scanline_buf[(col + i) * 4 + ch] = data[pos + i];
+                    }
+                    pos += count;
+                    col += count;
+                }
+            }
+        }
+
+        rgbe_scanline_to_rgba_f32(&scanline_buf[..w * 4], row_out);
+    } else {
+        let needed = w * 4;
+        if pos + needed > data.len() {
+            return Err(at!(BitmapError::UnexpectedEof));
+        }
+        rgbe_scanline_to_rgba_f32(&data[pos..pos + needed], row_out);
+        pos += needed;
+    }
+    Ok(pos)
+}
+
+#[cfg(feature = "zencodec")]
+#[inline]
+fn rgbe_scanline_to_rgba_f32(rgbe: &[u8], out: &mut [u8]) {
+    debug_assert_eq!(rgbe.len() % 4, 0);
+    debug_assert_eq!(out.len(), (rgbe.len() / 4) * 16);
+    let one = 1.0f32.to_ne_bytes();
+    let mut out_pos = 0;
+    for px in rgbe.as_chunks::<4>().0.iter() {
+        let (rf, gf, bf) = rgbe_to_f32(px[0], px[1], px[2], px[3]);
+        out[out_pos..out_pos + 4].copy_from_slice(&rf.to_ne_bytes());
+        out[out_pos + 4..out_pos + 8].copy_from_slice(&gf.to_ne_bytes());
+        out[out_pos + 8..out_pos + 12].copy_from_slice(&bf.to_ne_bytes());
+        out[out_pos + 12..out_pos + 16].copy_from_slice(&one);
+        out_pos += 16;
+    }
+}
+
+#[cfg(feature = "zencodec")]
 /// The most input bytes one scanline of width `w` can take: a new-style RLE
 /// marker plus four channels of single-pixel runs (2 bytes per pixel each),
 /// which exceeds a flat RGBE scanline (`4 * w`).

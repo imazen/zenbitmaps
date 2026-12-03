@@ -9,19 +9,19 @@
 
 ## summary
 #
-#   pub types (struct/enum/trait/alias)        44
+#   pub types (struct/enum/trait/alias)        50
 #   free functions                             40
 #   inherent methods                           18
 #   struct fields                               6
 #   enum variants                               4
-#   trait roster entries (type × trait)        93
+#   trait roster entries (type × trait)        99
 #   auto-trait-complete types                  14
-#   auto-trait exceptions                      24
+#   auto-trait exceptions                      30
 #
 # per-module pub lines:
-#   (root)                          112
+#   (root)                          118
 
-## items (112 lines)
+## items (118 lines)
 
 pub BitmapError::UnsupportedOperation(zencodec::capabilities::UnsupportedOperation)
 pub enum BmpPermissiveness
@@ -43,6 +43,7 @@ pub BmpMetadata::dpi_y: core::option::Option<f32>
 pub BmpMetadata::height: u32
 pub BmpMetadata::layout: PixelLayout
 pub BmpMetadata::width: u32
+pub struct BmpRowEncoder
 pub fn DecodeOutput<'a>::as_imgref<P: DecodePixel>(&self) -> Result<imgref::ImgRef<'_, P>> where [u8]: rgb::legacy::internal::convert::AsPixels<P>
 pub fn DecodeOutput<'a>::as_pixels<P: DecodePixel>(&self) -> Result<&[P]> where [u8]: rgb::legacy::internal::convert::AsPixels<P>
 pub fn DecodeOutput<'a>::to_imgvec<P: DecodePixel>(&self) -> Result<imgref::ImgVec<P>> where [u8]: rgb::legacy::internal::convert::AsPixels<P>
@@ -54,6 +55,7 @@ pub struct FarbfeldEncodeJob
 pub struct FarbfeldEncoder
 pub struct FarbfeldEncoderConfig
 pub fn FarbfeldEncoderConfig::new() -> Self
+pub struct FarbfeldRowEncoder
 pub struct HdrDecodeJob
 pub struct HdrDecoder<'a>
 pub struct HdrDecoderConfig
@@ -62,6 +64,7 @@ pub struct HdrEncodeJob
 pub struct HdrEncoder
 pub struct HdrEncoderConfig
 pub fn HdrEncoderConfig::new() -> Self
+pub struct HdrRowEncoder
 pub struct PnmDecodeJob
 pub struct PnmDecoder<'a>
 pub struct PnmDecoderConfig
@@ -70,8 +73,9 @@ pub struct PnmEncodeJob
 pub struct PnmEncoder
 pub struct PnmEncoderConfig
 pub fn PnmEncoderConfig::new() -> Self
+pub struct PnmRowEncoder
 pub struct QoiDecodeJob
-pub fn QoiDecodeJob::into_incremental_decoder(self, &[zenpixels::descriptor::PixelDescriptor]) -> core::result::Result<codec::qoi_codec::QoiIncrementalDecoder, whereat::at::At<zencodec::error::CodecError>>
+pub fn QoiDecodeJob::into_incremental_decoder(self, &[zenpixels::color::PixelFormat]) -> core::result::Result<codec::qoi_codec::QoiIncrementalDecoder, whereat::at::At<zencodec::error::CodecError>>
 pub struct QoiDecoder<'a>
 pub struct QoiDecoderConfig
 pub fn QoiDecoderConfig::new() -> Self
@@ -79,6 +83,7 @@ pub struct QoiEncodeJob
 pub struct QoiEncoder
 pub struct QoiEncoderConfig
 pub fn QoiEncoderConfig::new() -> Self
+pub struct QoiRowEncoder
 pub struct TgaDecodeJob
 pub struct TgaDecoder<'a>
 pub struct TgaDecoderConfig
@@ -87,6 +92,7 @@ pub struct TgaEncodeJob
 pub struct TgaEncoder
 pub struct TgaEncoderConfig
 pub fn TgaEncoderConfig::new() -> Self
+pub struct TgaRowEncoder
 pub trait DecodePixel: core::marker::Copy + 'static + pixel_traits::private::Sealed
 pub fn DecodePixel::layout() -> PixelLayout
 pub trait EncodePixel: core::marker::Copy + 'static + pixel_traits::private::Sealed
@@ -136,7 +142,7 @@ pub type BGRA8 = rgb::formats::bgra::Bgra<u8>
 pub type RGB8 = rgb::formats::rgb::Rgb<u8>
 pub type RGBA8 = rgb::formats::rgba::Rgba<u8>
 
-## trait impls (45 types)
+## trait impls (51 types)
 
 BitmapError: From<zencodec::capabilities::UnsupportedOperation>, zencodec::error::CategorizedError
 BmpDecodeJob: zencodec::traits::decoding::DecodeJob<'a>
@@ -147,36 +153,42 @@ BmpEncoder: zencodec::traits::encoder::Encoder
 BmpEncoderConfig: Clone, Debug, Default, zencodec::traits::encoding::EncoderConfig
 BmpMetadata: Clone, Debug
 BmpPermissiveness: Clone, Copy, Debug, Default, Eq, PartialEq
+BmpRowEncoder: zencodec::traits::encoder::RowEncoder
 FarbfeldDecodeJob: zencodec::traits::decoding::DecodeJob<'a>
 FarbfeldDecoder<'_>: zencodec::traits::decoder::Decode
 FarbfeldDecoderConfig: Clone, Debug, Default, zencodec::traits::decoding::DecoderConfig
 FarbfeldEncodeJob: zencodec::traits::encoding::EncodeJob
 FarbfeldEncoder: zencodec::traits::encoder::Encoder
 FarbfeldEncoderConfig: Clone, Debug, Default, zencodec::traits::encoding::EncoderConfig
+FarbfeldRowEncoder: zencodec::traits::encoder::RowEncoder
 HdrDecodeJob: zencodec::traits::decoding::DecodeJob<'a>
 HdrDecoder<'_>: zencodec::traits::decoder::Decode
 HdrDecoderConfig: Clone, Debug, Default, zencodec::traits::decoding::DecoderConfig
 HdrEncodeJob: zencodec::traits::encoding::EncodeJob
 HdrEncoder: zencodec::traits::encoder::Encoder
 HdrEncoderConfig: Clone, Debug, Default, zencodec::traits::encoding::EncoderConfig
+HdrRowEncoder: zencodec::traits::encoder::RowEncoder
 PnmDecodeJob: zencodec::traits::decoding::DecodeJob<'a>
 PnmDecoder<'_>: zencodec::traits::decoder::Decode
 PnmDecoderConfig: Clone, Debug, Default, zencodec::traits::decoding::DecoderConfig
 PnmEncodeJob: zencodec::traits::encoding::EncodeJob
 PnmEncoder: zencodec::traits::encoder::Encoder
 PnmEncoderConfig: Clone, Debug, Default, zencodec::traits::encoding::EncoderConfig
+PnmRowEncoder: zencodec::traits::encoder::RowEncoder
 QoiDecodeJob: zencodec::traits::decoding::DecodeJob<'a>
 QoiDecoder<'_>: zencodec::traits::decoder::Decode
 QoiDecoderConfig: Clone, Debug, Default, zencodec::traits::decoding::DecoderConfig
 QoiEncodeJob: zencodec::traits::encoding::EncodeJob
 QoiEncoder: zencodec::traits::encoder::Encoder
 QoiEncoderConfig: Clone, Debug, Default, zencodec::traits::encoding::EncoderConfig
+QoiRowEncoder: zencodec::traits::encoder::RowEncoder
 TgaDecodeJob: zencodec::traits::decoding::DecodeJob<'a>
 TgaDecoder<'_>: zencodec::traits::decoder::Decode
 TgaDecoderConfig: Clone, Debug, Default, zencodec::traits::decoding::DecoderConfig
 TgaEncodeJob: zencodec::traits::encoding::EncodeJob
 TgaEncoder: zencodec::traits::encoder::Encoder
 TgaEncoderConfig: Clone, Debug, Default, zencodec::traits::encoding::EncoderConfig
+TgaRowEncoder: zencodec::traits::encoder::RowEncoder
 rgb::formats::bgr::Bgr<u8>: DecodePixel, EncodePixel
 rgb::formats::bgra::Bgra<u8>: DecodePixel, EncodePixel
 rgb::formats::rgb::Rgb<u16>: DecodePixel, EncodePixel
@@ -191,23 +203,29 @@ BmpDecodeJob: !RefUnwindSafe !UnwindSafe
 BmpDecoder<'a>: !RefUnwindSafe !UnwindSafe
 BmpEncodeJob: !RefUnwindSafe !UnwindSafe
 BmpEncoder: !RefUnwindSafe !UnwindSafe
+BmpRowEncoder: !RefUnwindSafe !UnwindSafe
 FarbfeldDecodeJob: !RefUnwindSafe !UnwindSafe
 FarbfeldDecoder<'a>: !RefUnwindSafe !UnwindSafe
 FarbfeldEncodeJob: !RefUnwindSafe !UnwindSafe
 FarbfeldEncoder: !RefUnwindSafe !UnwindSafe
+FarbfeldRowEncoder: !RefUnwindSafe !UnwindSafe
 HdrDecodeJob: !RefUnwindSafe !UnwindSafe
 HdrDecoder<'a>: !RefUnwindSafe !UnwindSafe
 HdrEncodeJob: !RefUnwindSafe !UnwindSafe
 HdrEncoder: !RefUnwindSafe !UnwindSafe
+HdrRowEncoder: !RefUnwindSafe !UnwindSafe
 PnmDecodeJob: !RefUnwindSafe !UnwindSafe
 PnmDecoder<'a>: !RefUnwindSafe !UnwindSafe
 PnmEncodeJob: !RefUnwindSafe !UnwindSafe
 PnmEncoder: !RefUnwindSafe !UnwindSafe
+PnmRowEncoder: !RefUnwindSafe !UnwindSafe
 QoiDecodeJob: !RefUnwindSafe !UnwindSafe
 QoiDecoder<'a>: !RefUnwindSafe !UnwindSafe
 QoiEncodeJob: !RefUnwindSafe !UnwindSafe
 QoiEncoder: !RefUnwindSafe !UnwindSafe
+QoiRowEncoder: !RefUnwindSafe !UnwindSafe
 TgaDecodeJob: !RefUnwindSafe !UnwindSafe
 TgaDecoder<'a>: !RefUnwindSafe !UnwindSafe
 TgaEncodeJob: !RefUnwindSafe !UnwindSafe
 TgaEncoder: !RefUnwindSafe !UnwindSafe
+TgaRowEncoder: !RefUnwindSafe !UnwindSafe

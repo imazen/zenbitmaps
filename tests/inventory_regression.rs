@@ -30,11 +30,12 @@ fn inventory_regression_seeds_tile() {
         check(BmpDecoderConfig::new(), &name, &data);
         for policy in [
             zencodec::decode::DecodePolicy::none().with_strict(true),
-            zencodec::decode::DecodePolicy::permissive(),
+            zencodec::decode::DecodePolicy::none().with_allow_truncated(true),
         ] {
             let inv = BmpDecoderConfig::new()
                 .job()
-                .with_policy(policy)
+                .try_with_policy(policy)
+                .unwrap()
                 .inventory(&data)
                 .unwrap();
             inv.validate()

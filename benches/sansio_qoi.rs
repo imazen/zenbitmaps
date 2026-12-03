@@ -17,9 +17,9 @@ use enough::Unstoppable;
 use zenbench::prelude::*;
 use zenbitmaps::{PixelLayout, QoiDecoderConfig, QoiEncoderConfig};
 use zencodec::decode::{DecodeJob, DecoderConfig};
-use zencodec::encode::{EncodeJob, Encoder, EncoderConfig};
+use zencodec::encode::{EncodeDeclaration, EncodeJob, Encoder, EncoderConfig, RowEncoder};
 use zencodec_io::{CollectSink, EncoderSink, drive_from_slice, pump_read_to_sink};
-use zenpixels::{PixelDescriptor, PixelSlice};
+use zenpixels::{PixelView, formats};
 
 #[global_allocator]
 static ALLOC: zenbench::AllocProfiler = zenbench::AllocProfiler::system();
@@ -77,17 +77,18 @@ fn decode_pumped(data: &[u8], buffer: usize) -> CollectSink {
 
 fn encode_streaming(pixels: &[u8], side: u32, strip: u32) -> Vec<u8> {
     let stride = side as usize * 4;
-    let mut enc = QoiEncoderConfig::new().job().encoder().unwrap();
+    let decl = EncodeDeclaration::new(side, side, zenpixels::PixelFormat::RGBA8_SRGB);
+    let mut enc = QoiEncoderConfig::new().job().row_encoder(&decl).unwrap();
     let mut y = 0;
     while y < side {
         let rows = (side - y).min(strip);
         let start = y as usize * stride;
-        let s = PixelSlice::new(
+        let s = PixelView::new(
             &pixels[start..start + rows as usize * stride],
             side,
             rows,
             stride,
-            PixelDescriptor::RGBA8,
+            &formats::RGBA8_SRGB,
         )
         .unwrap();
         enc.push_rows(s).unwrap();
@@ -101,8 +102,7 @@ fn transcode_streaming(data: &[u8], chunk: usize) -> Vec<u8> {
         .job()
         .dyn_incremental_decoder(&[])
         .unwrap();
-    let enc = QoiEncoderConfig::new().job().encoder().unwrap();
-    let mut sink = EncoderSink::new(enc);
+    let mut sink = EncoderSink::new(QoiEncoderConfig::new().job());
     drive_from_slice(&mut *dec, data, &mut sink, None, chunk).unwrap();
     sink.finish().unwrap().into_vec()
 }
@@ -168,12 +168,12 @@ zenbench::main!(|suite| {
                 g.bench("Encoder::encode", move |b| {
                     b.iter(|| {
                         let enc = QoiEncoderConfig::new().job().encoder().unwrap();
-                        let s = PixelSlice::new(
+                        let s = PixelView::new(
                             pixels,
                             side,
                             side,
                             side as usize * 4,
-                            PixelDescriptor::RGBA8,
+                            &formats::RGBA8_SRGB,
                         )
                         .unwrap();
                         black_box(enc.encode(s).unwrap())

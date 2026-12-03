@@ -54,7 +54,13 @@ fn decode_pixels<C: DecoderConfig>(cfg: C, data: &[u8]) -> Result<(u32, u32, Vec
         .map_err(|e| e.to_string())?;
     let out = dec.decode().map_err(|e| e.to_string())?;
     let px = out.pixels();
-    Ok((px.width(), px.rows(), px.contiguous_bytes().into_owned()))
+    Ok((
+        px.width(),
+        px.height(),
+        px.to_contiguous_bytes()
+            .map_err(|e| e.to_string())?
+            .into_owned(),
+    ))
 }
 
 fn pixel_end(inv: &Inventory) -> u64 {

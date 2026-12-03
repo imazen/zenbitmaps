@@ -12,7 +12,7 @@ use std::borrow::Cow;
 use zencodec::decode::{Decode, DecodeJob, DecoderConfig};
 use zencodec::encode::{EncodeJob, Encoder, EncoderConfig};
 use zencodec::inventory::{Disposition, Inventory, PartId, PartKind};
-use zenpixels::{PixelDescriptor, PixelSlice};
+use zenpixels::{PixelFormat, PixelView, formats};
 
 // ── helpers ──────────────────────────────────────────────────────────
 
@@ -70,10 +70,16 @@ fn decode_pixels<C: DecoderConfig>(cfg: C, data: &[u8]) -> Result<(u32, u32, Vec
         .map_err(|e| e.to_string())?;
     let out = dec.decode().map_err(|e| e.to_string())?;
     let px = out.pixels();
-    Ok((px.width(), px.rows(), px.contiguous_bytes().into_owned()))
+    Ok((
+        px.width(),
+        px.height(),
+        px.to_contiguous_bytes()
+            .map_err(|e| e.to_string())?
+            .into_owned(),
+    ))
 }
 
-fn encode<C: EncoderConfig>(cfg: C, desc: PixelDescriptor, bpp: usize) -> Vec<u8>
+fn encode<C: EncoderConfig>(cfg: C, desc: &PixelFormat, bpp: usize) -> Vec<u8>
 where
     <C::Job as EncodeJob>::Enc: Encoder<Error = C::Error>,
 {
@@ -81,7 +87,7 @@ where
     let bytes: Vec<u8> = (0..w as usize * h as usize * bpp)
         .map(|i| (i * 7 % 251) as u8)
         .collect();
-    let slice = PixelSlice::new(&bytes, w, h, w as usize * bpp, desc).expect("slice");
+    let slice = PixelView::new(&bytes, w, h, w as usize * bpp, desc).expect("slice");
     cfg.job()
         .encoder()
         .expect("encoder")
@@ -145,7 +151,7 @@ fn check_extent<C: DecoderConfig + Clone>(
 #[test]
 fn encoder_output_passes_check_inventory() {
     use zenbitmaps::*;
-    let rgb = PixelDescriptor::RGB8_SRGB;
+    let rgb = &formats::RGB8_SRGB;
     zencodec_testkit::check_inventory(
         PnmDecoderConfig::new(),
         &encode(PnmEncoderConfig::new(), rgb, 3),
@@ -153,12 +159,12 @@ fn encoder_output_passes_check_inventory() {
     .unwrap();
     zencodec_testkit::check_inventory(
         PnmDecoderConfig::new(),
-        &encode(PnmEncoderConfig::new(), PixelDescriptor::RGBA8_SRGB, 4),
+        &encode(PnmEncoderConfig::new(), &formats::RGBA8_SRGB, 4),
     )
     .unwrap();
     zencodec_testkit::check_inventory(
         PnmDecoderConfig::new(),
-        &encode(PnmEncoderConfig::new(), PixelDescriptor::GRAY8_SRGB, 1),
+        &encode(PnmEncoderConfig::new(), &formats::GRAY8_SRGB, 1),
     )
     .unwrap();
     zencodec_testkit::check_inventory(
@@ -175,7 +181,7 @@ fn encoder_output_passes_check_inventory() {
         .unwrap();
         zencodec_testkit::check_inventory(
             BmpDecoderConfig::new(),
-            &encode(BmpEncoderConfig::new(), PixelDescriptor::RGBA8_SRGB, 4),
+            &encode(BmpEncoderConfig::new(), &formats::RGBA8_SRGB, 4),
         )
         .unwrap();
     }
@@ -194,7 +200,7 @@ fn encoder_output_passes_check_inventory() {
     #[cfg(feature = "hdr")]
     zencodec_testkit::check_inventory(
         HdrDecoderConfig::new(),
-        &encode(HdrEncoderConfig::new(), PixelDescriptor::RGBF32_LINEAR, 12),
+        &encode(HdrEncoderConfig::new(), &formats::RGBF32_LINEAR, 12),
     )
     .unwrap();
 }

@@ -1,30 +1,42 @@
-//! Incremental (sans-I/O) decoding of PNM, PFM, farbfeld, HDR, BMP and TGA
-//! against each format's own one-shot decoder: every file, every chunk
-//! size, every driver, byte-identical pixels and descriptors; truncation
-//! fails exactly where the one-shot decoder fails; and the testkit's
-//! incremental contract holds.
+//! Incremental (sans-I/O) decoding and streaming `RowEncoder` encoding of
+//! PNM, PFM, farbfeld, HDR, BMP and TGA against each format's own one-shot
+//! path: every file, every chunk size, every driver (`drive_from_slice`,
+//! `drive_from_read_at`, `pump_read_to_sink`, `push_decoder`, `StillStreamPump`),
+//! byte-identical pixels and formats; truncation fails exactly where the
+//! one-shot decoder fails; bounded `max_buffer_rows` honored; `streams_before_eof`
+//! honest; and the testkit's contracts hold.
 
 #![cfg(all(feature = "zencodec", feature = "std"))]
 
 use std::borrow::Cow;
 use std::io::Cursor;
+use std::num::NonZeroU32;
 
 use enough::Unstoppable;
 use zenbitmaps::PixelLayout;
-use zencodec::decode::{Decode, DecodeJob, DecoderConfig, StepError};
+use zencodec::decode::{
+    BatchMeta, Decode, DecodeJob, DecodeRowSink, DecoderConfig, RowStrip, SinkError, StepError,
+};
+#[cfg(all(feature = "bmp", feature = "tga"))]
+use zencodec::encode::InputRetention;
+use zencodec::encode::{
+    EncodeDeclaration, EncodeJob, Encoder, EncoderConfig, OutputTiming, RowEncoder,
+};
 use zencodec::source::{ReadAt, SliceReadAt, SourceError};
 use zencodec_io::{
     BufferPolicy, BufferedReadAt, CollectSink, DriveError, DriveOptions, PumpError,
     drive_from_read_at, drive_from_slice, pump_read_to_sink,
 };
-use zenpixels::PixelDescriptor;
+#[cfg(any(feature = "qoi", feature = "bmp", feature = "hdr"))]
+use zencodec_io::{EncoderSink, StillPumpEvent, StillStreamPump};
+use zenpixels::{PixelFormat, PixelView, PixelViewMut, formats};
 
 /// What a one-shot decode produced: packed rows and their descriptor.
 #[derive(Debug, PartialEq)]
 struct Pixels {
     width: u32,
     height: u32,
-    descriptor: PixelDescriptor,
+    descriptor: PixelFormat,
     bytes: Vec<u8>,
 }
 
@@ -37,15 +49,15 @@ fn one_shot<C: DecoderConfig>(cfg: &C, data: &[u8]) -> Option<Pixels> {
         .decode()
         .ok()?;
     let s = out.pixels();
-    let row = s.width() as usize * s.descriptor().bytes_per_pixel();
+    let row = s.width() as usize * s.format().layout().bytes_per_pixel();
     let mut bytes = Vec::new();
-    for y in 0..s.rows() {
+    for y in 0..s.height() {
         bytes.extend_from_slice(&s.row(y)[..row]);
     }
     Some(Pixels {
         width: s.width(),
-        height: s.rows(),
-        descriptor: s.descriptor(),
+        height: s.height(),
+        descriptor: s.format().clone(),
         bytes,
     })
 }
@@ -54,7 +66,7 @@ fn of_sink(sink: &CollectSink) -> Pixels {
     Pixels {
         width: sink.width(),
         height: sink.height(),
-        descriptor: sink.descriptor().expect("sink began"),
+        descriptor: sink.pixel_format().expect("sink began"),
         bytes: sink.bytes().to_vec(),
     }
 }
@@ -91,6 +103,59 @@ impl std::io::Read for Dribble<'_> {
     }
 }
 
+/// Sink that caps `max_buffer_rows()` to a tiny limit and checks every strip respects it.
+struct CappedSink {
+    cap: NonZeroU32,
+    inner: CollectSink,
+    max_seen_rows: u32,
+}
+
+impl CappedSink {
+    fn new(cap: u32) -> Self {
+        Self {
+            cap: NonZeroU32::new(cap).unwrap(),
+            inner: CollectSink::new(),
+            max_seen_rows: 0,
+        }
+    }
+}
+
+impl DecodeRowSink for CappedSink {
+    fn max_buffer_rows(&self) -> NonZeroU32 {
+        self.cap
+    }
+    fn begin(&mut self, width: u32, height: u32, format: PixelFormat) -> Result<(), SinkError> {
+        self.inner.begin(width, height, format)
+    }
+    fn provide_next_buffer(
+        &mut self,
+        strip: RowStrip,
+        format: &PixelFormat,
+    ) -> Result<PixelViewMut<'_>, SinkError> {
+        assert!(
+            strip.height <= self.cap.get(),
+            "decoder asked for {} rows, sink cap is {}",
+            strip.height,
+            self.cap.get()
+        );
+        self.max_seen_rows = self.max_seen_rows.max(strip.height);
+        self.inner.provide_next_buffer(strip, format)
+    }
+    fn push_rows(&mut self, meta: BatchMeta, rows: PixelView<'_>) -> Result<(), SinkError> {
+        assert!(
+            rows.height() <= self.cap.get(),
+            "decoder pushed {} rows, sink cap is {}",
+            rows.height(),
+            self.cap.get()
+        );
+        self.max_seen_rows = self.max_seen_rows.max(rows.height());
+        self.inner.push_rows(meta, rows)
+    }
+    fn finish(&mut self) -> Result<(), SinkError> {
+        self.inner.finish()
+    }
+}
+
 fn incremental<C: DecoderConfig>(cfg: &C) -> Box<zencodec::decode::DynIncrementalDecoder> {
     cfg.clone()
         .job()
@@ -99,7 +164,17 @@ fn incremental<C: DecoderConfig>(cfg: &C) -> Box<zencodec::decode::DynIncrementa
 }
 
 /// Decode `data` every way and require the one-shot pixels each time.
+#[cfg(feature = "tga")]
 fn check_file<C: DecoderConfig>(name: &str, cfg: C, data: &[u8]) {
+    check_file_with_streaming(name, cfg, data, None);
+}
+
+fn check_file_with_streaming<C: DecoderConfig>(
+    name: &str,
+    cfg: C,
+    data: &[u8],
+    expect_streams_before_eof: Option<bool>,
+) {
     assert!(C::capabilities().incremental(), "{name}: not declared");
     let want = one_shot(&cfg, data).unwrap_or_else(|| panic!("{name}: one-shot failed"));
 
@@ -115,8 +190,36 @@ fn check_file<C: DecoderConfig>(name: &str, cfg: C, data: &[u8]) {
         );
         assert_eq!(of_sink(&sink), want, "{name} slice window {window}");
         assert!(sink.finished());
+        if let Some(exp) = expect_streams_before_eof {
+            assert_eq!(
+                dec.streams_before_eof(),
+                Some(exp),
+                "{name}: streams_before_eof mismatch"
+            );
+        }
         let i = dec.info().expect("info after Done");
         assert_eq!((i.width, i.height), (want.width, want.height), "{name}");
+    }
+
+    // `push_decoder` must match one-shot byte for byte (and honor max_buffer_rows).
+    {
+        let mut sink = CollectSink::new();
+        let info = cfg
+            .clone()
+            .job()
+            .push_decoder(Cow::Borrowed(data), &mut sink, &[])
+            .unwrap_or_else(|e| panic!("{name} push_decoder: {e}"));
+        assert_eq!((info.width, info.height), (want.width, want.height));
+        assert!(sink.finished());
+        assert_eq!(of_sink(&sink), want, "{name} push_decoder");
+
+        let mut capped = CappedSink::new(4);
+        cfg.clone()
+            .job()
+            .push_decoder(Cow::Borrowed(data), &mut capped, &[])
+            .unwrap_or_else(|e| panic!("{name} push_decoder capped: {e}"));
+        assert!(capped.inner.finished());
+        assert_eq!(of_sink(&capped.inner), want, "{name} push_decoder capped");
     }
 
     for read_size in [1usize, 13, 64 * 1024] {
@@ -243,6 +346,7 @@ fn fixture(name: &str) -> Vec<u8> {
     std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
 }
 
+#[cfg(feature = "bmp")]
 fn bmp_fixture(name: &str) -> Vec<u8> {
     let path = format!("{}/tests/bmp-fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
     std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
@@ -256,10 +360,127 @@ fn pnm_header(magic: &str, w: u32, h: u32, maxval: Option<u32>) -> Vec<u8> {
     v
 }
 
+#[cfg(feature = "bmp")]
+fn make_topdown_bmp(w: u32, h: u32, bpp: u16, seed: u32) -> Vec<u8> {
+    let in_stride = ((w as usize * bpp as usize).div_ceil(8) + 3) & !3;
+    let pixel_bytes = in_stride * h as usize;
+    let palette_entries = if bpp == 8 { 256usize } else { 0 };
+    let palette_bytes = palette_entries * 4;
+    let offset = 14 + 40 + palette_bytes;
+    let file_size = offset + pixel_bytes;
+
+    let mut buf = Vec::with_capacity(file_size);
+    buf.extend_from_slice(b"BM");
+    buf.extend_from_slice(&(file_size as u32).to_le_bytes());
+    buf.extend_from_slice(&0u32.to_le_bytes());
+    buf.extend_from_slice(&(offset as u32).to_le_bytes());
+    buf.extend_from_slice(&40u32.to_le_bytes());
+    buf.extend_from_slice(&(w as i32).to_le_bytes());
+    // Negative height = top-down BMP.
+    buf.extend_from_slice(&(-(h as i32)).to_le_bytes());
+    buf.extend_from_slice(&1u16.to_le_bytes());
+    buf.extend_from_slice(&bpp.to_le_bytes());
+    buf.extend_from_slice(&0u32.to_le_bytes()); // BI_RGB
+    buf.extend_from_slice(&(pixel_bytes as u32).to_le_bytes());
+    buf.extend_from_slice(&2835u32.to_le_bytes());
+    buf.extend_from_slice(&2835u32.to_le_bytes());
+    buf.extend_from_slice(&(palette_entries as u32).to_le_bytes());
+    buf.extend_from_slice(&0u32.to_le_bytes());
+    for i in 0..palette_entries {
+        let v = i as u8;
+        buf.extend_from_slice(&[v, v.wrapping_mul(3), v.wrapping_mul(7), 0]);
+    }
+    buf.extend_from_slice(&noise(pixel_bytes, seed));
+    buf
+}
+
+#[cfg(feature = "bmp")]
+fn make_topdown_gray8_bmp(w: u32, h: u32, seed: u32) -> Vec<u8> {
+    let in_stride = (w as usize + 3) & !3;
+    let pixel_bytes = in_stride * h as usize;
+    let offset = 54usize;
+    let file_size = offset + pixel_bytes;
+    let mut buf = Vec::with_capacity(file_size);
+    buf.extend_from_slice(b"BM");
+    buf.extend_from_slice(&(file_size as u32).to_le_bytes());
+    buf.extend_from_slice(&0u32.to_le_bytes());
+    buf.extend_from_slice(&(offset as u32).to_le_bytes());
+    buf.extend_from_slice(&40u32.to_le_bytes());
+    buf.extend_from_slice(&(w as i32).to_le_bytes());
+    buf.extend_from_slice(&(-(h as i32)).to_le_bytes());
+    buf.extend_from_slice(&1u16.to_le_bytes());
+    buf.extend_from_slice(&8u16.to_le_bytes());
+    buf.extend_from_slice(&0u32.to_le_bytes());
+    buf.extend_from_slice(&(pixel_bytes as u32).to_le_bytes());
+    buf.extend_from_slice(&[0u8; 16]);
+    buf.extend_from_slice(&noise(pixel_bytes, seed));
+    buf
+}
+
+#[cfg(feature = "tga")]
+fn make_tga(
+    w: u16,
+    h: u16,
+    bpp: u8,
+    top_down: bool,
+    right_to_left: bool,
+    rle: bool,
+    seed: u32,
+) -> Vec<u8> {
+    let channels = (bpp / 8) as usize;
+    let is_gray = channels == 1;
+    let image_type = match (is_gray, rle) {
+        (true, false) => 3u8,
+        (true, true) => 11u8,
+        (false, false) => 2u8,
+        (false, true) => 10u8,
+    };
+    let mut desc = if channels == 4 { 8u8 } else { 0u8 };
+    if top_down {
+        desc |= 0x20;
+    }
+    if right_to_left {
+        desc |= 0x10;
+    }
+    let mut out = vec![0u8; 18];
+    out[2] = image_type;
+    out[12..14].copy_from_slice(&w.to_le_bytes());
+    out[14..16].copy_from_slice(&h.to_le_bytes());
+    out[16] = bpp;
+    out[17] = desc;
+
+    let total_px = w as usize * h as usize;
+    let raw = noise(total_px * channels, seed);
+    if !rle {
+        out.extend_from_slice(&raw);
+    } else {
+        // Mix RLE runs and literal packets, intentionally crossing scanline boundaries.
+        let mut px = 0usize;
+        let mut toggle = 0usize;
+        while px < total_px {
+            let rem = total_px - px;
+            // Choose packet lengths that span row boundaries.
+            let len = ((toggle * 11 + 5) % 23 + 1).min(rem).min(128);
+            if toggle.is_multiple_of(2) {
+                // RLE packet
+                out.push(0x80 | (len as u8 - 1));
+                out.extend_from_slice(&raw[px * channels..(px + 1) * channels]);
+            } else {
+                // Raw literal packet
+                out.push(len as u8 - 1);
+                out.extend_from_slice(&raw[px * channels..(px + len) * channels]);
+            }
+            px += len;
+            toggle += 1;
+        }
+    }
+    out
+}
+
 #[test]
 fn pnm_every_variant() {
     let cfg = zenbitmaps::PnmDecoderConfig::new();
-    // Binary 8-bit, maxval 255 (borrowed path).
+    // Binary 8-bit, maxval 255 (borrowed path: streams before EOF).
     for (w, h) in [(1u32, 1u32), (13, 7), (64, 33)] {
         let gray = noise((w * h) as usize, w);
         let rgb = noise((w * h * 3) as usize, h);
@@ -267,33 +488,33 @@ fn pnm_every_variant() {
         let pgm = zenbitmaps::encode_pgm(&gray, w, h, PixelLayout::Gray8, Unstoppable).unwrap();
         let ppm = zenbitmaps::encode_ppm(&rgb, w, h, PixelLayout::Rgb8, Unstoppable).unwrap();
         let pam = zenbitmaps::encode_pam(&rgba, w, h, PixelLayout::Rgba8, Unstoppable).unwrap();
-        check_file(&format!("P5 {w}x{h}"), cfg.clone(), &pgm);
-        check_file(&format!("P6 {w}x{h}"), cfg.clone(), &ppm);
-        check_file(&format!("P7 {w}x{h}"), cfg.clone(), &pam);
+        check_file_with_streaming(&format!("P5 {w}x{h}"), cfg.clone(), &pgm, Some(true));
+        check_file_with_streaming(&format!("P6 {w}x{h}"), cfg.clone(), &ppm, Some(true));
+        check_file_with_streaming(&format!("P7 {w}x{h}"), cfg.clone(), &pam, Some(true));
     }
     // Binary with a transform: maxval 100 (8-bit), maxval 1000 and 65535 (16-bit).
     let (w, h) = (11u32, 6u32);
     let mut p5_100 = pnm_header("P5", w, h, Some(100));
     p5_100.extend(noise((w * h) as usize, 3).iter().map(|v| v % 101));
-    check_file("P5 maxval 100", cfg.clone(), &p5_100);
+    check_file_with_streaming("P5 maxval 100", cfg.clone(), &p5_100, Some(true));
     let mut p5_1000 = pnm_header("P5", w, h, Some(1000));
     for v in noise((w * h * 2) as usize, 4).chunks(2) {
         let s = u16::from_be_bytes([v[0], v[1]]) % 1001;
         p5_1000.extend_from_slice(&s.to_be_bytes());
     }
-    check_file("P5 maxval 1000", cfg.clone(), &p5_1000);
+    check_file_with_streaming("P5 maxval 1000", cfg.clone(), &p5_1000, Some(true));
     let mut p6_16 = pnm_header("P6", w, h, Some(65535));
     p6_16.extend(noise((w * h * 6) as usize, 5));
-    check_file("P6 16-bit", cfg.clone(), &p6_16);
+    check_file_with_streaming("P6 16-bit", cfg.clone(), &p6_16, Some(true));
     let mut pam16 =
         format!("P7\nWIDTH {w}\nHEIGHT {h}\nDEPTH 1\nMAXVAL 65535\nTUPLTYPE GRAYSCALE\nENDHDR\n")
             .into_bytes();
     pam16.extend(noise((w * h * 2) as usize, 6));
-    check_file("P7 gray16", cfg.clone(), &pam16);
+    check_file_with_streaming("P7 gray16", cfg.clone(), &pam16, Some(true));
     // Bit-packed P4, a width that is not a multiple of 8.
     let mut p4 = pnm_header("P4", 13, 9, None);
     p4.extend(noise(2 * 9, 7));
-    check_file("P4 13x9", cfg.clone(), &p4);
+    check_file_with_streaming("P4 13x9", cfg.clone(), &p4, Some(true));
     // PFM is stored bottom-up: decoded from the end with range requests.
     for (layout, ch) in [(PixelLayout::RgbF32, 3usize), (PixelLayout::GrayF32, 1)] {
         let floats: Vec<u8> = noise(17 * 9 * ch, 8)
@@ -301,18 +522,18 @@ fn pnm_every_variant() {
             .flat_map(|&v| (v as f32 / 255.0).to_ne_bytes())
             .collect();
         let pfm = zenbitmaps::encode_pfm(&floats, 17, 9, layout, Unstoppable).unwrap();
-        check_file(&format!("PFM {layout:?}"), cfg.clone(), &pfm);
+        check_file_with_streaming(&format!("PFM {layout:?}"), cfg.clone(), &pfm, Some(false));
     }
-    // ASCII variants: whole-file path.
-    for f in [
-        "p1_ascii.pbm",
-        "p2_ascii.pgm",
-        "p3_ascii.ppm",
-        "p4_binary.pbm",
-        "p5_binary.pgm",
-        "p6_binary.ppm",
+    // ASCII variants: whole-file path (`streams_before_eof == Some(false)`).
+    for (f, streams) in [
+        ("p1_ascii.pbm", false),
+        ("p2_ascii.pgm", false),
+        ("p3_ascii.ppm", false),
+        ("p4_binary.pbm", true),
+        ("p5_binary.pgm", true),
+        ("p6_binary.ppm", true),
     ] {
-        check_file(f, cfg.clone(), &fixture(f));
+        check_file_with_streaming(f, cfg.clone(), &fixture(f), Some(streams));
     }
 }
 
@@ -324,7 +545,7 @@ fn farbfeld_files() {
         f.extend_from_slice(&w.to_be_bytes());
         f.extend_from_slice(&h.to_be_bytes());
         f.extend(noise((w * h * 8) as usize, w * 31 + h));
-        check_file(&format!("farbfeld {w}x{h}"), cfg.clone(), &f);
+        check_file_with_streaming(&format!("farbfeld {w}x{h}"), cfg.clone(), &f, Some(true));
     }
 }
 
@@ -344,33 +565,43 @@ fn hdr_flat_and_rle() {
             })
             .collect();
         let hdr = zenbitmaps::encode_hdr(&floats, w, h, PixelLayout::RgbF32, Unstoppable).unwrap();
-        check_file(&format!("HDR {w}x{h}"), cfg.clone(), &hdr);
+        check_file_with_streaming(&format!("HDR {w}x{h}"), cfg.clone(), &hdr, Some(true));
     }
-    check_file("float.hdr", cfg, &fixture("float.hdr"));
+    check_file_with_streaming("float.hdr", cfg, &fixture("float.hdr"), Some(true));
 }
 
 #[cfg(feature = "bmp")]
 #[test]
 fn bmp_files() {
     let cfg = zenbitmaps::BmpDecoderConfig::new();
-    for f in [
-        "pal1.bmp",
-        "pal4.bmp",
-        "pal4rle.bmp",
-        "pal8.bmp",
-        "pal8os2.bmp",
-        "pal8rle.bmp",
-        "pal8topdown.bmp",
-        "rgb16-565.bmp",
-        "rgb24.bmp",
-        "rgb32.bmp",
-        "rgba32abf.bmp",
+    for (f, streams) in [
+        ("pal1.bmp", Some(false)),
+        ("pal4.bmp", Some(false)),
+        ("pal4rle.bmp", Some(false)),
+        ("pal8.bmp", Some(false)),
+        ("pal8os2.bmp", Some(false)),
+        ("pal8rle.bmp", Some(false)),
+        ("pal8topdown.bmp", Some(true)),
+        ("rgb16-565.bmp", Some(false)),
+        ("rgb24.bmp", Some(false)),
+        ("rgb32.bmp", Some(false)),
+        ("rgba32abf.bmp", Some(false)),
     ] {
-        check_file(f, cfg.clone(), &bmp_fixture(f));
+        check_file_with_streaming(f, cfg.clone(), &bmp_fixture(f), streams);
     }
     let rgb = noise(23 * 11 * 3, 9);
     let bmp = zenbitmaps::encode_bmp(&rgb, 23, 11, PixelLayout::Rgb8, Unstoppable).unwrap();
-    check_file("encoded rgb24", cfg, &bmp);
+    check_file_with_streaming("encoded rgb24 (bottom-up)", cfg.clone(), &bmp, Some(false));
+
+    // Synthetic top-down uncompressed BMPs: all stream before EOF!
+    for (name, data) in [
+        ("topdown 24bpp", make_topdown_bmp(23, 13, 24, 101)),
+        ("topdown 32bpp", make_topdown_bmp(19, 11, 32, 102)),
+        ("topdown pal8", make_topdown_bmp(25, 17, 8, 103)),
+        ("topdown gray8", make_topdown_gray8_bmp(21, 9, 104)),
+    ] {
+        check_file_with_streaming(name, cfg.clone(), &data, Some(true));
+    }
 }
 
 #[cfg(feature = "tga")]
@@ -382,7 +613,58 @@ fn tga_files() {
     }
     let rgba = noise(19 * 7 * 4, 10);
     let tga = zenbitmaps::encode_tga(&rgba, 19, 7, PixelLayout::Rgba8, Unstoppable).unwrap();
-    check_file("encoded rgba", cfg, &tga);
+    check_file_with_streaming("encoded rgba (bottom-up)", cfg.clone(), &tga, Some(false));
+
+    // Synthetic TGA matrix: top-down/bottom-up, LTR/RTL, raw/RLE (with cross-row runs).
+    for (name, data, streams) in [
+        (
+            "topdown raw rgb24",
+            make_tga(19, 11, 24, true, false, false, 201),
+            true,
+        ),
+        (
+            "topdown raw rgba32",
+            make_tga(17, 9, 32, true, false, false, 202),
+            true,
+        ),
+        (
+            "topdown raw gray8",
+            make_tga(23, 7, 8, true, false, false, 203),
+            true,
+        ),
+        (
+            "topdown rtl raw rgb24",
+            make_tga(15, 9, 24, true, true, false, 204),
+            true,
+        ),
+        (
+            "bottomup rtl raw rgba32",
+            make_tga(13, 8, 32, false, true, false, 205),
+            false,
+        ),
+        (
+            "topdown rle rgb24",
+            make_tga(21, 13, 24, true, false, true, 206),
+            true,
+        ),
+        (
+            "topdown rle rgba32",
+            make_tga(19, 11, 32, true, false, true, 207),
+            true,
+        ),
+        (
+            "topdown rtl rle rgba32",
+            make_tga(17, 9, 32, true, true, true, 208),
+            true,
+        ),
+        (
+            "bottomup rle rgba32",
+            make_tga(19, 11, 32, false, false, true, 209),
+            false,
+        ),
+    ] {
+        check_file_with_streaming(name, cfg.clone(), &data, Some(streams));
+    }
 }
 
 #[test]
@@ -411,37 +693,150 @@ fn input_limit_matches_one_shot() {
     );
 }
 
+// ── StillStreamPump end-to-end streaming transcodes ──────────────────────
+
+#[cfg(any(feature = "qoi", feature = "bmp", feature = "hdr"))]
+fn run_still_pump(
+    dec: Box<zencodec::decode::DynIncrementalDecoder>,
+    sink: EncoderSink<impl zencodec::encode::RowEncodeStart>,
+    input: &[u8],
+    chunk: usize,
+) -> (Vec<u8>, usize, Option<bool>) {
+    let opts = DriveOptions::new(0, chunk).with_output_flush_bytes(4096);
+    let mut pump = StillStreamPump::new(dec, sink, opts);
+    let mut out = Vec::new();
+    let mut peak_pending = 0usize;
+    let mut at = 0usize;
+    loop {
+        match pump.step(None).unwrap() {
+            StillPumpEvent::NeedInput => {
+                let end = (at + chunk).min(input.len());
+                let is_eof = end == input.len();
+                pump.supply_input(at as u64, &input[at..end], is_eof)
+                    .unwrap();
+                at = end;
+            }
+            StillPumpEvent::OutputReady | StillPumpEvent::Yield => {
+                peak_pending = peak_pending.max(pump.pending_output().len());
+                pump.take_output(&mut out);
+            }
+            StillPumpEvent::Done(_) => {
+                peak_pending = peak_pending.max(pump.pending_output().len());
+                pump.take_output(&mut out);
+                break;
+            }
+            _ => {}
+        }
+    }
+    let streams = pump.streams_before_eof();
+    let (tail, _, _, _) = pump.finish().unwrap();
+    out.extend_from_slice(tail.data());
+    (out, peak_pending, streams)
+}
+
+#[test]
+fn still_stream_pump_transcodes_match_one_shot() {
+    // 1. PPM -> QOI (borrowed passthrough decode straight into streaming QOI encode)
+    #[cfg(feature = "qoi")]
+    {
+        let (w, h) = (96u32, 64u32);
+        let rgb = noise((w * h * 3) as usize, 301);
+        let ppm = zenbitmaps::encode_ppm(&rgb, w, h, PixelLayout::Rgb8, Unstoppable).unwrap();
+        let expected_qoi =
+            zenbitmaps::encode_qoi(&rgb, w, h, PixelLayout::Rgb8, Unstoppable).unwrap();
+        let dec = zenbitmaps::PnmDecoderConfig::new()
+            .job()
+            .dyn_incremental_decoder(&[])
+            .unwrap();
+        let sink = EncoderSink::new(zenbitmaps::QoiEncoderConfig::new().job());
+        let (got, _, streams) = run_still_pump(dec, sink, &ppm, 1024);
+        assert_eq!(streams, Some(true));
+        assert_eq!(got, expected_qoi, "PPM -> QOI via StillStreamPump");
+    }
+
+    // 2. Top-down BMP -> PNM
+    #[cfg(feature = "bmp")]
+    {
+        let bmp = make_topdown_bmp(64, 48, 24, 302);
+        let want_px = one_shot(&zenbitmaps::BmpDecoderConfig::new(), &bmp).unwrap();
+        let dec = zenbitmaps::BmpDecoderConfig::new()
+            .job()
+            .dyn_incremental_decoder(&[])
+            .unwrap();
+        let sink = EncoderSink::new(zenbitmaps::PnmEncoderConfig::new().job());
+        let (got_ppm, _, streams) = run_still_pump(dec, sink, &bmp, 512);
+        assert_eq!(streams, Some(true));
+        let round = one_shot(&zenbitmaps::PnmDecoderConfig::new(), &got_ppm).unwrap();
+        assert_eq!(round, want_px, "top-down BMP -> PPM via StillStreamPump");
+    }
+
+    // 3. Top-down RLE TGA -> QOI
+    #[cfg(all(feature = "tga", feature = "qoi"))]
+    {
+        let tga = make_tga(64, 48, 32, true, false, true, 303);
+        let want_px = one_shot(&zenbitmaps::TgaDecoderConfig::new(), &tga).unwrap();
+        let dec = zenbitmaps::TgaDecoderConfig::new()
+            .job()
+            .dyn_incremental_decoder(&[])
+            .unwrap();
+        let sink = EncoderSink::new(zenbitmaps::QoiEncoderConfig::new().job());
+        let (got_qoi, _, streams) = run_still_pump(dec, sink, &tga, 512);
+        assert_eq!(streams, Some(true));
+        let round = one_shot(&zenbitmaps::QoiDecoderConfig::new(), &got_qoi).unwrap();
+        assert_eq!(
+            round, want_px,
+            "top-down RLE TGA -> QOI via StillStreamPump"
+        );
+    }
+
+    // 4. HDR -> PNM (PFM/RGBAF32) round-trip
+    #[cfg(feature = "hdr")]
+    {
+        let (w, h) = (40u32, 24u32);
+        let floats: Vec<u8> = noise((w * h * 3) as usize, 304)
+            .iter()
+            .flat_map(|&v| (v as f32 / 64.0).to_ne_bytes())
+            .collect();
+        let hdr = zenbitmaps::encode_hdr(&floats, w, h, PixelLayout::RgbF32, Unstoppable).unwrap();
+        let want_px = one_shot(&zenbitmaps::HdrDecoderConfig::new(), &hdr).unwrap();
+        let dec = zenbitmaps::HdrDecoderConfig::new()
+            .job()
+            .dyn_incremental_decoder(&[])
+            .unwrap();
+        let sink = EncoderSink::new(zenbitmaps::PnmEncoderConfig::new().job());
+        let (got_pfm, _, streams) = run_still_pump(dec, sink, &hdr, 512);
+        assert_eq!(streams, Some(true));
+        let round = one_shot(&zenbitmaps::PnmDecoderConfig::new(), &got_pfm).unwrap();
+        assert_eq!(round, want_px, "HDR -> PFM via StillStreamPump");
+    }
+}
+
 // ── streaming encode ─────────────────────────────────────────────────────
 
-use zencodec::encode::{EncodeJob, Encoder, EncoderConfig, OutputTiming};
-use zenpixels::PixelSlice;
-
-/// Push `pixels` in strips, draining `pending_output` after each when
-/// `declare` (`begin` called, and its answer must be `timing`). Returns the
-/// file and the most bytes ever pending.
+/// Push `pixels` in strips through `RowEncoder`, draining `pending_output`
+/// after each strip, and verifying `plan().timing` equals `expected_timing`.
 fn stream_encode<C: EncoderConfig>(
     cfg: &C,
     pixels: &[u8],
     w: u32,
     h: u32,
-    desc: PixelDescriptor,
+    desc: &PixelFormat,
     strip: u32,
-    declare: Option<OutputTiming>,
+    expected_timing: OutputTiming,
 ) -> (Vec<u8>, usize)
 where
-    <C::Job as EncodeJob>::Enc: Encoder,
+    <C::Job as EncodeJob>::RowEnc: RowEncoder,
 {
-    let stride = w as usize * desc.bytes_per_pixel();
-    let mut enc = cfg.clone().job().encoder().unwrap();
-    if let Some(timing) = declare {
-        assert_eq!(enc.begin(w, h, desc).unwrap(), timing);
-    }
+    let stride = w as usize * desc.layout().bytes_per_pixel();
+    let decl = EncodeDeclaration::new(w, h, desc.clone());
+    let mut enc = cfg.clone().job().row_encoder(&decl).unwrap();
+    assert_eq!(enc.plan().timing, expected_timing);
     let mut out = Vec::new();
     let mut peak = 0;
     let mut y = 0;
     while y < h {
         let n = strip.min(h - y);
-        let s = PixelSlice::new(
+        let s = PixelView::new(
             &pixels[y as usize * stride..(y + n) as usize * stride],
             w,
             n,
@@ -467,38 +862,35 @@ fn check_stream<C: EncoderConfig>(
     pixels: &[u8],
     w: u32,
     h: u32,
-    desc: PixelDescriptor,
+    desc: &PixelFormat,
     expected: &[u8],
 ) where
-    <C::Job as EncodeJob>::Enc: Encoder,
+    <C::Job as EncodeJob>::RowEnc: RowEncoder,
 {
     assert!(C::capabilities().streaming_output(), "{name}");
     for strip in [1u32, 3, h] {
-        let streams = Some(OutputTiming::streaming(0));
-        let (out, peak) = stream_encode(&cfg, pixels, w, h, desc, strip, streams);
-        assert_eq!(out, expected, "{name} strip {strip} with begin");
+        let (out, peak) =
+            stream_encode(&cfg, pixels, w, h, desc, strip, OutputTiming::streaming(0));
+        assert_eq!(out, expected, "{name} strip {strip}");
         let row_out = expected.len() / h as usize + 1;
         assert!(
             peak <= 256 + strip as usize * row_out * 2,
             "{name} strip {strip}: {peak} bytes pending"
         );
-        let (out, peak) = stream_encode(&cfg, pixels, w, h, desc, strip, None);
-        assert_eq!(out, expected, "{name} strip {strip} without begin");
-        assert_eq!(peak, 0, "{name}: nothing streams without begin");
     }
     // Strided strips (rows padded apart) are written a row at a time, with
     // no gathering copy; the bytes are the same.
-    let row_bytes = w as usize * desc.bytes_per_pixel();
+    let row_bytes = w as usize * desc.layout().bytes_per_pixel();
     // Three pixels of padding: a stride must hold whole pixels.
-    let padded_stride = row_bytes + 3 * desc.bytes_per_pixel();
+    let padded_stride = row_bytes + 3 * desc.layout().bytes_per_pixel();
     let mut padded = vec![0xEEu8; padded_stride * h as usize];
     for y in 0..h as usize {
         padded[y * padded_stride..][..row_bytes]
             .copy_from_slice(&pixels[y * row_bytes..][..row_bytes]);
     }
+    let decl = EncodeDeclaration::new(w, h, desc.clone());
     for strip in [1u32, 3, h] {
-        let mut enc = cfg.clone().job().encoder().unwrap();
-        enc.begin(w, h, desc).unwrap();
+        let mut enc = cfg.clone().job().row_encoder(&decl).unwrap();
         let mut out = Vec::new();
         let mut y = 0;
         loop {
@@ -509,7 +901,7 @@ fn check_stream<C: EncoderConfig>(
                 break;
             }
             let n = strip.min(h - y);
-            let s = PixelSlice::new(
+            let s = PixelView::new(
                 &padded[y as usize * padded_stride..],
                 w,
                 n,
@@ -524,10 +916,10 @@ fn check_stream<C: EncoderConfig>(
         assert_eq!(out, expected, "{name} strided strips of {strip}");
     }
     // Declared height is enforced.
-    let stride = w as usize * desc.bytes_per_pixel();
-    let mut enc = cfg.clone().job().encoder().unwrap();
-    enc.begin(w, h - 1, desc).unwrap();
-    let all = PixelSlice::new(pixels, w, h, stride, desc).unwrap();
+    let stride = w as usize * desc.layout().bytes_per_pixel();
+    let short_decl = EncodeDeclaration::new(w, h - 1, desc.clone());
+    let mut enc = cfg.clone().job().row_encoder(&short_decl).unwrap();
+    let all = PixelView::new(pixels, w, h, stride, desc).unwrap();
     assert!(
         enc.push_rows(all).is_err(),
         "{name}: more rows than declared"
@@ -540,53 +932,28 @@ fn pnm_streams_byte_identical() {
     let cfg = zenbitmaps::PnmEncoderConfig::new();
     let rgb = noise((w * h * 3) as usize, 1);
     let ppm = zenbitmaps::encode_ppm(&rgb, w, h, PixelLayout::Rgb8, Unstoppable).unwrap();
-    check_stream(
-        "P6",
-        cfg.clone(),
-        &rgb,
-        w,
-        h,
-        PixelDescriptor::RGB8_SRGB,
-        &ppm,
-    );
+    check_stream("P6", cfg.clone(), &rgb, w, h, &formats::RGB8_SRGB, &ppm);
     let rgba = noise((w * h * 4) as usize, 2);
     let pam = zenbitmaps::encode_pam(&rgba, w, h, PixelLayout::Rgba8, Unstoppable).unwrap();
-    check_stream(
-        "P7",
-        cfg.clone(),
-        &rgba,
-        w,
-        h,
-        PixelDescriptor::RGBA8_SRGB,
-        &pam,
-    );
+    check_stream("P7", cfg.clone(), &rgba, w, h, &formats::RGBA8_SRGB, &pam);
     let gray = noise((w * h) as usize, 3);
     let pgm = zenbitmaps::encode_pgm(&gray, w, h, PixelLayout::Gray8, Unstoppable).unwrap();
-    check_stream(
-        "P5",
-        cfg.clone(),
-        &gray,
-        w,
-        h,
-        PixelDescriptor::GRAY8_SRGB,
-        &pgm,
-    );
+    check_stream("P5", cfg.clone(), &gray, w, h, &formats::GRAY8_SRGB, &pgm);
     // PFM is bottom-up: rows wait for finish and match `encode`.
     let floats: Vec<u8> = noise((w * h * 3) as usize, 4)
         .iter()
         .flat_map(|&v| (v as f32 / 255.0).to_ne_bytes())
         .collect();
-    let desc = PixelDescriptor::RGBF32_LINEAR;
+    let desc = &formats::RGBF32_LINEAR;
     let one = cfg
         .clone()
         .job()
         .encoder()
         .unwrap()
-        .encode(PixelSlice::new(&floats, w, h, w as usize * 12, desc).unwrap())
+        .encode(PixelView::new(&floats, w, h, w as usize * 12, desc).unwrap())
         .unwrap()
         .into_vec();
-    let at_finish = Some(OutputTiming::AT_FINISH);
-    let (out, peak) = stream_encode(&cfg, &floats, w, h, desc, 4, at_finish);
+    let (out, peak) = stream_encode(&cfg, &floats, w, h, desc, 4, OutputTiming::AT_FINISH);
     assert_eq!(out, one);
     assert_eq!(peak, 0);
     zencodec_testkit::check_streaming_output_honesty(
@@ -609,7 +976,7 @@ fn farbfeld_streams_byte_identical() {
         &rgba,
         w,
         h,
-        PixelDescriptor::RGBA8_SRGB,
+        &formats::RGBA8_SRGB,
         &ff,
     );
     zencodec_testkit::check_streaming_output_honesty(
@@ -636,7 +1003,7 @@ fn hdr_streams_byte_identical() {
             &floats,
             w,
             h,
-            PixelDescriptor::RGBF32_LINEAR,
+            &formats::RGBF32_LINEAR,
             &hdr,
         );
     }
@@ -648,24 +1015,29 @@ fn hdr_streams_byte_identical() {
     .unwrap();
 }
 
-/// TGA stores rows bottom-up: `begin` reports `AT_FINISH`, nothing is
-/// pending before `finish`, and the file equals the one-shot encode. BMP
-/// has no row-level encode; its `begin` keeps the trait default.
+/// TGA and BMP store rows bottom-up: `plan_encode` / `row_encoder` report
+/// `AT_FINISH` + `InputRetention::FullFrame`, nothing is pending before
+/// `finish`, and the file equals the one-shot encode.
 #[cfg(all(feature = "bmp", feature = "tga"))]
 #[test]
 fn bottom_up_formats_report_at_finish() {
     let (w, h) = (13u32, 7u32);
     let rgba = noise((w * h * 4) as usize, 9);
-    let desc = PixelDescriptor::RGBA8_SRGB;
+    let desc = &formats::RGBA8_SRGB;
     let tga = zenbitmaps::TgaEncoderConfig::new();
-    let at_finish = Some(OutputTiming::AT_FINISH);
-    let (out, peak) = stream_encode(&tga, &rgba, w, h, desc, 3, at_finish);
+    let (out, peak) = stream_encode(&tga, &rgba, w, h, desc, 3, OutputTiming::AT_FINISH);
     assert_eq!(peak, 0);
-    let s = PixelSlice::new(&rgba, w, h, w as usize * 4, desc).unwrap();
+    let s = PixelView::new(&rgba, w, h, w as usize * 4, desc).unwrap();
     let one = tga.clone().job().encoder().unwrap().encode(s).unwrap();
     assert_eq!(out, one.into_vec());
-    let mut bmp = zenbitmaps::BmpEncoderConfig::new().job().encoder().unwrap();
-    assert_eq!(bmp.begin(w, h, desc).unwrap(), OutputTiming::AT_FINISH);
+
+    let decl = EncodeDeclaration::new(w, h, desc.clone());
+    let bmp = zenbitmaps::BmpEncoderConfig::new()
+        .job()
+        .row_encoder(&decl)
+        .unwrap();
+    assert_eq!(bmp.plan().timing, OutputTiming::AT_FINISH);
+    assert_eq!(bmp.plan().retention, InputRetention::FullFrame);
     assert!(bmp.pending_output().is_empty());
 }
 
@@ -677,7 +1049,7 @@ fn bottom_up_formats_report_at_finish() {
 fn bmp_rows_match_one_shot_and_hold_to_the_declaration() {
     let (w, h) = (13u32, 7u32);
     let row = w as usize * 4;
-    // Two pixels of padding: PixelSlice strides are pixel-aligned.
+    // Two pixels of padding: PixelView strides are pixel-aligned.
     let stride = row + 8;
     let mut opaque = noise(stride * h as usize, 21);
     for y in 0..h as usize {
@@ -689,90 +1061,76 @@ fn bmp_rows_match_one_shot_and_hold_to_the_declaration() {
         ("noise", noise(stride * h as usize, 22)),
         ("opaque", opaque),
     ] {
-        let desc = PixelDescriptor::RGBA8_SRGB;
-        let all = PixelSlice::new(&data, w, h, stride, desc).unwrap();
+        let desc = &formats::RGBA8_SRGB;
+        let all = PixelView::new(&data, w, h, stride, desc).unwrap();
         let cfg = zenbitmaps::BmpEncoderConfig::new();
         let one = cfg.clone().job().encoder().unwrap().encode(all).unwrap();
-        for declare in [false, true] {
-            for strip in [1u32, 3, 7] {
-                let mut enc = cfg.clone().job().encoder().unwrap();
-                if declare {
-                    assert_eq!(enc.begin(w, h, desc).unwrap(), OutputTiming::AT_FINISH);
-                }
-                let mut y = 0;
-                while y < h {
-                    let n = strip.min(h - y);
-                    let rows =
-                        PixelSlice::new(&data[y as usize * stride..], w, n, stride, desc).unwrap();
-                    enc.push_rows(rows).unwrap();
-                    assert!(enc.pending_output().is_empty());
-                    y += n;
-                }
-                let out = enc.finish().unwrap();
-                assert_eq!(
-                    out.data(),
-                    one.data(),
-                    "{what} declare={declare} strip={strip}"
-                );
+        let decl = EncodeDeclaration::new(w, h, desc.clone());
+        for strip in [1u32, 3, 7] {
+            let mut enc = cfg.clone().job().row_encoder(&decl).unwrap();
+            assert_eq!(enc.plan().timing, OutputTiming::AT_FINISH);
+            let mut y = 0;
+            while y < h {
+                let n = strip.min(h - y);
+                let rows =
+                    PixelView::new(&data[y as usize * stride..], w, n, stride, desc).unwrap();
+                enc.push_rows(rows).unwrap();
+                assert!(enc.pending_output().is_empty());
+                y += n;
             }
+            let out = enc.finish().unwrap();
+            assert_eq!(out.data(), one.data(), "{what} strip={strip}");
         }
     }
 
     let data = noise(row * h as usize, 23);
-    let desc = PixelDescriptor::RGBA8_SRGB;
-    let rows = |n: u32| PixelSlice::new(&data, w, n, row, desc).unwrap();
-    let encoder = || zenbitmaps::BmpEncoderConfig::new().job().encoder().unwrap();
-    let mut twice = encoder();
-    twice.begin(w, h, desc).unwrap();
-    assert!(twice.begin(w, h, desc).is_err(), "begin twice");
-    let mut late = encoder();
-    late.push_rows(rows(1)).unwrap();
-    assert!(late.begin(w, h, desc).is_err(), "begin after rows");
-    let mut wide = encoder();
-    wide.begin(w + 1, h, desc).unwrap();
-    assert!(wide.push_rows(rows(1)).is_err(), "width differs from begin");
-    let mut long = encoder();
-    long.begin(w, 2, desc).unwrap();
+    let desc = &formats::RGBA8_SRGB;
+    let rows = |n: u32| PixelView::new(&data, w, n, row, desc).unwrap();
+    let row_enc = |rw: u32, rh: u32, fmt: PixelFormat| {
+        let decl = EncodeDeclaration::new(rw, rh, fmt);
+        zenbitmaps::BmpEncoderConfig::new().job().row_encoder(&decl)
+    };
+    let mut wide = row_enc(w + 1, h, desc.clone()).unwrap();
+    assert!(
+        wide.push_rows(rows(1)).is_err(),
+        "width differs from declaration"
+    );
+    let mut long = row_enc(w, 2, desc.clone()).unwrap();
     assert!(long.push_rows(rows(3)).is_err(), "more rows than declared");
-    let mut short = encoder();
-    short.begin(w, h, desc).unwrap();
+    let mut short = row_enc(w, h, desc.clone()).unwrap();
     short.push_rows(rows(2)).unwrap();
     assert!(short.finish().is_err(), "fewer rows than declared");
-    let gray = PixelDescriptor::GRAY8_SRGB;
-    assert!(encoder().begin(w, h, gray).is_err(), "BMP stores no gray");
-    assert!(encoder().finish().is_err(), "finish without rows");
+    assert!(
+        row_enc(w, h, PixelFormat::GRAY8_SRGB).is_err(),
+        "BMP stores no gray"
+    );
+    assert!(
+        row_enc(w, h, desc.clone()).unwrap().finish().is_err(),
+        "finish without rows"
+    );
 }
 
 /// `max_output_bytes` bounds the whole file on every path, streamed bytes
-/// already handed out included, and the usage paths stay exclusive.
+/// already handed out included.
 #[test]
-fn output_limit_and_exclusive_paths() {
+fn output_limit_enforced_on_both_paths() {
     let (w, h) = (64u32, 64u32);
     let rgb = noise((w * h * 3) as usize, 7);
     let cfg = zenbitmaps::PnmEncoderConfig::new();
     let total = zenbitmaps::encode_ppm(&rgb, w, h, PixelLayout::Rgb8, Unstoppable)
         .unwrap()
         .len() as u64;
-    let limited = |max: u64| {
-        cfg.clone()
+    let decl = EncodeDeclaration::new(w, h, PixelFormat::RGB8_SRGB);
+    let stream = |max: u64| -> Result<(), Box<dyn std::error::Error>> {
+        let mut enc = cfg
+            .clone()
             .job()
             .with_limits(zencodec::ResourceLimits::none().with_max_output(max))
-            .encoder()
-            .unwrap()
-    };
-    let stream = |max: u64| -> Result<(), Box<dyn std::error::Error>> {
-        let mut enc = limited(max);
-        enc.begin(w, h, PixelDescriptor::RGB8_SRGB)?;
+            .row_encoder(&decl)?;
         for y in 0..h as usize {
             let n = enc.pending_output().len();
             enc.consume_output(n);
-            let s = PixelSlice::new(
-                &rgb[y * 192..(y + 1) * 192],
-                w,
-                1,
-                192,
-                PixelDescriptor::RGB8_SRGB,
-            )?;
+            let s = PixelView::new(&rgb[y * 192..(y + 1) * 192], w, 1, 192, &formats::RGB8_SRGB)?;
             enc.push_rows(s)?;
         }
         enc.finish()?;
@@ -783,17 +1141,17 @@ fn output_limit_and_exclusive_paths() {
         stream(total - 1).is_err(),
         "streamed bytes count toward the limit"
     );
-    let whole = PixelSlice::new(&rgb, w, h, 192, PixelDescriptor::RGB8_SRGB).unwrap();
-    assert!(limited(total).encode(whole.clone()).is_ok());
+    let whole = PixelView::new(&rgb, w, h, 192, &formats::RGB8_SRGB).unwrap();
+    let limited_one = |max: u64| {
+        cfg.clone()
+            .job()
+            .with_limits(zencodec::ResourceLimits::none().with_max_output(max))
+            .encoder()
+            .unwrap()
+    };
+    assert!(limited_one(total).encode(whole.clone()).is_ok());
     assert!(
-        limited(total - 1).encode(whole.clone()).is_err(),
+        limited_one(total - 1).encode(whole).is_err(),
         "one-shot too"
     );
-    // encode after begin, and a second begin, are refused.
-    let mut enc = cfg.clone().job().encoder().unwrap();
-    enc.begin(w, h, PixelDescriptor::RGB8_SRGB).unwrap();
-    assert!(enc.begin(w, h, PixelDescriptor::RGB8_SRGB).is_err());
-    let mut enc = cfg.job().encoder().unwrap();
-    enc.begin(w, h, PixelDescriptor::RGB8_SRGB).unwrap();
-    assert!(enc.encode(whole).is_err());
 }

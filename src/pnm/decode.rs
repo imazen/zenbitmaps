@@ -676,8 +676,83 @@ fn parse_u32(data: &[u8], pos: usize) -> crate::Result<(u32, usize)> {
 
 /// Exact nearest-integer normalization. The largest product and rounding
 /// increment fit in u32 for the validated PNM MAXVAL range 1..=65535.
-fn normalize_u16(value: u32, maxval: u32) -> u16 {
+pub(crate) fn normalize_u16(value: u32, maxval: u32) -> u16 {
     ((value.min(maxval) * 65535 + maxval / 2) / maxval) as u16
+}
+
+/// Decode one binary PBM (P4) row (`w.div_ceil(8)` bytes) directly into `dst` (`w` bytes).
+#[cfg(feature = "zencodec")]
+pub(crate) fn decode_p4_row_into(src_row: &[u8], w: usize, dst: &mut [u8]) {
+    for (col, out) in dst.iter_mut().enumerate().take(w) {
+        let byte_idx = col / 8;
+        let bit_idx = 7 - (col % 8);
+        let bit = (src_row[byte_idx] >> bit_idx) & 1;
+        *out = if bit == 1 { 0 } else { 255 };
+    }
+}
+
+/// Decode one binary integer PNM row (maxval != 255 or 16-bit) directly into `dst`.
+#[cfg(feature = "zencodec")]
+pub(crate) fn decode_integer_row_into(src_row: &[u8], maxval: u32, dst: &mut [u8]) {
+    if maxval <= 255 {
+        let scale = 255.0 / maxval as f32;
+        for (d, &b) in dst.iter_mut().zip(src_row.iter()) {
+            *d = (b as f32 * scale + 0.5) as u8;
+        }
+    } else {
+        for (d, pair) in dst
+            .as_chunks_mut::<2>()
+            .0
+            .iter_mut()
+            .zip(src_row.as_chunks::<2>().0.iter())
+        {
+            let value = u16::from_be_bytes(*pair) as u32;
+            *d = normalize_u16(value, maxval).to_ne_bytes();
+        }
+    }
+}
+
+/// Decode one PFM float row directly into `dst`.
+///
+/// For `depth == 1` (`GrayF32`), writes `w * 4` bytes (1×f32/px).
+/// For `depth == 3` (`RgbF32`), promotes directly to `RGBAF32_LINEAR` (`w * 16` bytes, `a = 1.0`).
+#[cfg(feature = "zencodec")]
+pub(crate) fn decode_pfm_row_into(
+    src_row: &[u8],
+    w: usize,
+    depth: usize,
+    pfm_scale: f32,
+    dst: &mut [u8],
+) {
+    let is_little_endian = pfm_scale < 0.0;
+    let scale = pfm_scale.abs();
+    let read_f32 = |bytes: &[u8]| -> f32 {
+        let raw = if is_little_endian {
+            f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
+        } else {
+            f32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
+        };
+        raw * scale
+    };
+    if depth == 1 {
+        for i in 0..w {
+            let val = read_f32(&src_row[i * 4..i * 4 + 4]);
+            dst[i * 4..i * 4 + 4].copy_from_slice(&val.to_ne_bytes());
+        }
+    } else {
+        let one = 1.0f32.to_ne_bytes();
+        for i in 0..w {
+            let s = i * 12;
+            let d = i * 16;
+            let r = read_f32(&src_row[s..s + 4]);
+            let g = read_f32(&src_row[s + 4..s + 8]);
+            let b = read_f32(&src_row[s + 8..s + 12]);
+            dst[d..d + 4].copy_from_slice(&r.to_ne_bytes());
+            dst[d + 4..d + 8].copy_from_slice(&g.to_ne_bytes());
+            dst[d + 8..d + 12].copy_from_slice(&b.to_ne_bytes());
+            dst[d + 12..d + 16].copy_from_slice(&one);
+        }
+    }
 }
 
 #[cfg(test)]

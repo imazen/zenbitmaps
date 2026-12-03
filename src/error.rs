@@ -123,7 +123,7 @@ impl From<StopReason> for BitmapError {
 // this enum directly.
 // ============================================================================
 
-/// Best-effort recovery of which [`zencodec::LimitKind`] a
+/// Best-effort recovery of which [`zencodec::errors::LimitKind`] a
 /// [`BitmapError::LimitExceeded`] message refers to, from the message's fixed
 /// prefix.
 ///
@@ -140,8 +140,8 @@ impl From<StopReason> for BitmapError {
 /// real template against this function, so a future wording change fails a
 /// test rather than silently miscategorizing.
 #[cfg(feature = "zencodec")]
-fn limit_kind_from_message(msg: &str) -> zencodec::LimitKind {
-    use zencodec::LimitKind;
+fn limit_kind_from_message(msg: &str) -> zencodec::errors::LimitKind {
+    use zencodec::errors::LimitKind;
     if msg.starts_with("width ") {
         LimitKind::Width
     } else if msg.starts_with("height ") {
@@ -158,14 +158,14 @@ fn limit_kind_from_message(msg: &str) -> zencodec::LimitKind {
 }
 
 #[cfg(feature = "zencodec")]
-impl zencodec::CategorizedError for BitmapError {
+impl zencodec::errors::CategorizedError for BitmapError {
     fn codec_name(&self) -> Option<&'static str> {
         Some("zenbitmaps")
     }
 
     fn category(&self) -> zencodec::ErrorCategory {
-        use zencodec::{
-            ImageError, InvalidKind, RequestError, ResourceError, UnsupportedImageKind,
+        use zencodec::errors::{
+            ImageError, InvalidKind, LimitKind, RequestError, ResourceError, UnsupportedImageKind,
         };
         match self {
             // Corrupt/invalid bitstream content — the bytes themselves are wrong.
@@ -194,7 +194,7 @@ impl zencodec::CategorizedError for BitmapError {
             // from header-declared dimensions: the buffer can never be
             // allocated on this platform regardless of any configured cap —
             // structurally the same as a failed allocation (see
-            // `zencodec::ResourceError::OutOfMemory`'s own doc: "a size
+            // `zencodec::errors::ResourceError::OutOfMemory`'s own doc: "a size
             // computation overflowed the platform's address space").
             BitmapError::DimensionsTooLarge { .. } => ResourceError::OutOfMemory.into(),
             // A fallible `try_reserve` genuinely failed (allocator exhaustion).
@@ -203,7 +203,7 @@ impl zencodec::CategorizedError for BitmapError {
             // Declared/expanding output is disproportionate to the input size
             // (RLE/bitfield amplification bomb guard).
             BitmapError::DecompressionBomb(_) => {
-                ResourceError::Limits(zencodec::LimitKind::DecompressionRatio).into()
+                ResourceError::Limits(LimitKind::DecompressionRatio).into()
             }
 
             // A configured `ResourceLimits` cap was exceeded.
@@ -251,9 +251,10 @@ impl From<BitmapError> for At<zencodec::CodecError> {
 mod tests {
     use super::*;
     use whereat::at;
-    use zencodec::{
-        CategorizedError, ErrorCategory as C, ImageError, InvalidKind, LimitKind as L,
-        RequestError, ResourceError, UnsupportedImageKind as UIK,
+    use zencodec::ErrorCategory as C;
+    use zencodec::errors::{
+        CategorizedError, ImageError, InvalidKind, LimitKind as L, RequestError, ResourceError,
+        UnsupportedImageKind as UIK,
     };
 
     #[test]

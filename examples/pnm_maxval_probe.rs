@@ -114,17 +114,17 @@ fn main() {
 #[cfg(feature = "zencodec")]
 fn native_deep_encode() {
     use zencodec::encode::{EncodeJob as _, Encoder as _, EncoderConfig as _};
-    use zenpixels::{PixelDescriptor, PixelSlice};
+    use zenpixels::{PixelFormat, PixelView};
     for descriptor in [
-        PixelDescriptor::GRAY16_SRGB,
-        PixelDescriptor::RGB16_SRGB,
-        PixelDescriptor::RGBA16_SRGB,
+        PixelFormat::GRAY16_SRGB,
+        PixelFormat::RGB16_SRGB,
+        PixelFormat::RGBA16_SRGB,
     ] {
-        let words: Vec<u16> = (0..3 * descriptor.channels())
+        let words: Vec<u16> = (0..3 * descriptor.layout().channels())
             .map(|i| (1 + i * 997) as u16)
             .collect();
         let bytes: Vec<u8> = words.iter().flat_map(|v| v.to_ne_bytes()).collect();
-        let pixels = PixelSlice::new(&bytes, 3, 1, bytes.len(), descriptor).unwrap();
+        let pixels = PixelView::new(&bytes, 3, 1, bytes.len(), &descriptor).unwrap();
         let encoded = zenbitmaps::PnmEncoderConfig::new()
             .job()
             .encoder()

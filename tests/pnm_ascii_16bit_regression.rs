@@ -33,7 +33,7 @@ fn ascii_pnm_16bit_no_oob_panic_51() {
         // panicked pre-fix (declared stride·height overran the short data).
         // Reaching past it means the buffer is self-consistent.
         let px = out.pixels();
-        assert!(px.width() >= 1 && px.rows() >= 1);
+        assert!(px.width() >= 1 && px.height() >= 1);
     }
 }
 
@@ -64,7 +64,8 @@ fn pnm_exact_depth_describes_current_samples() {
             .unwrap();
         let pixels = decoded.pixels();
         let evidence = pixels
-            .exact_depth()
+            .attached_claims()
+            .depth
             .expect("integer samples carry measured evidence");
         assert_eq!(evidence.color_bits(), expected, "maxval {maxval}");
         assert!(evidence.holds_for(&pixels).unwrap());
@@ -73,16 +74,19 @@ fn pnm_exact_depth_describes_current_samples() {
 
 #[test]
 fn deep_native_pnm_encoding_preserves_strided_samples() {
-    use zencodec::encode::{EncodeJob as _, Encoder as _, EncoderConfig as _};
-    use zenpixels::{PixelDescriptor, PixelSlice};
+    use zencodec::encode::{
+        EncodeDeclaration, EncodeJob as _, Encoder as _, EncoderConfig as _, RowEncoder as _,
+    };
+    use zenpixels::{PixelFormat, PixelView};
     for descriptor in [
-        PixelDescriptor::GRAY16_SRGB,
-        PixelDescriptor::RGB16_SRGB,
-        PixelDescriptor::RGBA16_SRGB,
+        PixelFormat::GRAY16_SRGB,
+        PixelFormat::RGB16_SRGB,
+        PixelFormat::RGBA16_SRGB,
     ] {
         let width = 3;
-        let row_bytes = width * descriptor.bytes_per_pixel();
-        let stride = row_bytes + descriptor.bytes_per_pixel() * 2;
+        let bpp = descriptor.layout().bytes_per_pixel();
+        let row_bytes = width * bpp;
+        let stride = row_bytes + bpp * 2;
         let mut bytes = vec![0xa5; stride + row_bytes];
         for y in 0..2 {
             for sample in 0..row_bytes / 2 {
@@ -91,15 +95,18 @@ fn deep_native_pnm_encoding_preserves_strided_samples() {
                     .copy_from_slice(&value.to_ne_bytes());
             }
         }
-        let slice = PixelSlice::new(&bytes, width as u32, 2, stride, descriptor).unwrap();
+        let slice = PixelView::new(&bytes, width as u32, 2, stride, &descriptor).unwrap();
         let encoded = zenbitmaps::PnmEncoderConfig::new()
             .job()
             .encoder()
             .unwrap()
             .encode(slice.clone())
             .unwrap();
-        let mut streamed = zenbitmaps::PnmEncoderConfig::new().job().encoder().unwrap();
-        streamed.begin(width as u32, 2, descriptor).unwrap();
+        let decl = EncodeDeclaration::new(width as u32, 2, descriptor.clone());
+        let mut streamed = zenbitmaps::PnmEncoderConfig::new()
+            .job()
+            .row_encoder(&decl)
+            .unwrap();
         streamed.push_rows(slice).unwrap();
         assert_eq!(streamed.finish().unwrap().data(), encoded.data());
         let decoded = PnmDecoderConfig::new()
@@ -109,10 +116,13 @@ fn deep_native_pnm_encoding_preserves_strided_samples() {
             .decode()
             .unwrap();
         assert_eq!(
-            decoded.pixels().descriptor().channel_type(),
-            descriptor.channel_type()
+            decoded.pixels().format().layout().sample(),
+            descriptor.layout().sample()
         );
-        assert_eq!(decoded.pixels().descriptor().layout(), descriptor.layout());
+        assert_eq!(
+            decoded.pixels().format().layout().order(),
+            descriptor.layout().order()
+        );
         for y in 0..2 {
             assert_eq!(
                 decoded.pixels().row(y),

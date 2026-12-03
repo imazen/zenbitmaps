@@ -505,13 +505,22 @@ impl<'a> BmpDecoderState<'a> {
 
     #[allow(unused_assignments)]
     fn decode_headers(&mut self) -> crate::Result<()> {
+        let len = self.bytes.data.len() as u64;
+        self.decode_headers_inner(true, Some(len))
+    }
+
+    #[allow(unused_assignments)]
+    fn decode_headers_inner(
+        &mut self,
+        check_available_bytes: bool,
+        known_total_len: Option<u64>,
+    ) -> crate::Result<()> {
         if self.decoded_headers {
             return Ok(());
         }
 
         let is_strict = self.permissiveness == BmpPermissiveness::Strict;
         let is_permissive = self.permissiveness == BmpPermissiveness::Permissive;
-        let data_len = self.bytes.data.len();
 
         if self.bytes.read_u8_err()? != b'B' || self.bytes.read_u8_err()? != b'M' {
             return Err(at!(BitmapError::UnrecognizedFormat));
@@ -523,7 +532,11 @@ impl<'a> BmpDecoderState<'a> {
         self.bytes.skip(4)?;
 
         // Strict: validate file size field matches actual data length
-        if is_strict && file_size_field != 0 && file_size_field as usize != data_len {
+        if is_strict
+            && file_size_field != 0
+            && let Some(data_len) = known_total_len
+            && u64::from(file_size_field) != data_len
+        {
             return Err(at!(BitmapError::InvalidHeader(alloc::format!(
                 "BMP file size field ({file_size_field}) doesn't match actual size ({data_len})"
             ))));
@@ -843,7 +856,9 @@ impl<'a> BmpDecoderState<'a> {
         // pixel data is sufficient for the claimed dimensions. Without this,
         // a tiny file claiming millions of pixels causes a huge allocation
         // and an extremely slow iteration over zero-padded rows.
-        if !matches!(compression, BmpCompression::Rle4 | BmpCompression::Rle8) {
+        if check_available_bytes
+            && !matches!(compression, BmpCompression::Rle4 | BmpCompression::Rle8)
+        {
             let available_bytes = self.bytes.data.len().saturating_sub(self.bytes.pos);
             // Width is read as u32 from the header; on 32-bit usize platforms
             // `width * bpp` can overflow even though `width * height * channels`
@@ -1711,6 +1726,397 @@ impl<'a> BmpDecoderState<'a> {
                     }
                     _ => {}
                 }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Pre-validated state for zero-allocation strip decoding of uncompressed BMPs.
+#[cfg(feature = "zencodec")]
+pub(crate) struct BmpStripPlan {
+    pub header: BmpHeader,
+    pub data_offset: usize,
+    pub in_stride: usize,
+    pub bottom_up: bool,
+    pub can_stream_rows: bool,
+    width: usize,
+    depth: u16,
+    pix_fmt: BmpPixelFormat,
+    comp: BmpCompression,
+    rgb_bitfields: [u32; 4],
+    palette: [PaletteEntry; 256],
+    palette_numbers: usize,
+    is_alpha: bool,
+    validate_palette: bool,
+    /// Pre-allocated scratch for 1/2/4-bit bit-expansion (empty for >= 8bpp).
+    expand_buf: Vec<u8>,
+}
+
+#[cfg(feature = "zencodec")]
+/// Parse a BMP header from `prefix` for incremental strip decoding.
+///
+/// Returns `Ok(None)` when `prefix` is too short to hold the header/palette/pixel
+/// offset and `at_end` is false. Sets `can_stream_rows = true` for complete
+/// uncompressed BMPs (both top-down and bottom-up) and `false` when the file
+/// requires whole-file decoding (RLE4/RLE8, Permissive zero-padding, or
+/// truncated input whose one-shot behavior may zero-pad).
+pub(crate) fn parse_header_for_strips(
+    prefix: &[u8],
+    at_end: bool,
+    total_len: Option<u64>,
+    permissiveness: BmpPermissiveness,
+    limits: Option<&crate::limits::Limits>,
+    alloc_pref: AllocPref,
+) -> crate::Result<Option<BmpStripPlan>> {
+    if prefix.len() < 2 {
+        return if at_end {
+            Err(at!(BitmapError::UnexpectedEof))
+        } else {
+            Ok(None)
+        };
+    }
+    if prefix[0] != b'B' || prefix[1] != b'M' {
+        return Err(at!(BitmapError::UnrecognizedFormat));
+    }
+    if prefix.len() < 18 {
+        return if at_end {
+            Err(at!(BitmapError::UnexpectedEof))
+        } else {
+            Ok(None)
+        };
+    }
+    let file_size_field = u32::from_le_bytes([prefix[2], prefix[3], prefix[4], prefix[5]]);
+    let hsize = u32::from_le_bytes([prefix[10], prefix[11], prefix[12], prefix[13]]);
+    let ihsize = u32::from_le_bytes([prefix[14], prefix[15], prefix[16], prefix[17]]);
+    if !matches!(ihsize, 12 | 16 | 40 | 52 | 56 | 64 | 108 | 124) {
+        return Err(at!(BitmapError::InvalidHeader(alloc::format!(
+            "unknown BMP info header size: {ihsize}"
+        ))));
+    }
+    // Need the full header + offset before committing; if a valid prefix is
+    // shorter than `hsize`, ask for more bytes (unless at EOF).
+    let need_prefix = (14usize)
+        .saturating_add(ihsize as usize)
+        .max(hsize as usize);
+    if !at_end && prefix.len() < need_prefix {
+        // Still validate obviously invalid header sizes early.
+        if ihsize.saturating_add(14) > hsize {
+            return Err(at!(BitmapError::InvalidHeader(
+                "invalid BMP header size".into()
+            )));
+        }
+        return Ok(None);
+    }
+
+    let max_pixels = limits
+        .and_then(|l| l.max_pixels)
+        .unwrap_or(crate::limits::DEFAULT_MAX_PIXELS);
+    let mut dec = BmpDecoderState::new(prefix, permissiveness, max_pixels, alloc_pref);
+    let effective_total = total_len.or(if at_end {
+        Some(prefix.len() as u64)
+    } else {
+        None
+    });
+    match dec.decode_headers_inner(false, effective_total) {
+        Ok(()) => {}
+        Err(e) if !at_end && matches!(e.error(), BitmapError::UnexpectedEof) => return Ok(None),
+        Err(e) => return Err(e),
+    }
+
+    // Ensure the full palette (not silently zero-padded by read_fixed_bytes_or_zero)
+    // and pixel data offset were actually inside `prefix` before streaming.
+    let palette_end = if dec.pix_fmt == BmpPixelFormat::Pal8 {
+        let entry_size = if dec.ihsize == 12 { 3 } else { 4 };
+        (14usize + dec.ihsize as usize)
+            .saturating_add(dec.palette_numbers.saturating_mul(entry_size))
+    } else {
+        0
+    };
+    let data_offset = dec.bytes.pos.max(palette_end);
+    if !at_end && prefix.len() < data_offset {
+        return Ok(None);
+    }
+
+    let width = dec.width as u32;
+    let height = dec.height as u32;
+    crate::limits::check_dimensions(width, height, limits)?;
+    let output_size = dec.output_buf_size()?;
+    crate::limits::check_output_size(output_size, limits)?;
+
+    let in_stride = dec
+        .width_times(usize::from(dec.depth))?
+        .checked_add(31)
+        .map(|v| (v / 8) & !3usize)
+        .ok_or_else(|| at!(BitmapError::DimensionsTooLarge { width, height }))?;
+
+    let is_uncompressed = matches!(dec.comp, BmpCompression::Rgb | BmpCompression::Bitfields);
+    let required_total =
+        (data_offset as u64).checked_add((in_stride as u64).saturating_mul(u64::from(height)));
+    let strict_file_size_unresolved = permissiveness == BmpPermissiveness::Strict
+        && file_size_field != 0
+        && effective_total.is_none();
+    let total_covers_body = match (effective_total, required_total) {
+        (Some(t), Some(req)) => t >= req,
+        (None, Some(_)) => !dec.flip_vertically,
+        _ => false,
+    };
+
+    let can_stream_rows = permissiveness != BmpPermissiveness::Permissive
+        && is_uncompressed
+        && !strict_file_size_unresolved
+        && total_covers_body;
+
+    let mut rgb_bitfields = dec.rgb_bitfields;
+    if (rgb_bitfields == [0; 4] || dec.comp != BmpCompression::Bitfields) && dec.depth == 16 {
+        rgb_bitfields = [31 << 10, 31 << 5, 31, 31];
+    }
+
+    let expand_buf = if can_stream_rows && matches!(dec.depth, 1 | 2 | 4) {
+        let width_bytes = dec
+            .width
+            .checked_add(7)
+            .map(|v| (v >> 3) << 3)
+            .ok_or_else(|| at!(BitmapError::DimensionsTooLarge { width, height }))?;
+        alloc_util::alloc_zeroed(alloc_pref, false, width_bytes * 3)?
+    } else {
+        Vec::new()
+    };
+
+    let header = dec.to_header(false)?;
+    Ok(Some(BmpStripPlan {
+        header,
+        data_offset,
+        in_stride,
+        bottom_up: dec.flip_vertically,
+        can_stream_rows,
+        width: dec.width,
+        depth: dec.depth,
+        pix_fmt: dec.pix_fmt,
+        comp: dec.comp,
+        rgb_bitfields,
+        palette: dec.palette,
+        palette_numbers: dec.palette_numbers,
+        is_alpha: dec.is_alpha,
+        validate_palette: permissiveness != BmpPermissiveness::Permissive,
+        expand_buf,
+    }))
+}
+
+#[cfg(feature = "zencodec")]
+impl BmpStripPlan {
+    /// Decode `n` uncompressed BMP rows from `src` (in file order, exact
+    /// `n * in_stride` bytes) directly into `dst` (in display order).
+    pub(crate) fn decode_strip_into(
+        &mut self,
+        src: &[u8],
+        n: u32,
+        dst: &mut zenpixels::PixelViewMut<'_>,
+        stop: &dyn Stop,
+    ) -> crate::Result<()> {
+        let in_stride = self.in_stride;
+        let out_bpp = self.pix_fmt.bytes_per_pixel();
+        let out_row_bytes = self.width * out_bpp;
+
+        for file_r in 0..n as usize {
+            if file_r % 16 == 0 {
+                stop.check().map_err(|r| at!(BitmapError::from(r)))?;
+            }
+            let src_row = &src[file_r * in_stride..(file_r + 1) * in_stride];
+            let display_r = if self.bottom_up {
+                n - 1 - file_r as u32
+            } else {
+                file_r as u32
+            };
+            let dst_row = &mut dst.row_mut(display_r)[..out_row_bytes];
+            self.decode_row_into(src_row, dst_row)?;
+        }
+        Ok(())
+    }
+
+    fn decode_row_into(&mut self, src_row: &[u8], dst_row: &mut [u8]) -> crate::Result<()> {
+        match self.depth {
+            8 if self.pix_fmt == BmpPixelFormat::Pal8 => {
+                self.expand_palette_row(&src_row[..self.width], dst_row)
+            }
+            8 => {
+                // Gray8
+                dst_row.copy_from_slice(&src_row[..self.width]);
+                Ok(())
+            }
+            24 => {
+                let row_bytes = self.width * 3;
+                dst_row.copy_from_slice(&src_row[..row_bytes]);
+                crate::swizzle::swap_rb_3(dst_row);
+                Ok(())
+            }
+            32 if self.rgb_bitfields == [0; 4] || self.comp != BmpCompression::Bitfields => {
+                for (s, d) in src_row[..self.width * 4]
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .zip(dst_row.as_chunks_mut::<4>().0.iter_mut())
+                {
+                    d[0] = s[2];
+                    d[1] = s[1];
+                    d[2] = s[0];
+                    d[3] = s[3];
+                }
+                Ok(())
+            }
+            16 | 32 if self.pix_fmt == BmpPixelFormat::Rgba16 => {
+                let masks = self.rgb_bitfields;
+                let in_px = usize::from(self.depth / 8);
+                for (x, px) in dst_row.as_chunks_mut::<8>().0.iter_mut().enumerate() {
+                    let off = x * in_px;
+                    let v = if in_px == 4 {
+                        u32::from_le_bytes([
+                            src_row[off],
+                            src_row[off + 1],
+                            src_row[off + 2],
+                            src_row[off + 3],
+                        ])
+                    } else {
+                        u32::from(u16::from_le_bytes([src_row[off], src_row[off + 1]]))
+                    };
+                    for (c, &m) in masks.iter().enumerate() {
+                        let w = if c == 3 && m == 0 {
+                            u16::MAX
+                        } else {
+                            bitfield_to_u16(v, m)
+                        };
+                        px[2 * c..2 * c + 2].copy_from_slice(&w.to_ne_bytes());
+                    }
+                }
+                Ok(())
+            }
+            16 | 32 => {
+                let [mr, mg, mb, ma] = self.rgb_bitfields;
+                let rshift = (32u32.wrapping_sub(mr.leading_zeros())).wrapping_sub(8) as i32;
+                let gshift = (32u32.wrapping_sub(mg.leading_zeros())).wrapping_sub(8) as i32;
+                let bshift = (32u32.wrapping_sub(mb.leading_zeros())).wrapping_sub(8) as i32;
+                let ashift = (32u32.wrapping_sub(ma.leading_zeros())).wrapping_sub(8) as i32;
+                let rcount = mr.count_ones();
+                let gcount = mg.count_ones();
+                let bcount = mb.count_ones();
+                let acount = ma.count_ones();
+                let in_px = usize::from(self.depth / 8);
+                let out_bpp = self.pix_fmt.bytes_per_pixel();
+
+                for (x, a) in dst_row.chunks_exact_mut(out_bpp).enumerate() {
+                    let off = x * in_px;
+                    let v = if in_px == 4 {
+                        u32::from_le_bytes([
+                            src_row[off],
+                            src_row[off + 1],
+                            src_row[off + 2],
+                            src_row[off + 3],
+                        ])
+                    } else {
+                        u32::from(u16::from_le_bytes([src_row[off], src_row[off + 1]]))
+                    };
+                    a[0] = shift_signed(v & mr, rshift, rcount) as u8;
+                    a[1] = shift_signed(v & mg, gshift, gcount) as u8;
+                    a[2] = shift_signed(v & mb, bshift, bcount) as u8;
+                    if a.len() > 3 {
+                        a[3] = if ma == 0 {
+                            255
+                        } else {
+                            shift_signed(v & ma, ashift, acount) as u8
+                        };
+                    }
+                }
+                Ok(())
+            }
+            1 | 2 | 4 => {
+                let in_width_bytes = (self.width * usize::from(self.depth)).div_ceil(8);
+                expand_bits_to_byte(
+                    self.depth as usize,
+                    true,
+                    &src_row[..in_width_bytes],
+                    &mut self.expand_buf,
+                );
+                let indices = &self.expand_buf[..self.width];
+                if self.is_alpha {
+                    for (&pal_byte, chunk) in indices
+                        .iter()
+                        .zip(dst_row.as_chunks_mut::<4>().0.iter_mut())
+                    {
+                        let idx = usize::from(pal_byte);
+                        if self.validate_palette && idx >= self.palette_numbers {
+                            return Err(at!(BitmapError::InvalidData(alloc::format!(
+                                "palette index {idx} out of range (palette has {} entries)",
+                                self.palette_numbers
+                            ))));
+                        }
+                        let e = self.palette[idx];
+                        chunk[0] = e.red;
+                        chunk[1] = e.green;
+                        chunk[2] = e.blue;
+                        chunk[3] = e.alpha;
+                    }
+                } else {
+                    for (&pal_byte, chunk) in indices
+                        .iter()
+                        .zip(dst_row.as_chunks_mut::<3>().0.iter_mut())
+                    {
+                        let idx = usize::from(pal_byte);
+                        if self.validate_palette && idx >= self.palette_numbers {
+                            return Err(at!(BitmapError::InvalidData(alloc::format!(
+                                "palette index {idx} out of range (palette has {} entries)",
+                                self.palette_numbers
+                            ))));
+                        }
+                        let e = self.palette[idx];
+                        chunk[0] = e.red;
+                        chunk[1] = e.green;
+                        chunk[2] = e.blue;
+                    }
+                }
+                Ok(())
+            }
+            d => Err(at!(BitmapError::UnsupportedVariant(
+                UnsupportedKind::Type,
+                alloc::format!("unhandled BMP bit depth: {d}")
+            ))),
+        }
+    }
+
+    fn expand_palette_row(&self, indices: &[u8], dst_row: &mut [u8]) -> crate::Result<()> {
+        if self.is_alpha {
+            for (&pal_byte, chunk) in indices
+                .iter()
+                .zip(dst_row.as_chunks_mut::<4>().0.iter_mut())
+            {
+                let idx = usize::from(pal_byte);
+                if self.validate_palette && idx >= self.palette_numbers {
+                    return Err(at!(BitmapError::InvalidData(alloc::format!(
+                        "palette index {idx} out of range (palette has {} entries)",
+                        self.palette_numbers
+                    ))));
+                }
+                let e = self.palette[idx];
+                chunk[0] = e.red;
+                chunk[1] = e.green;
+                chunk[2] = e.blue;
+                chunk[3] = e.alpha;
+            }
+        } else {
+            for (&pal_byte, chunk) in indices
+                .iter()
+                .zip(dst_row.as_chunks_mut::<3>().0.iter_mut())
+            {
+                let idx = usize::from(pal_byte);
+                if self.validate_palette && idx >= self.palette_numbers {
+                    return Err(at!(BitmapError::InvalidData(alloc::format!(
+                        "palette index {idx} out of range (palette has {} entries)",
+                        self.palette_numbers
+                    ))));
+                }
+                let e = self.palette[idx];
+                chunk[0] = e.red;
+                chunk[1] = e.green;
+                chunk[2] = e.blue;
             }
         }
         Ok(())

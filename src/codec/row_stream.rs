@@ -1,13 +1,10 @@
 //! Streaming output for formats whose file is a header naming the height
-//! followed by independently encoded rows (PNM P5/P6/P7, farbfeld, HDR).
+//! followed by independently encoded rows (PNM P5/P6/P7 U8/U16, farbfeld, HDR).
 //!
-//! After `Encoder::begin` the header is final, so each pushed strip's rows
-//! are encoded at once and handed out through `pending_output`. Without
-//! `begin`, the encoded rows wait and the header is written at `finish`. In
-//! both cases the bytes are those of the format's one-shot encoder run on the
-//! same pixels: the header comes from the same writer, and each strip is
-//! written by the one-shot encoder's own row writer, appended to the output
-//! buffer.
+//! Because `RowEncoder` always starts from an [`EncodeDeclaration`](zencodec::encode::EncodeDeclaration),
+//! the header is final from the start, so each pushed strip's rows are encoded
+//! directly into the [`OutputBuffer`] and handed out through `pending_output`
+//! with zero per-strip heap allocations.
 
 use alloc::vec::Vec;
 use zencodec::encode::OutputBuffer;
@@ -15,7 +12,7 @@ use zencodec::encode::OutputBuffer;
 use enough::Stop;
 use whereat::At;
 use zencodec::CodecError;
-use zenpixels::{ChannelLayout, ChannelType, PixelDescriptor, PixelSlice};
+use zenpixels::{ChannelOrder, PixelFormat, PixelView, SampleType};
 
 use crate::PixelLayout;
 use crate::error::BitmapError;
@@ -37,7 +34,6 @@ impl RowFile {
                 crate::pnm::encode::encode_parts(&[], width, height, 0, layout, fmt, stop)
             }
             Self::Farbfeld(_) => {
-                // As `encode` does.
                 if width == 0 {
                     return Err(whereat::at!(BitmapError::InvalidData(
                         "farbfeld width is zero".into()
@@ -66,6 +62,7 @@ impl RowFile {
         pixels: &[u8],
         width: u32,
         rows: u32,
+        #[cfg(feature = "hdr")] rgbe_scratch: &mut Vec<[u8; 4]>,
         out: &mut Vec<u8>,
         stop: &dyn Stop,
     ) -> crate::Result<()> {
@@ -77,23 +74,30 @@ impl RowFile {
                 crate::farbfeld::append_rows(pixels, width, rows, layout, out, stop)
             }
             #[cfg(feature = "hdr")]
-            Self::Hdr(layout) => {
-                crate::hdr::encode::append_rows(pixels, width, rows, layout, out, stop)
-            }
+            Self::Hdr(layout) => crate::hdr::encode::append_rows_with_scratch(
+                pixels,
+                width,
+                rows,
+                layout,
+                rgbe_scratch,
+                out,
+                stop,
+            ),
         }
     }
 }
 
-/// The streaming state of one encode.
+/// The streaming state of one declared row encode.
 pub(crate) struct RowStream {
     file: RowFile,
-    descriptor: PixelDescriptor,
+    descriptor: PixelFormat,
     width: u32,
     rows: u32,
-    declared: Option<u32>,
-    /// With `begin`: the file not yet handed out. Without: the encoded
-    /// rows, the header still to come.
+    declared: u32,
+    /// Encoded bytes not yet handed out.
     out: OutputBuffer,
+    #[cfg(feature = "hdr")]
+    rgbe_scratch: Vec<[u8; 4]>,
     limits: Option<Limits>,
 }
 
@@ -102,23 +106,26 @@ fn err(e: BitmapError) -> At<CodecError> {
 }
 
 impl RowStream {
-    /// Start a stream for rows in `descriptor`, choosing the file with
-    /// `pick`. `height` is the declared height (`begin`), if any.
+    /// Start a declared row stream for rows in `descriptor`.
     pub(crate) fn start(
         file: RowFile,
         width: u32,
-        height: Option<u32>,
-        descriptor: PixelDescriptor,
+        height: u32,
+        descriptor: PixelFormat,
         limits: Option<Limits>,
         stop: &dyn Stop,
     ) -> Result<Self, At<CodecError>> {
-        if let (Some(l), Some(h)) = (&limits, height) {
-            l.check(width, h).map_err(CodecError::of)?;
+        stop.check().map_err(BitmapError::from)?;
+        if let Some(l) = &limits {
+            l.check(width, height).map_err(CodecError::of)?;
         }
         let mut out = OutputBuffer::new();
-        if let Some(h) = height {
-            *out.vec_mut() = file.header(width, h, stop).map_err(CodecError::of)?;
-        }
+        *out.vec_mut() = file.header(width, height, stop).map_err(CodecError::of)?;
+        #[cfg(feature = "hdr")]
+        let rgbe_scratch = match file {
+            RowFile::Hdr(_) => alloc::vec![[0u8; 4]; width as usize],
+            _ => Vec::new(),
+        };
         Ok(Self {
             file,
             descriptor,
@@ -126,6 +133,8 @@ impl RowStream {
             rows: 0,
             declared: height,
             out,
+            #[cfg(feature = "hdr")]
+            rgbe_scratch,
             limits,
         })
     }
@@ -133,25 +142,25 @@ impl RowStream {
     /// Encode and append a strip.
     pub(crate) fn push(
         &mut self,
-        rows: PixelSlice<'_>,
+        rows: PixelView<'_>,
         stop: &dyn Stop,
     ) -> Result<(), At<CodecError>> {
-        if rows.width() != self.width || rows.descriptor() != self.descriptor {
+        stop.check().map_err(BitmapError::from)?;
+        if rows.width() != self.width || rows.format() != &self.descriptor {
             return Err(err(BitmapError::InvalidData(
                 "push_rows: width or pixel format changed".into(),
             )));
         }
-        let total = self.rows.checked_add(rows.rows()).ok_or_else(|| {
+        let total = self.rows.checked_add(rows.height()).ok_or_else(|| {
             err(BitmapError::DimensionsTooLarge {
                 width: self.width,
                 height: u32::MAX,
             })
         })?;
-        if let Some(declared) = self.declared
-            && total > declared
-        {
+        if total > self.declared {
             return Err(err(BitmapError::InvalidData(alloc::format!(
-                "push_rows: more than the {declared} rows declared at begin"
+                "push_rows: more than the {} rows declared",
+                self.declared
             ))));
         }
         if let Some(l) = &self.limits {
@@ -163,10 +172,29 @@ impl RowStream {
         let (file, width) = (self.file, self.width);
         let out = self.out.vec_mut();
         let start = out.len();
+        #[cfg(feature = "hdr")]
+        let rgbe_scratch = &mut self.rgbe_scratch;
         let written = match rows.as_contiguous_bytes() {
-            Some(bytes) => file.append_rows(bytes, width, rows.rows(), out, stop),
-            None => (0..rows.rows())
-                .try_for_each(|y| file.append_rows(rows.row(y), width, 1, out, stop)),
+            Some(bytes) => file.append_rows(
+                bytes,
+                width,
+                rows.height(),
+                #[cfg(feature = "hdr")]
+                rgbe_scratch,
+                out,
+                stop,
+            ),
+            None => (0..rows.height()).try_for_each(|y| {
+                file.append_rows(
+                    rows.row(y),
+                    width,
+                    1,
+                    #[cfg(feature = "hdr")]
+                    rgbe_scratch,
+                    out,
+                    stop,
+                )
+            }),
         };
         if let Err(e) = written {
             out.truncate(start);
@@ -177,43 +205,28 @@ impl RowStream {
     }
 
     pub(crate) fn pending(&self) -> &[u8] {
-        match self.declared {
-            Some(_) => self.out.pending(),
-            None => &[],
-        }
+        self.out.pending()
     }
 
     pub(crate) fn consume(&mut self, n: usize) {
-        if self.declared.is_some() {
-            self.out.consume(n);
-        }
+        self.out.consume(n);
     }
 
     pub(crate) fn take_into(&mut self, into: &mut Vec<u8>) {
-        if self.declared.is_some() {
-            self.out.take_into(into);
-        }
+        self.out.take_into(into);
     }
 
     /// The bytes not yet handed out: the rest of the file.
     pub(crate) fn finish(self, stop: &dyn Stop) -> Result<Vec<u8>, At<CodecError>> {
-        match self.declared {
-            Some(declared) if declared != self.rows => {
-                Err(err(BitmapError::InvalidData(alloc::format!(
-                    "finish: {} rows pushed, {declared} declared at begin",
-                    self.rows
-                ))))
-            }
-            Some(_) => Ok(self.out.into_remaining()),
-            None => {
-                let mut file = self
-                    .file
-                    .header(self.width, self.rows, stop)
-                    .map_err(CodecError::of)?;
-                file.extend_from_slice(self.out.pending());
-                Ok(file)
-            }
+        stop.check().map_err(BitmapError::from)?;
+        if self.declared != self.rows {
+            return Err(err(BitmapError::InvalidData(alloc::format!(
+                "finish: {} rows pushed, {} declared",
+                self.rows,
+                self.declared
+            ))));
         }
+        Ok(self.out.into_remaining())
     }
 }
 
@@ -221,20 +234,16 @@ impl RowStream {
 /// load-bearing narrowing a streaming encoder cannot know about in advance.
 /// `None` for PFM (stored bottom-up, so it cannot stream) and unsupported
 /// descriptors.
-pub(crate) fn pnm_file(desc: PixelDescriptor) -> Option<RowFile> {
+pub(crate) fn pnm_file(desc: &PixelFormat) -> Option<RowFile> {
     use crate::pnm::PnmFormat;
-    Some(match (desc.channel_type(), desc.layout()) {
-        (ChannelType::U16, ChannelLayout::Gray) => {
-            RowFile::Pnm(PnmFormat::Pgm, PixelLayout::Gray16)
-        }
-        (ChannelType::U16, ChannelLayout::Rgb) => RowFile::Pnm(PnmFormat::Ppm, PixelLayout::Rgb16),
-        (ChannelType::U16, ChannelLayout::Rgba) => {
-            RowFile::Pnm(PnmFormat::Pam, PixelLayout::Rgba16)
-        }
-        (ChannelType::U8, ChannelLayout::Rgb) => RowFile::Pnm(PnmFormat::Ppm, PixelLayout::Rgb8),
-        (ChannelType::U8, ChannelLayout::Rgba) => RowFile::Pnm(PnmFormat::Pam, PixelLayout::Rgba8),
-        (ChannelType::U8, ChannelLayout::Gray) => RowFile::Pnm(PnmFormat::Pgm, PixelLayout::Gray8),
-        (ChannelType::U8, ChannelLayout::Bgra) => RowFile::Pnm(PnmFormat::Ppm, PixelLayout::Bgra8),
+    Some(match (desc.layout().sample(), desc.layout().order()) {
+        (SampleType::U16, ChannelOrder::Gray) => RowFile::Pnm(PnmFormat::Pgm, PixelLayout::Gray16),
+        (SampleType::U16, ChannelOrder::Rgb) => RowFile::Pnm(PnmFormat::Ppm, PixelLayout::Rgb16),
+        (SampleType::U16, ChannelOrder::Rgba) => RowFile::Pnm(PnmFormat::Pam, PixelLayout::Rgba16),
+        (SampleType::U8, ChannelOrder::Rgb) => RowFile::Pnm(PnmFormat::Ppm, PixelLayout::Rgb8),
+        (SampleType::U8, ChannelOrder::Rgba) => RowFile::Pnm(PnmFormat::Pam, PixelLayout::Rgba8),
+        (SampleType::U8, ChannelOrder::Gray) => RowFile::Pnm(PnmFormat::Pgm, PixelLayout::Gray8),
+        (SampleType::U8, ChannelOrder::Bgra) => RowFile::Pnm(PnmFormat::Ppm, PixelLayout::Bgra8),
         _ => return None,
     })
 }

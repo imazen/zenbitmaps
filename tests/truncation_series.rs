@@ -14,7 +14,7 @@
 #![cfg(feature = "zencodec")]
 
 use zencodec::encode::{EncodeJob, Encoder, EncoderConfig};
-use zenpixels::{PixelDescriptor, PixelSlice};
+use zenpixels::{PixelView, formats};
 
 /// Encode a tiny, known-good RGB8 image through the zencodec trait encode
 /// path. RGB8_SRGB is natively supported by every zenbitmaps encoder
@@ -26,8 +26,8 @@ where
 {
     let (w, h) = (8u32, 8u32);
     let bytes = vec![0x77u8; (w * h * 3) as usize];
-    let slice = PixelSlice::new(&bytes, w, h, (w * 3) as usize, PixelDescriptor::RGB8_SRGB)
-        .expect("rgb8 slice");
+    let slice =
+        PixelView::new(&bytes, w, h, (w * 3) as usize, &formats::RGB8_SRGB).expect("rgb8 slice");
     cfg.job()
         .encoder()
         .expect("encoder")

@@ -36,18 +36,79 @@ impl TgaHeader {
     }
 
     /// Whether the image origin is top-to-bottom (bit 5 of descriptor).
-    fn is_top_to_bottom(&self) -> bool {
+    pub(crate) fn is_top_to_bottom(&self) -> bool {
         self.descriptor & 0x20 != 0
     }
 
     /// Whether the image origin is right-to-left (bit 4 of descriptor).
-    fn is_right_to_left(&self) -> bool {
+    pub(crate) fn is_right_to_left(&self) -> bool {
         self.descriptor & 0x10 != 0
     }
 
     /// Whether this is an RLE-compressed image type.
-    fn is_rle(&self) -> bool {
+    pub(crate) fn is_rle(&self) -> bool {
         matches!(self.image_type, 9..=11)
+    }
+
+    /// Bytes per source pixel in the TGA file.
+    #[cfg(feature = "zencodec")]
+    pub(crate) fn src_bpp(&self) -> usize {
+        match self.pixel_depth {
+            8 => 1,
+            15 | 16 => 2,
+            24 => 3,
+            32 => 4,
+            _ => unreachable!(),
+        }
+    }
+
+    /// Decoded output layout and channel count.
+    #[cfg(feature = "zencodec")]
+    pub(crate) fn output_layout(&self) -> (PixelLayout, usize) {
+        if self.is_grayscale() {
+            (PixelLayout::Gray8, 1)
+        } else if self.pixel_depth == 32
+            || (self.is_color_mapped() && self.color_map_depth == 32)
+            || self.alpha_bits() > 0
+        {
+            (PixelLayout::Rgba8, 4)
+        } else {
+            (PixelLayout::Rgb8, 3)
+        }
+    }
+
+    /// Offset where pixel data starts (after header, image ID, and optional color map),
+    /// and the byte range of the color map if present.
+    #[cfg(feature = "zencodec")]
+    pub(crate) fn color_map_span(&self) -> crate::Result<(Option<core::ops::Range<usize>>, usize)> {
+        let pixel_data_offset = 18 + self.id_length as usize;
+        if self.color_map_type == 1 {
+            let entry_bytes = match self.color_map_depth {
+                15 | 16 => 2,
+                24 => 3,
+                32 => 4,
+                _ => {
+                    return Err(whereat::at!(BitmapError::UnsupportedVariant(
+                        UnsupportedKind::Feature,
+                        alloc::format!(
+                            "TGA color_map_depth {} not supported",
+                            self.color_map_depth
+                        )
+                    )));
+                }
+            };
+            let map_size = (self.color_map_length as usize)
+                .checked_mul(entry_bytes)
+                .ok_or_else(|| {
+                    whereat::at!(BitmapError::InvalidHeader("color map size overflow".into()))
+                })?;
+            let map_end = pixel_data_offset
+                .checked_add(map_size)
+                .ok_or_else(|| whereat::at!(BitmapError::UnexpectedEof))?;
+            Ok((Some(pixel_data_offset..map_end), map_end))
+        } else {
+            Ok((None, pixel_data_offset))
+        }
     }
 
     /// Whether this is a color-mapped image type.
@@ -550,6 +611,166 @@ fn flip_rows(buf: &mut [u8], w: usize, h: usize, channels: usize) {
         }
         top += row_bytes;
         bot -= row_bytes;
+    }
+}
+
+/// Flip a single row horizontally in place (right-to-left → left-to-right).
+#[cfg(feature = "zencodec")]
+pub(crate) fn flip_horizontal_row(row: &mut [u8], w: usize, channels: usize) {
+    let mut left = 0;
+    let mut right = w.saturating_sub(1) * channels;
+    while left < right {
+        for c in 0..channels {
+            row.swap(left + c, right + c);
+        }
+        left += channels;
+        right -= channels;
+    }
+}
+
+/// Decode one uncompressed TGA row (`w * src_bpp` bytes) directly into `dst_row`
+/// (`w * out_channels` bytes), applying horizontal flip if `header.is_right_to_left()`.
+#[cfg(feature = "zencodec")]
+pub(crate) fn decode_raw_row_into(
+    src_row: &[u8],
+    dst_row: &mut [u8],
+    header: &TgaHeader,
+    src_bpp: usize,
+    out_channels: usize,
+    color_map: Option<&[u8]>,
+) -> crate::Result<()> {
+    let w = header.width as usize;
+    if !header.is_color_mapped()
+        && !header.is_grayscale()
+        && src_bpp == out_channels
+        && matches!(header.pixel_depth, 24 | 32)
+    {
+        dst_row[..w * out_channels].copy_from_slice(&src_row[..w * src_bpp]);
+        if out_channels == 3 {
+            crate::swizzle::swap_rb_3(&mut dst_row[..w * 3]);
+        } else {
+            crate::swizzle::swap_rb_4(&mut dst_row[..w * 4]);
+        }
+    } else {
+        for x in 0..w {
+            let src = &src_row[x * src_bpp..(x + 1) * src_bpp];
+            let dst = &mut dst_row[x * out_channels..(x + 1) * out_channels];
+            convert_pixel(src, dst, header, color_map)?;
+        }
+    }
+    if header.is_right_to_left() {
+        flip_horizontal_row(&mut dst_row[..w * out_channels], w, out_channels);
+    }
+    Ok(())
+}
+
+/// Stateful row-by-row TGA RLE decoder (supports packets crossing scanline
+/// boundaries, zero allocations per row/strip).
+#[cfg(feature = "zencodec")]
+pub(crate) struct TgaRleRowDecoder {
+    pending_rle_count: usize,
+    pending_rle_pixel: [u8; 4],
+    pending_raw_count: usize,
+    pixels_emitted: usize,
+    total_pixels: usize,
+}
+
+#[cfg(feature = "zencodec")]
+impl TgaRleRowDecoder {
+    pub(crate) fn new(width: u32, height: u32) -> crate::Result<Self> {
+        let total_pixels = (width as usize)
+            .checked_mul(height as usize)
+            .ok_or_else(|| whereat::at!(BitmapError::DimensionsTooLarge { width, height }))?;
+        Ok(Self {
+            pending_rle_count: 0,
+            pending_rle_pixel: [0u8; 4],
+            pending_raw_count: 0,
+            pixels_emitted: 0,
+            total_pixels,
+        })
+    }
+
+    /// Decode one full scanline (`header.width` pixels) from `src` directly into
+    /// `dst_row`, returning the number of bytes consumed from `src`.
+    ///
+    /// Completing one row never needs more than `header.width * (1 + src_bpp)` bytes.
+    pub(crate) fn decode_row_into(
+        &mut self,
+        src: &[u8],
+        dst_row: &mut [u8],
+        header: &TgaHeader,
+        src_bpp: usize,
+        out_channels: usize,
+        color_map: Option<&[u8]>,
+    ) -> crate::Result<usize> {
+        let w = header.width as usize;
+        let mut src_pos = 0usize;
+        let mut x = 0usize;
+
+        while x < w {
+            if self.pending_rle_count > 0 {
+                let take = self.pending_rle_count.min(w - x);
+                let px = &self.pending_rle_pixel[..out_channels];
+                for i in 0..take {
+                    let off = (x + i) * out_channels;
+                    dst_row[off..off + out_channels].copy_from_slice(px);
+                }
+                self.pending_rle_count -= take;
+                x += take;
+                continue;
+            }
+            if self.pending_raw_count > 0 {
+                let take = self.pending_raw_count.min(w - x);
+                let needed = take * src_bpp;
+                if src_pos + needed > src.len() {
+                    return Err(whereat::at!(BitmapError::UnexpectedEof));
+                }
+                for i in 0..take {
+                    let s = &src[src_pos..src_pos + src_bpp];
+                    src_pos += src_bpp;
+                    let off = (x + i) * out_channels;
+                    convert_pixel(s, &mut dst_row[off..off + out_channels], header, color_map)?;
+                }
+                self.pending_raw_count -= take;
+                x += take;
+                continue;
+            }
+
+            if src_pos >= src.len() {
+                return Err(whereat::at!(BitmapError::UnexpectedEof));
+            }
+            let packet_header = src[src_pos];
+            src_pos += 1;
+
+            let run_count = (packet_header & 0x7F) as usize + 1;
+            let is_rle_packet = packet_header & 0x80 != 0;
+
+            if self.pixels_emitted + run_count > self.total_pixels {
+                return Err(whereat::at!(BitmapError::InvalidData(
+                    "TGA RLE packet exceeds image bounds".into()
+                )));
+            }
+            self.pixels_emitted += run_count;
+
+            if is_rle_packet {
+                if src_pos + src_bpp > src.len() {
+                    return Err(whereat::at!(BitmapError::UnexpectedEof));
+                }
+                let s = &src[src_pos..src_pos + src_bpp];
+                src_pos += src_bpp;
+                let mut converted = [0u8; 4];
+                convert_pixel(s, &mut converted[..out_channels], header, color_map)?;
+                self.pending_rle_pixel = converted;
+                self.pending_rle_count = run_count;
+            } else {
+                self.pending_raw_count = run_count;
+            }
+        }
+
+        if header.is_right_to_left() {
+            flip_horizontal_row(&mut dst_row[..w * out_channels], w, out_channels);
+        }
+        Ok(src_pos)
     }
 }
 

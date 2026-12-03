@@ -1,49 +1,54 @@
 #![cfg(all(feature = "tga", feature = "zencodec"))]
 use zenbitmaps::TgaEncoderConfig;
-use zencodec::encode::{EncodeJob, Encoder, EncoderConfig};
-use zenpixels::{PixelDescriptor, PixelSlice};
+use zencodec::encode::{EncodeDeclaration, EncodeJob, Encoder, EncoderConfig, RowEncoder};
+use zenpixels::{PixelFormat, PixelView, formats};
 
-fn pixels() -> PixelSlice<'static> {
-    PixelSlice::new(
+fn pixels() -> PixelView<'static> {
+    PixelView::new(
         &[1, 2, 3, 4, 5, 6, 199, 199, 199, 7, 8, 9, 10, 11, 12],
         2,
         2,
         9,
-        PixelDescriptor::RGB8_SRGB,
+        &formats::RGB8_SRGB,
     )
     .unwrap()
 }
-fn encoder() -> zenbitmaps::TgaEncoder {
-    TgaEncoderConfig::new().job().encoder().unwrap()
+
+fn row_encoder(
+    w: u32,
+    h: u32,
+) -> Result<zenbitmaps::TgaRowEncoder, whereat::At<zencodec::CodecError>> {
+    let decl = EncodeDeclaration::new(w, h, PixelFormat::RGB8_SRGB);
+    TgaEncoderConfig::new().job().row_encoder(&decl)
 }
 
 #[test]
-fn declared_tga_rejects_one_shot_and_incomplete_rows() {
-    let desc = PixelDescriptor::RGB8_SRGB;
-    let mut e = encoder();
-    e.begin(2, 2, desc).unwrap();
-    assert!(e.encode(pixels()).is_err());
-    let mut e = encoder();
-    e.begin(2, 3, desc).unwrap();
+fn declared_tga_rejects_incomplete_rows() {
+    let mut e = row_encoder(2, 3).unwrap();
     e.push_rows(pixels()).unwrap();
     assert!(e.finish().is_err());
 }
+
 #[test]
 fn declared_tga_checks_before_mutating_and_preserves_strided_samples() {
-    let desc = PixelDescriptor::RGB8_SRGB;
-    let want = encoder().encode(pixels()).unwrap().into_vec();
-    let mut e = encoder();
-    assert!(e.begin(65536, 1, desc).is_err());
-    e.begin(2, 2, desc).unwrap();
-    assert!(e.begin(2, 2, desc).is_err());
+    let want = TgaEncoderConfig::new()
+        .job()
+        .encoder()
+        .unwrap()
+        .encode(pixels())
+        .unwrap()
+        .into_vec();
+    assert!(row_encoder(65536, 1).is_err());
+    let mut e = row_encoder(2, 2).unwrap();
     assert!(
-        e.push_rows(PixelSlice::new(&[1, 2, 3], 1, 1, 3, desc).unwrap())
+        e.push_rows(PixelView::new(&[1, 2, 3], 1, 1, 3, &formats::RGB8_SRGB).unwrap())
             .is_err()
     );
     e.push_rows(pixels()).unwrap();
     assert!(e.push_rows(pixels()).is_err());
     assert_eq!(e.finish().unwrap().into_vec(), want);
 }
+
 #[test]
 fn declared_tga_runs_shared_conformance() {
     zencodec_testkit::check_streaming_output_honesty(
@@ -79,24 +84,28 @@ fn row_boundaries_preserve_the_retained_pulse_reason() {
             Err(PlanError::Unsupported)
         }
     }
+    let decl = EncodeDeclaration::new(2, 2, PixelFormat::RGB8_SRGB);
     for stage in 0..3 {
         let expired = Arc::new(AtomicBool::new(false));
-        let mut e = TgaEncoderConfig::new()
+        let job = TgaEncoderConfig::new()
             .job()
-            .with_pulse(zencodec::SharedPulse::new(Deadline(expired.clone())))
-            .encoder()
-            .unwrap();
-        if stage > 0 {
-            e.begin(2, 2, PixelDescriptor::RGB8_SRGB).unwrap();
-        }
-        if stage > 1 {
-            e.push_rows(pixels()).unwrap();
-        }
-        expired.store(true, Ordering::Relaxed);
+            .with_pulse(zencodec::SharedPulse::new(Deadline(expired.clone())));
         let err = match stage {
-            0 => e.begin(2, 2, PixelDescriptor::RGB8_SRGB).unwrap_err(),
-            1 => e.push_rows(pixels()).unwrap_err(),
-            _ => e.finish().unwrap_err(),
+            0 => {
+                expired.store(true, Ordering::Relaxed);
+                job.row_encoder(&decl).err().unwrap()
+            }
+            1 => {
+                let mut e = job.row_encoder(&decl).unwrap();
+                expired.store(true, Ordering::Relaxed);
+                e.push_rows(pixels()).unwrap_err()
+            }
+            _ => {
+                let mut e = job.row_encoder(&decl).unwrap();
+                e.push_rows(pixels()).unwrap();
+                expired.store(true, Ordering::Relaxed);
+                e.finish().unwrap_err()
+            }
         };
         assert_eq!(
             err.error().category(),
