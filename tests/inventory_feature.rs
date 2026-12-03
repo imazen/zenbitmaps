@@ -3,7 +3,8 @@ use zencodec::decode::DecodeJob as _;
 
 #[cfg(not(feature = "inventory"))]
 fn check_disabled<C: zencodec::decode::DecoderConfig>(config: C) {
-    use zencodec::{ErrorCategory, RequestError, UnsupportedOperation};
+    use zencodec::errors::RequestError;
+    use zencodec::{ErrorCategory, UnsupportedOperation};
     let err = config.job().inventory(b"").unwrap_err();
     assert_eq!(
         err.error().category(),

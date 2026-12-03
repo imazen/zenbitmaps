@@ -2,7 +2,9 @@
 use std::borrow::Cow;
 use zencodec::Metadata;
 use zencodec::decode::{Decode, DecodeJob, DecodePolicy, DecoderConfig};
-use zencodec::encode::{AnimationFrameEncoder, EncodeJob, EncodePolicy, Encoder, EncoderConfig};
+use zencodec::encode::{
+    AnimationFrameEncoder, EncodeJob, EncodePolicy, Encoder, EncoderConfig, RowEncoder,
+};
 use zenpixels::{PixelView, formats};
 
 fn check<E, D>(enc: E, dec: D, pixels: PixelView<'_>)
@@ -10,9 +12,16 @@ where
     E: EncoderConfig + 'static,
     D: DecoderConfig + 'static,
     <E::Job as EncodeJob>::Enc: Encoder<Error = E::Error> + Send,
+    <E::Job as EncodeJob>::RowEnc: RowEncoder + Send,
     <E::Job as EncodeJob>::AnimationFrameEnc: AnimationFrameEncoder,
 {
-    let bytes = enc.clone().job().encode(pixels.clone()).unwrap();
+    let bytes = enc
+        .clone()
+        .job()
+        .encoder()
+        .unwrap()
+        .encode(pixels.clone())
+        .unwrap();
     let expected = dec
         .clone()
         .job()
@@ -23,7 +32,7 @@ where
         .metadata();
     for (policy, accepted) in [
         (EncodePolicy::none(), true),
-        (EncodePolicy::strip_all(), false),
+        (EncodePolicy::none().with_strict(true), false),
     ] {
         zencodec_testkit::check_encode_policy_admission(
             enc.clone(),

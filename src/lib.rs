@@ -218,32 +218,37 @@ pub use pixel_traits::{DecodePixel, EncodePixel};
 #[cfg(feature = "zencodec")]
 pub use codec::{
     PnmDecodeJob, PnmDecoder, PnmDecoderConfig, PnmEncodeJob, PnmEncoder, PnmEncoderConfig,
+    PnmRowEncoder,
 };
 
 #[cfg(all(feature = "zencodec", feature = "bmp"))]
 pub use codec::{
     BmpDecodeJob, BmpDecoder, BmpDecoderConfig, BmpEncodeJob, BmpEncoder, BmpEncoderConfig,
+    BmpRowEncoder,
 };
 
 #[cfg(feature = "zencodec")]
 pub use codec::{
     FarbfeldDecodeJob, FarbfeldDecoder, FarbfeldDecoderConfig, FarbfeldEncodeJob, FarbfeldEncoder,
-    FarbfeldEncoderConfig,
+    FarbfeldEncoderConfig, FarbfeldRowEncoder,
 };
 
 #[cfg(all(feature = "zencodec", feature = "qoi"))]
 pub use codec::{
     QoiDecodeJob, QoiDecoder, QoiDecoderConfig, QoiEncodeJob, QoiEncoder, QoiEncoderConfig,
+    QoiRowEncoder,
 };
 
 #[cfg(all(feature = "zencodec", feature = "hdr"))]
 pub use codec::{
     HdrDecodeJob, HdrDecoder, HdrDecoderConfig, HdrEncodeJob, HdrEncoder, HdrEncoderConfig,
+    HdrRowEncoder,
 };
 
 #[cfg(all(feature = "zencodec", feature = "tga"))]
 pub use codec::{
     TgaDecodeJob, TgaDecoder, TgaDecoderConfig, TgaEncodeJob, TgaEncoder, TgaEncoderConfig,
+    TgaRowEncoder,
 };
 
 // Re-export rgb pixel types for convenience

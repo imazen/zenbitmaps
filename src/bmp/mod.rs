@@ -87,6 +87,17 @@ pub(crate) fn decode_with_permissiveness_and_alloc_pref<'a>(
     alloc_pref: AllocPref,
     stop: &dyn Stop,
 ) -> crate::Result<DecodeOutput<'a>> {
+    Ok(decode_with_header_and_alloc_pref(data, limits, permissiveness, alloc_pref, stop)?.0)
+}
+
+/// Decode BMP data along with the parsed header metadata.
+pub(crate) fn decode_with_header_and_alloc_pref<'a>(
+    data: &'a [u8],
+    limits: Option<&Limits>,
+    permissiveness: BmpPermissiveness,
+    alloc_pref: AllocPref,
+    stop: &dyn Stop,
+) -> crate::Result<(DecodeOutput<'a>, decode::BmpHeader)> {
     // Resolve the pixel-count ceiling up front and parse the header *with* it,
     // so an over-cap header is rejected with a `LimitExceeded("pixel count …")`
     // resource error before the header parser's byte-availability heuristic can
@@ -96,13 +107,11 @@ pub(crate) fn decode_with_permissiveness_and_alloc_pref<'a>(
     check_limits(limits, header.width, header.height, &header.layout)?;
     stop.check()
         .map_err(|r| whereat::at!(BitmapError::from(r)))?;
-    let (pixels, layout) =
-        decode::decode_bmp_pixels(data, permissiveness, max_pixels, alloc_pref, stop)?;
-    Ok(DecodeOutput::owned(
-        pixels,
-        header.width,
-        header.height,
-        layout,
+    let (pixels, header) =
+        decode::decode_bmp_pixels_with_header(data, permissiveness, max_pixels, alloc_pref, stop)?;
+    Ok((
+        DecodeOutput::owned(pixels, header.width, header.height, header.layout),
+        header,
     ))
 }
 
@@ -362,5 +371,125 @@ mod tests {
             (dpi_x - 72.0).abs() < 0.1,
             "expected ~72 DPI in encoder output, got {dpi_x}"
         );
+    }
+
+    #[test]
+    fn strict_size_check_overflow_rejected_without_panic() {
+        fn make_strict_overflow_bmp(width: u32, height: i32, bpp: u16, image_size: u32) -> Vec<u8> {
+            let mut buf = Vec::with_capacity(54);
+            buf.extend_from_slice(b"BM");
+            buf.extend_from_slice(&54u32.to_le_bytes()); // file size matches actual len
+            buf.extend_from_slice(&[0u8; 4]); // reserved
+            buf.extend_from_slice(&54u32.to_le_bytes()); // data offset
+            buf.extend_from_slice(&40u32.to_le_bytes()); // BITMAPINFOHEADER
+            buf.extend_from_slice(&width.to_le_bytes());
+            buf.extend_from_slice(&height.to_le_bytes());
+            buf.extend_from_slice(&1u16.to_le_bytes()); // planes
+            buf.extend_from_slice(&bpp.to_le_bytes());
+            buf.extend_from_slice(&0u32.to_le_bytes()); // BI_RGB
+            buf.extend_from_slice(&image_size.to_le_bytes());
+            buf.extend_from_slice(&0u32.to_le_bytes()); // x_pels_per_meter
+            buf.extend_from_slice(&0u32.to_le_bytes()); // y_pels_per_meter
+            buf.extend_from_slice(&0u32.to_le_bytes()); // colors_used
+            buf.extend_from_slice(&0u32.to_le_bytes()); // important_colors
+            assert_eq!(buf.len(), 54);
+            buf
+        }
+
+        // Regression for #27: width = 0x7C0020, large height, bpp = 1 in Strict mode
+        // overflows 32-bit usize multiplication if unchecked.
+        for height in [0x7FFF_FFFFi32, i32::MIN] {
+            let bmp = make_strict_overflow_bmp(0x7C0020, height, 1, 1);
+            // Public decode path must reject cleanly (never panic).
+            assert!(
+                decode_with_permissiveness(&bmp, None, BmpPermissiveness::Strict, &Unstoppable)
+                    .is_err()
+            );
+            // Direct Strict header decode (e.g. inventory trace / opt-out max_pixels)
+            // reaches the Strict size check and must return InvalidHeader without panicking.
+            let err = decode::decode_bmp_pixels_with_header(
+                &bmp,
+                BmpPermissiveness::Strict,
+                u64::MAX,
+                AllocPref::CodecDefault,
+                &Unstoppable,
+            )
+            .unwrap_err();
+            assert!(
+                matches!(err.error(), BitmapError::InvalidHeader(_)),
+                "expected InvalidHeader for height {height}, got {err:?}"
+            );
+        }
+
+        // Also overflow 64-bit u64 multiplication (row_bytes * abs_height).
+        let bmp64 = make_strict_overflow_bmp(u32::MAX, i32::MAX, 32, 1);
+        assert!(
+            decode_with_permissiveness(&bmp64, None, BmpPermissiveness::Strict, &Unstoppable)
+                .is_err()
+        );
+        let err64 = decode::decode_bmp_pixels_with_header(
+            &bmp64,
+            BmpPermissiveness::Strict,
+            u64::MAX,
+            AllocPref::CodecDefault,
+            &Unstoppable,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err64.error(), BitmapError::InvalidHeader(_)),
+            "expected InvalidHeader for u64 overflow, got {err64:?}"
+        );
+    }
+
+    #[test]
+    fn os2_short_palette_uses_declared_offset() {
+        // Regression for #25: OS/2 12-byte header, 8 bpp, 4x1, bfOffBits = 38 (4-entry palette).
+        let mut bmp = Vec::new();
+        bmp.extend_from_slice(b"BM");
+        bmp.extend_from_slice(&0u32.to_le_bytes()); // file size
+        bmp.extend_from_slice(&[0u8; 4]); // reserved
+        bmp.extend_from_slice(&38u32.to_le_bytes()); // bfOffBits = 14 + 12 + 4*3
+
+        // OS/2 BITMAPCOREHEADER (12 bytes)
+        bmp.extend_from_slice(&12u32.to_le_bytes());
+        bmp.extend_from_slice(&4u16.to_le_bytes()); // width
+        bmp.extend_from_slice(&1u16.to_le_bytes()); // height
+        bmp.extend_from_slice(&1u16.to_le_bytes()); // planes
+        bmp.extend_from_slice(&8u16.to_le_bytes()); // bpp
+
+        // 4-entry 3-byte BGR palette at bytes 26..38
+        bmp.extend_from_slice(&[
+            255, 0, 0, // 0: blue
+            0, 255, 0, // 1: green
+            0, 0, 255, // 2: red
+            255, 255, 255, // 3: white
+        ]);
+        // Pixel indices at bytes 38..42, followed by padding up to 900 bytes
+        bmp.extend_from_slice(&[0, 1, 2, 3]);
+        bmp.resize(900, 0x11);
+        bmp[794..798].copy_from_slice(&[3, 3, 3, 3]);
+
+        let meta = probe(&bmp).unwrap();
+        let table = meta.color_table.as_ref().expect("expected color table");
+        assert_eq!(table.len(), 4);
+
+        let decoded = decode(&bmp, None, &Unstoppable).unwrap();
+        assert_eq!(decoded.width, 4);
+        assert_eq!(decoded.height, 1);
+        assert_eq!(decoded.layout, PixelLayout::Rgb8);
+        assert_eq!(
+            decoded.pixels(),
+            &[
+                0, 0, 255, // blue
+                0, 255, 0, // green
+                255, 0, 0, // red
+                255, 255, 255, // white
+            ]
+        );
+
+        // An index >= 4 is out of range for the 4-entry palette under Standard mode.
+        let mut bad = bmp.clone();
+        bad[38] = 4;
+        assert!(decode(&bad, None, &Unstoppable).is_err());
     }
 }

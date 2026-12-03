@@ -40,6 +40,16 @@ pub(crate) fn decode_with_alloc_pref<'a>(
     alloc_pref: AllocPref,
     stop: &dyn Stop,
 ) -> crate::Result<DecodeOutput<'a>> {
+    Ok(decode_with_header_and_alloc_pref(data, limits, alloc_pref, stop)?.0)
+}
+
+/// Decode QOI data along with its parsed header metadata.
+pub(crate) fn decode_with_header_and_alloc_pref<'a>(
+    data: &'a [u8],
+    limits: Option<&Limits>,
+    alloc_pref: AllocPref,
+    stop: &dyn Stop,
+) -> crate::Result<(DecodeOutput<'a>, decode::QoiHeaderInfo)> {
     let hdr = decode::parse_header(data)?;
     let (width, height, has_alpha) = (hdr.width, hdr.height, hdr.has_alpha);
     limits::check_dimensions(width, height, limits)?;
@@ -61,7 +71,7 @@ pub(crate) fn decode_with_alloc_pref<'a>(
     } else {
         PixelLayout::Rgb8
     };
-    Ok(DecodeOutput::owned(pixels, width, height, layout))
+    Ok((DecodeOutput::owned(pixels, width, height, layout), hdr))
 }
 
 /// Encode pixels as QOI.

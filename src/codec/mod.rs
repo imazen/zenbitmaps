@@ -9,7 +9,7 @@ use alloc::borrow::Cow;
 use alloc::string::ToString as _;
 use alloc::vec::Vec;
 use enough::Stop;
-use zencodec::decode::{DecodeCapabilities, DecodeOutput, DecodePolicy, OutputInfo};
+use zencodec::decode::{DecodeCapabilities, DecodeOutput, OutputInfo};
 use zencodec::encode::{EncodeCapabilities, EncodeOutput};
 use zencodec::{ImageFormat, ImageInfo, Metadata, ResourceLimits};
 use zenpixels::{ChannelOrder, ColorSpace, PixelBuf, PixelFormat, PixelView, SampleType};
@@ -23,7 +23,7 @@ use crate::limits::Limits;
 #[derive(Debug, Clone, Copy)]
 pub struct BitmapSourceEncoding;
 
-impl zencodec::SourceEncodingDetails for BitmapSourceEncoding {
+impl zencodec::decode::SourceEncodingDetails for BitmapSourceEncoding {
     fn source_generic_quality(&self) -> Option<f32> {
         None
     }
@@ -231,6 +231,7 @@ pub(crate) fn layout_to_pixel_format(layout: crate::PixelLayout) -> PixelFormat 
         PixelLayout::Gray8 => PixelFormat::GRAY8_SRGB,
         PixelLayout::Gray16 => PixelFormat::GRAY16_SRGB,
         PixelLayout::Rgb8 => PixelFormat::RGB8_SRGB,
+        PixelLayout::Rgb16 => PixelFormat::RGB16_SRGB,
         PixelLayout::Rgba8 => PixelFormat::RGBA8_SRGB,
         PixelLayout::GrayF32 => PixelFormat::GRAYF32_LINEAR,
         PixelLayout::RgbF32 => PixelFormat::RGBAF32_LINEAR,
@@ -358,6 +359,20 @@ pub(crate) fn layout_to_pixel_buffer(
             PixelBuf::from_imgvec(imgref::ImgVec::new(pixels, w, h), ColorSpace::SRGB)
                 .map_err(buffer_err_to_bitmap)
         }
+        PixelLayout::Rgb16 => {
+            let pixels: Vec<rgb::Rgb<u16>> = bytes
+                .as_chunks::<6>()
+                .0
+                .iter()
+                .map(|c| rgb::Rgb {
+                    r: u16::from_ne_bytes([c[0], c[1]]),
+                    g: u16::from_ne_bytes([c[2], c[3]]),
+                    b: u16::from_ne_bytes([c[4], c[5]]),
+                })
+                .collect();
+            PixelBuf::from_imgvec(imgref::ImgVec::new(pixels, w, h), ColorSpace::SRGB)
+                .map_err(buffer_err_to_bitmap)
+        }
         PixelLayout::Rgba16 => {
             let pixels: Vec<rgb::Rgba<u16>> = bytes
                 .as_chunks::<8>()
@@ -406,7 +421,7 @@ pub(crate) fn job_inventory(
     if let Some(max) = max_input_bytes
         && data.len() as u64 > max
     {
-        use zencodec::CategorizedError;
+        use zencodec::errors::CategorizedError;
         let cause = zencodec::LimitExceeded::InputSize {
             actual: data.len() as u64,
             max,
@@ -427,7 +442,7 @@ pub(crate) fn job_inventory(
     let mut inv = match result {
         Ok(inv) => inv,
         Err(e) => {
-            use zencodec::CategorizedError;
+            use zencodec::errors::CategorizedError;
             return Err(zencodec::CodecError::from_parts(
                 Some("zenbitmaps"),
                 e.category(),
@@ -475,6 +490,18 @@ pub(crate) fn job_inventory(
     Ok(inv)
 }
 
+#[cfg(any(feature = "bmp", feature = "qoi"))]
+pub(crate) fn decode_output_with_info_and_descriptor(
+    decoded: &crate::decode::DecodeOutput<'_>,
+    info: ImageInfo,
+    descriptor: PixelFormat,
+) -> crate::Result<DecodeOutput> {
+    let pixels = layout_to_pixel_buffer(decoded)?
+        .relabel_format(descriptor)
+        .map_err(buffer_err_to_bitmap)?;
+    Ok(DecodeOutput::new(pixels, info).with_source_encoding_details(BitmapSourceEncoding))
+}
+
 pub(crate) fn decode_output_from_internal(
     decoded: &crate::decode::DecodeOutput<'_>,
     format: ImageFormat,
@@ -486,8 +513,54 @@ pub(crate) fn decode_output_from_internal(
     let info = ImageInfo::new(decoded.width, decoded.height, format)
         .with_alpha(has_alpha)
         .with_source_encoding_details(BitmapSourceEncoding);
-    let pixels = layout_to_pixel_buffer(decoded)?;
+    let mut pixels = layout_to_pixel_buffer(decoded)?;
+    // Evidence describes the normalized current samples, not the source maxval.
+    // PFM is floating point and has no canonical integer-grid statement.
+    if format == ImageFormat::Pnm
+        && matches!(
+            pixels.format().layout().sample(),
+            SampleType::U8 | SampleType::U16
+        )
+    {
+        let exact = zenpixels::sample::ExactDepth::measure(&pixels.as_view())
+            .map_err(|e| whereat::at!(BitmapError::InvalidData(e.to_string())))?;
+        let mut claims = pixels.attached_claims();
+        claims.depth = Some(exact);
+        pixels.assume_claims(claims);
+    }
     Ok(DecodeOutput::new(pixels, info).with_source_encoding_details(BitmapSourceEncoding))
+}
+
+/// Convert a [`zencodec::decode::SinkError`] into this crate's codec error type.
+pub(crate) fn wrap_sink_error(
+    err: zencodec::decode::SinkError,
+) -> whereat::At<zencodec::CodecError> {
+    BitmapError::InvalidData(err.to_string()).into()
+}
+
+/// Shared declaration validation for `EncodeJob::plan_encode` and `EncodeJob::row_encoder`.
+pub(crate) fn validate_encode_declaration(
+    decl: &zencodec::encode::EncodeDeclaration,
+    limits: Option<&Limits>,
+    pulse: &zencodec::SharedPulse,
+) -> Result<(), whereat::At<zencodec::CodecError>> {
+    pulse
+        .check()
+        .map_err(|r| whereat::At::<zencodec::CodecError>::from(BitmapError::from(r)))?;
+    if decl.width == 0 || decl.height == 0 {
+        return Err(BitmapError::InvalidData("dimensions must be non-zero".into()).into());
+    }
+    decl.validate_format().map_err(|e| {
+        whereat::At::<zencodec::CodecError>::from(BitmapError::InvalidData(e.to_string()))
+    })?;
+    decl.validate_exact_depth().map_err(|e| {
+        whereat::At::<zencodec::CodecError>::from(BitmapError::InvalidData(e.to_string()))
+    })?;
+    if let Some(lim) = limits {
+        lim.check(decl.width, decl.height)
+            .map_err(zencodec::CodecError::of)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -953,7 +1026,8 @@ mod tests {
     /// *how* the buffer is obtained, never *what* it contains.
     #[test]
     fn fallible_alloc_decode_matches_default_pnm() {
-        use zencodec::{AllocPreference, ResourceLimits};
+        use zencodec::ResourceLimits;
+        use zencodec::resources::AllocPreference;
 
         // Decode `encoded` with a PnmDecoder under the given preference and
         // return the raw decoded bytes (format-agnostic).
@@ -1014,8 +1088,9 @@ mod tests {
     #[cfg(feature = "qoi")]
     #[test]
     fn fallible_alloc_decode_matches_default_qoi() {
+        use zencodec::ResourceLimits;
         use zencodec::encode::{EncodeJob, Encoder, EncoderConfig};
-        use zencodec::{AllocPreference, ResourceLimits};
+        use zencodec::resources::AllocPreference;
 
         let pixels: Vec<rgb::Rgba<u8>> = (0..(5 * 4))
             .map(|i| rgb::Rgba {
@@ -1391,7 +1466,7 @@ mod tests {
     #[cfg(feature = "qoi")]
     #[test]
     fn qoi_streaming_encode_roundtrip() {
-        use zencodec::encode::{EncodeJob, Encoder, EncoderConfig};
+        use zencodec::encode::{EncodeDeclaration, EncodeJob, EncoderConfig, RowEncoder};
 
         let row0: Vec<rgb::Rgb<u8>> = vec![
             rgb::Rgb {
@@ -1418,7 +1493,8 @@ mod tests {
             },
         ];
 
-        let mut encoder = QoiEncoderConfig::new().job().encoder().unwrap();
+        let decl = EncodeDeclaration::new(2, 2, PixelFormat::RGB8_SRGB);
+        let mut encoder = QoiEncoderConfig::new().job().row_encoder(&decl).unwrap();
 
         let img0 = imgref::ImgVec::new(row0.clone(), 2, 1);
         encoder.push_rows(view(&img0)).unwrap();
@@ -1445,19 +1521,15 @@ mod tests {
     }
 
     #[test]
-    fn pnm_decode_descriptors_exclude_rgba16() {
-        // PNM decoder downscales non-gray 16-bit to 8-bit, so RGBA16 must
-        // not appear in the supported decode descriptors.
+    fn pnm_decode_descriptors_include_deep_integer_layouts() {
         let descs = PnmDecoderConfig::supported_pixel_formats();
-        assert!(
-            !descs.contains(&PixelFormat::RGBA16_SRGB),
-            "PNM_DECODE_DESCRIPTORS should not contain RGBA16_SRGB"
-        );
-        // Gray16 IS preserved, so it should be present.
-        assert!(
-            descs.contains(&PixelFormat::GRAY16_SRGB),
-            "PNM_DECODE_DESCRIPTORS should contain GRAY16_SRGB"
-        );
+        for descriptor in [
+            PixelFormat::GRAY16_SRGB,
+            PixelFormat::RGB16_SRGB,
+            PixelFormat::RGBA16_SRGB,
+        ] {
+            assert!(descs.contains(&descriptor), "missing {descriptor:?}");
+        }
     }
 
     // ── QOI zencodec trait tests ────────────────────────────────────────
@@ -1735,7 +1807,7 @@ mod tests {
     #[test]
     fn qoi_streaming_encode_rgba_roundtrip() {
         use zencodec::decode::{Decode, DecodeJob, DecoderConfig};
-        use zencodec::encode::{EncodeJob, Encoder, EncoderConfig};
+        use zencodec::encode::{EncodeDeclaration, EncodeJob, EncoderConfig, RowEncoder};
 
         let row0 = vec![
             rgb::Rgba {
@@ -1756,7 +1828,8 @@ mod tests {
             3
         ];
 
-        let mut encoder = QoiEncoderConfig::new().job().encoder().unwrap();
+        let decl = EncodeDeclaration::new(3, 2, PixelFormat::RGBA8_SRGB);
+        let mut encoder = QoiEncoderConfig::new().job().row_encoder(&decl).unwrap();
 
         let img0 = imgref::ImgVec::new(row0.clone(), 3, 1);
         encoder.push_rows(view(&img0)).unwrap();
@@ -1782,9 +1855,10 @@ mod tests {
     #[cfg(feature = "qoi")]
     #[test]
     fn qoi_streaming_encode_width_mismatch_error() {
-        use zencodec::encode::{EncodeJob, Encoder, EncoderConfig};
+        use zencodec::encode::{EncodeDeclaration, EncodeJob, EncoderConfig, RowEncoder};
 
-        let mut encoder = QoiEncoderConfig::new().job().encoder().unwrap();
+        let decl = EncodeDeclaration::new(3, 2, PixelFormat::RGB8_SRGB);
+        let mut encoder = QoiEncoderConfig::new().job().row_encoder(&decl).unwrap();
 
         let row0 = vec![rgb::Rgb { r: 0u8, g: 0, b: 0 }; 3];
         let img0 = imgref::ImgVec::new(row0, 3, 1);
@@ -1800,9 +1874,10 @@ mod tests {
     #[cfg(feature = "qoi")]
     #[test]
     fn qoi_streaming_encode_finish_without_push_errors() {
-        use zencodec::encode::{EncodeJob, Encoder, EncoderConfig};
+        use zencodec::encode::{EncodeDeclaration, EncodeJob, EncoderConfig, RowEncoder};
 
-        let encoder = QoiEncoderConfig::new().job().encoder().unwrap();
+        let decl = EncodeDeclaration::new(2, 2, PixelFormat::RGB8_SRGB);
+        let encoder = QoiEncoderConfig::new().job().row_encoder(&decl).unwrap();
         let result = encoder.finish();
         assert!(result.is_err());
     }
@@ -1810,9 +1885,9 @@ mod tests {
     #[cfg(feature = "qoi")]
     #[test]
     fn qoi_is_lossless() {
-        use zencodec::encode::EncoderConfig;
+        use zencodec::encode::{EncoderConfig, Fidelity};
         let config = QoiEncoderConfig::new();
-        assert_eq!(config.is_lossless(), Some(true));
+        assert_eq!(config.resolved_target_fidelity(), Some(Fidelity::Lossless));
     }
 
     #[cfg(feature = "qoi")]
@@ -1844,6 +1919,183 @@ mod tests {
             descs.contains(&PixelFormat::GRAY8_SRGB),
             "BMP_DECODE_DESCRIPTORS should contain GRAY8_SRGB"
         );
+    }
+
+    #[cfg(feature = "bmp")]
+    #[test]
+    fn bmp_decode_preserves_resolution_and_srgb_descriptor() {
+        use zencodec::decode::{Decode, DecodeJob, DecoderConfig};
+        use zencodec::encode::EncoderConfig;
+
+        let make_bmp = |x_ppm: u32, y_ppm: u32, rgb_bytes: [u8; 6]| -> Vec<u8> {
+            let mut buf = Vec::new();
+            buf.extend_from_slice(b"BM");
+            buf.extend_from_slice(&62u32.to_le_bytes()); // 14 + 40 + 8
+            buf.extend_from_slice(&[0u8; 4]);
+            buf.extend_from_slice(&54u32.to_le_bytes());
+            buf.extend_from_slice(&40u32.to_le_bytes());
+            buf.extend_from_slice(&2i32.to_le_bytes()); // width = 2
+            buf.extend_from_slice(&1i32.to_le_bytes()); // height = 1
+            buf.extend_from_slice(&1u16.to_le_bytes());
+            buf.extend_from_slice(&24u16.to_le_bytes());
+            buf.extend_from_slice(&0u32.to_le_bytes()); // BI_RGB
+            buf.extend_from_slice(&8u32.to_le_bytes());
+            buf.extend_from_slice(&x_ppm.to_le_bytes());
+            buf.extend_from_slice(&y_ppm.to_le_bytes());
+            buf.extend_from_slice(&0u32.to_le_bytes());
+            buf.extend_from_slice(&0u32.to_le_bytes());
+            // BGR row (2 pixels = 6 bytes + 2 pad)
+            buf.extend_from_slice(&[
+                rgb_bytes[2],
+                rgb_bytes[1],
+                rgb_bytes[0],
+                rgb_bytes[5],
+                rgb_bytes[4],
+                rgb_bytes[3],
+                0,
+                0,
+            ]);
+            buf
+        };
+
+        let expected_pixels = [10u8, 20, 30, 40, 50, 60];
+        let bmp = make_bmp(2835, 3780, expected_pixels);
+        let probed = BmpDecoderConfig::new().job().probe(&bmp).unwrap();
+        let out_info = BmpDecoderConfig::new().job().output_info(&bmp).unwrap();
+        let decoded = BmpDecoderConfig::new()
+            .job()
+            .decoder(Cow::Borrowed(&bmp), &[])
+            .unwrap()
+            .decode()
+            .unwrap();
+
+        assert_eq!(decoded.info(), &probed);
+        assert_eq!(
+            decoded.info().resolution,
+            Some(zencodec::Resolution {
+                x: 2835.0,
+                y: 3780.0,
+                unit: zencodec::ResolutionUnit::Meter,
+            })
+        );
+        assert_eq!(decoded.info().source_color.cicp, Some(zencodec::Cicp::SRGB));
+        assert_eq!(decoded.pixel_format(), &PixelFormat::RGB8_SRGB);
+        assert_eq!(decoded.pixel_format(), &out_info.native_format);
+        assert_eq!(
+            decoded.pixels().to_contiguous_bytes().unwrap().as_ref(),
+            &expected_pixels
+        );
+        #[cfg(feature = "qoi")]
+        assert!(QoiEncoderConfig::supported_pixel_formats().contains(decoded.pixel_format()));
+
+        // Zero resolution remains None on both probe() and decode().
+        let bmp_no_res = make_bmp(0, 0, expected_pixels);
+        let probed_no_res = BmpDecoderConfig::new().job().probe(&bmp_no_res).unwrap();
+        let decoded_no_res = BmpDecoderConfig::new()
+            .job()
+            .decoder(Cow::Borrowed(&bmp_no_res), &[])
+            .unwrap()
+            .decode()
+            .unwrap();
+        assert_eq!(decoded_no_res.info(), &probed_no_res);
+        assert_eq!(decoded_no_res.info().resolution, None);
+    }
+
+    #[cfg(feature = "qoi")]
+    #[test]
+    fn qoi_decode_preserves_cicp_and_transfer_descriptor() {
+        use zencodec::decode::{
+            Decode, DecodeJob, DecoderConfig, IncrementalDecode, StreamingDecode,
+        };
+        use zencodec::encode::EncoderConfig;
+        use zenpixels::Transfer;
+
+        for (channels, expected_pixels) in [
+            (3usize, vec![10u8, 20, 30, 40, 50, 60]),
+            (4usize, vec![10u8, 20, 30, 200, 40, 50, 60, 128]),
+        ] {
+            let layout = if channels == 4 {
+                crate::PixelLayout::Rgba8
+            } else {
+                crate::PixelLayout::Rgb8
+            };
+            let base_qoi =
+                crate::encode_qoi(&expected_pixels, 2, 1, layout, enough::Unstoppable).unwrap();
+
+            for (colorspace, expected_cicp, expected_tf) in [
+                (0u8, zencodec::Cicp::SRGB, Transfer::Srgb),
+                (1u8, zencodec::Cicp::new(1, 8, 0, true), Transfer::Linear),
+            ] {
+                let mut qoi = base_qoi.clone();
+                qoi[13] = colorspace;
+
+                let expected_desc = match (channels, colorspace) {
+                    (3, 0) => PixelFormat::RGB8_SRGB,
+                    (4, 0) => PixelFormat::RGBA8_SRGB,
+                    (3, 1) => PixelFormat::RGB8_SRGB
+                        .with_transfer(Transfer::Linear)
+                        .unwrap(),
+                    (4, 1) => PixelFormat::RGBA8_SRGB
+                        .with_transfer(Transfer::Linear)
+                        .unwrap(),
+                    _ => unreachable!(),
+                };
+
+                let probed = QoiDecoderConfig::new().job().probe(&qoi).unwrap();
+                assert_eq!(probed.source_color.cicp, Some(expected_cicp));
+                assert_eq!(probed.transfer_function(), expected_tf);
+
+                let out_info = QoiDecoderConfig::new().job().output_info(&qoi).unwrap();
+                assert_eq!(out_info.native_format, expected_desc);
+
+                let decoded = QoiDecoderConfig::new()
+                    .job()
+                    .decoder(Cow::Borrowed(&qoi), &[])
+                    .unwrap()
+                    .decode()
+                    .unwrap();
+                assert_eq!(decoded.info(), &probed);
+                assert_eq!(decoded.pixel_format(), &expected_desc);
+                assert_eq!(decoded.pixel_format().color().transfer(), Some(expected_tf));
+                assert_eq!(
+                    decoded.pixels().to_contiguous_bytes().unwrap().as_ref(),
+                    &expected_pixels
+                );
+                if colorspace == 0 {
+                    assert!(
+                        QoiEncoderConfig::supported_pixel_formats()
+                            .contains(decoded.pixel_format())
+                    );
+                }
+
+                // Streaming decode matches probe() and descriptor.
+                let mut stream = QoiDecoderConfig::new()
+                    .job()
+                    .streaming_decoder(Cow::Borrowed(&qoi), &[])
+                    .unwrap();
+                assert_eq!(stream.info(), &probed);
+                let (y, batch) = stream.next_batch().unwrap().unwrap();
+                assert_eq!(y, 0);
+                assert_eq!(batch.format(), &expected_desc);
+                assert_eq!(
+                    batch.to_contiguous_bytes().unwrap().as_ref(),
+                    &expected_pixels
+                );
+                assert!(stream.next_batch().unwrap().is_none());
+
+                // Incremental decode matches probe() and descriptor.
+                let mut inc = QoiDecoderConfig::new()
+                    .job()
+                    .into_incremental_decoder(&[])
+                    .unwrap();
+                let mut sink = zencodec_io::CollectSink::new();
+                zencodec_io::drive_from_slice(&mut inc, &qoi, &mut sink, None, qoi.len()).unwrap();
+                assert_eq!(inc.info(), Some(&probed));
+                assert_eq!(inc.output_pixel_format(), Some(expected_desc.clone()));
+                assert_eq!(sink.pixel_format(), Some(expected_desc));
+                assert_eq!(sink.bytes(), &expected_pixels);
+            }
+        }
     }
 
     // ── HDR zencodec trait tests ───────────────────────────────────────
@@ -2037,7 +2289,7 @@ mod tests {
     #[test]
     fn hdr_streaming_encode_roundtrip() {
         use zencodec::decode::{Decode, DecodeJob, DecoderConfig};
-        use zencodec::encode::{EncodeJob, Encoder, EncoderConfig};
+        use zencodec::encode::{EncodeDeclaration, EncodeJob, EncoderConfig, RowEncoder};
 
         let row0: Vec<rgb::Rgb<f32>> = vec![
             rgb::Rgb {
@@ -2064,7 +2316,8 @@ mod tests {
             },
         ];
 
-        let mut encoder = HdrEncoderConfig::new().job().encoder().unwrap();
+        let decl = EncodeDeclaration::new(2, 2, PixelFormat::RGBF32_LINEAR);
+        let mut encoder = HdrEncoderConfig::new().job().row_encoder(&decl).unwrap();
 
         let img0 = imgref::ImgVec::new(row0.clone(), 2, 1);
         encoder.push_rows(view(&img0)).unwrap();
@@ -2333,9 +2586,10 @@ mod tests {
     #[test]
     fn tga_streaming_encode_roundtrip() {
         use zencodec::decode::{Decode, DecodeJob, DecoderConfig};
-        use zencodec::encode::{EncodeJob, Encoder, EncoderConfig};
+        use zencodec::encode::{EncodeDeclaration, EncodeJob, EncoderConfig, RowEncoder};
 
-        let mut encoder = TgaEncoderConfig::new().job().encoder().unwrap();
+        let decl = EncodeDeclaration::new(2, 2, PixelFormat::RGB8_SRGB);
+        let mut encoder = TgaEncoderConfig::new().job().row_encoder(&decl).unwrap();
 
         let row0 = vec![
             rgb::Rgb { r: 1u8, g: 2, b: 3 },

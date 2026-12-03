@@ -1,8 +1,9 @@
 //! QOI on zencodec's sans-I/O contract: the incremental decoder against
-//! the one-shot decoder at every chunk size, the streaming encoder against
-//! the one-shot encoder byte for byte (with and without `begin`, draining
-//! output as rows arrive), truncation, limits, and a zero-copy
-//! decode-to-encode transcode with bounded output.
+//! the one-shot decoder at every chunk size, `push_decoder` parity, the
+//! streaming `RowEncoder` (including `push_rows_in_place` BGRA) against
+//! the one-shot encoder byte for byte, truncation, limits, and a zero-copy
+//! decode-to-encode transcode with bounded output via `EncoderSink` and
+//! `StillStreamPump`.
 
 #![cfg(all(feature = "qoi", feature = "zencodec", feature = "std"))]
 
@@ -10,10 +11,17 @@ use std::borrow::Cow;
 
 use enough::Unstoppable;
 use zenbitmaps::{PixelLayout, QoiDecoderConfig, QoiEncoderConfig};
-use zencodec::decode::{Decode, DecodeJob, DecoderConfig, Event, Input, StepError};
-use zencodec::encode::{EncodeJob, Encoder, EncoderConfig};
-use zencodec_io::{CollectSink, DriveError, EncoderSink, drive_from_slice, pump_read_to_sink};
-use zenpixels::{PixelFormat, PixelView, formats};
+use zencodec::decode::{
+    Decode, DecodeJob, DecoderConfig, Event, IncrementalDecode, Input, StepError,
+};
+use zencodec::encode::{
+    EncodeDeclaration, EncodeJob, Encoder, EncoderConfig, InputRetention, OutputTiming, RowEncoder,
+};
+use zencodec_io::{
+    CollectSink, DriveError, DriveOptions, EncoderSink, StillPumpEvent, StillStreamPump,
+    drive_from_slice, pump_read_to_sink,
+};
+use zenpixels::{PixelFormat, PixelView, PixelViewMut, formats};
 
 /// Deterministic images with runs that cross row boundaries, flat areas,
 /// noise and gradients: everything QOI's opcodes react to.
@@ -83,8 +91,9 @@ fn streaming_encoder_is_byte_identical_to_one_shot() {
         let pixels = image(kind, w, h, ch);
         let expected = encode_oneshot(&pixels, w, h, ch);
         let stride = w as usize * ch;
+        let decl = EncodeDeclaration::new(w, h, desc(ch).clone());
         for strip in [1u32, 2, 7, 16, h] {
-            let mut enc = QoiEncoderConfig::new().job().encoder().unwrap();
+            let mut enc = QoiEncoderConfig::new().job().row_encoder(&decl).unwrap();
             let mut y = 0;
             while y < h {
                 let rows = (h - y).min(strip);
@@ -129,7 +138,7 @@ fn streaming_encoder_is_byte_identical_to_one_shot() {
 }
 
 #[test]
-fn streaming_encoder_swizzles_bgra() {
+fn streaming_encoder_swizzles_bgra_and_in_place() {
     let (w, h) = (37u32, 11u32);
     let rgba = image(1, w, h, 4);
     let mut bgra = rgba.clone();
@@ -137,9 +146,31 @@ fn streaming_encoder_swizzles_bgra() {
         p.swap(0, 2);
     }
     let expected = encode_oneshot(&rgba, w, h, 4);
-    let mut enc = QoiEncoderConfig::new().job().encoder().unwrap();
+    let decl = EncodeDeclaration::new(w, h, PixelFormat::BGRA8_SRGB);
+
+    // Immutable push_rows
+    let mut enc = QoiEncoderConfig::new().job().row_encoder(&decl).unwrap();
     let s = PixelView::new(&bgra, w, h, w as usize * 4, &formats::BGRA8_SRGB).unwrap();
     enc.push_rows(s).unwrap();
+    assert_eq!(enc.finish().unwrap().into_vec(), expected);
+
+    // Zero-alloc in-place swizzle via push_rows_in_place (both contiguous and strided)
+    let mut bgra_copy = bgra.clone();
+    let mut enc = QoiEncoderConfig::new().job().row_encoder(&decl).unwrap();
+    let s = PixelViewMut::new(&mut bgra_copy, w, h, w as usize * 4, &formats::BGRA8_SRGB).unwrap();
+    enc.push_rows_in_place(s).unwrap();
+    assert_eq!(enc.finish().unwrap().into_vec(), expected);
+
+    let row_bytes = w as usize * 4;
+    let padded_stride = row_bytes + 8;
+    let mut strided = vec![0xEEu8; padded_stride * h as usize];
+    for y in 0..h as usize {
+        strided[y * padded_stride..][..row_bytes]
+            .copy_from_slice(&bgra[y * row_bytes..][..row_bytes]);
+    }
+    let mut enc = QoiEncoderConfig::new().job().row_encoder(&decl).unwrap();
+    let s = PixelViewMut::new(&mut strided, w, h, padded_stride, &formats::BGRA8_SRGB).unwrap();
+    enc.push_rows_in_place(s).unwrap();
     assert_eq!(enc.finish().unwrap().into_vec(), expected);
 }
 
@@ -150,7 +181,7 @@ fn decode_oneshot(data: &[u8]) -> (u32, u32, usize, Vec<u8>) {
 }
 
 #[test]
-fn incremental_decoder_matches_one_shot_at_every_chunk_size() {
+fn incremental_and_push_decoder_match_one_shot_at_every_chunk_size() {
     for (kind, w, h, ch) in cases() {
         let pixels = image(kind, w, h, ch);
         let data = encode_oneshot(&pixels, w, h, ch);
@@ -162,11 +193,13 @@ fn incremental_decoder_matches_one_shot_at_every_chunk_size() {
                 .job()
                 .dyn_incremental_decoder(&[])
                 .unwrap();
+            assert_eq!(dec.streams_before_eof(), None);
             let mut sink = CollectSink::new();
             let (info, stats) = drive_from_slice(&mut *dec, &data, &mut sink, None, chunk)
                 .unwrap_or_else(|e| panic!("kind {kind} {w}x{h}x{ch} chunk {chunk}: {e}"));
+            assert_eq!(dec.streams_before_eof(), Some(true));
             assert_eq!((info.width, info.height), (w, h));
-            assert_eq!(sink.descriptor(), Some(desc(ch).clone()));
+            assert_eq!(sink.pixel_format(), Some(desc(ch).clone()));
             assert!(sink.finished());
             assert_eq!(
                 sink.bytes(),
@@ -176,6 +209,20 @@ fn incremental_decoder_matches_one_shot_at_every_chunk_size() {
             assert_eq!(sink.rows_written(), h as u64, "{stats:?}");
             assert_eq!(dec.info().map(|i| (i.width, i.height)), Some((w, h)));
         }
+        // Through push_decoder too.
+        let mut sink = CollectSink::new();
+        let info = QoiDecoderConfig::new()
+            .job()
+            .push_decoder(Cow::Borrowed(&data), &mut sink, &[])
+            .unwrap();
+        assert_eq!((info.width, info.height), (w, h));
+        assert_eq!(sink.pixel_format(), Some(desc(ch).clone()));
+        assert!(sink.finished());
+        assert_eq!(
+            sink.bytes(),
+            &pixels[..],
+            "push_decoder kind {kind} {w}x{h}x{ch}"
+        );
         // Through the sequential stream pump too.
         let mut dec = QoiDecoderConfig::new()
             .job()
@@ -211,11 +258,13 @@ fn direct_strips_are_used_when_input_suffices() {
     let total = data.len() as u64;
     let p = dec.step(Input::empty(), &mut sink, None).unwrap();
     assert_eq!((p.consumed, p.event), (0, Event::Need));
+    assert_eq!(dec.streams_before_eof(), None);
     let p = dec
         .step(Input::new(0, &data).with_total_len(total), &mut sink, None)
         .unwrap();
     assert_eq!(p.consumed, 14, "the header only");
     assert!(matches!(p.event, Event::Metadata(_)));
+    assert_eq!(dec.streams_before_eof(), Some(true));
     let p = dec
         .step(
             Input::new(14, &data[14..]).with_total_len(total),
@@ -328,10 +377,14 @@ fn transcode_through_encoder_sink_matches_one_shot() {
             .job()
             .dyn_incremental_decoder(&[])
             .unwrap();
-        let enc = QoiEncoderConfig::new().job().encoder().unwrap();
-        let mut sink = EncoderSink::new(enc);
+        let mut sink = EncoderSink::new(QoiEncoderConfig::new().job());
         drive_from_slice(&mut *dec, &data, &mut sink, None, 1024).unwrap();
         assert_eq!(sink.rows_pushed(), h as u64);
+        assert_eq!(sink.output_timing(), Some(OutputTiming::streaming(0)));
+        assert_eq!(
+            sink.input_retention(),
+            Some(InputRetention::bounded_strip(0))
+        );
         let out = sink.finish().unwrap().into_vec();
         assert_eq!(out, data, "kind {kind} {w}x{h}x{ch}");
     }
@@ -424,22 +477,12 @@ impl std::io::Read for OneShotReader<'_> {
 /// Push `pixels` in strips of `strip` rows, draining `pending_output` after
 /// every strip. Returns the concatenated output and the largest amount of
 /// output ever pending.
-fn encode_streaming(
-    pixels: &[u8],
-    w: u32,
-    h: u32,
-    ch: usize,
-    strip: u32,
-    declare: bool,
-) -> (Vec<u8>, usize) {
+fn encode_streaming(pixels: &[u8], w: u32, h: u32, ch: usize, strip: u32) -> (Vec<u8>, usize) {
     let stride = w as usize * ch;
-    let mut enc = QoiEncoderConfig::new().job().encoder().unwrap();
-    if declare {
-        assert_eq!(
-            enc.begin(w, h, desc(ch).clone()).unwrap(),
-            zencodec::encode::OutputTiming::streaming(0)
-        );
-    }
+    let decl = EncodeDeclaration::new(w, h, desc(ch).clone());
+    let mut enc = QoiEncoderConfig::new().job().row_encoder(&decl).unwrap();
+    assert_eq!(enc.plan().timing, OutputTiming::streaming(0));
+    assert_eq!(enc.plan().retention, InputRetention::bounded_strip(0));
     let mut out = Vec::new();
     let mut peak = 0;
     let mut y = 0;
@@ -474,24 +517,19 @@ fn declared_encoder_streams_output_and_stays_byte_identical() {
         let pixels = image(kind, w, h, ch);
         let expected = encode_oneshot(&pixels, w, h, ch);
         for strip in [1u32, 7, h] {
-            let (out, peak) = encode_streaming(&pixels, w, h, ch, strip, true);
+            let (out, peak) = encode_streaming(&pixels, w, h, ch, strip);
             assert_eq!(out, expected, "kind {kind} {w}x{h}x{ch} strip {strip}");
             // A strip's output is at most 5 bytes per pixel plus the header.
             assert!(
                 peak <= 14 + (strip as usize * w as usize) * 5,
                 "kind {kind} {w}x{h}x{ch} strip {strip}: {peak} bytes pending"
             );
-            // Without `begin` the header height is patched at the end, so
-            // nothing streams early, and the bytes are the same.
-            let (out, peak) = encode_streaming(&pixels, w, h, ch, strip, false);
-            assert_eq!(out, expected);
-            assert_eq!(peak, 0);
         }
     }
 }
 
 #[test]
-fn declared_height_is_enforced() {
+fn declared_height_and_format_are_enforced() {
     let (w, h, ch) = (8u32, 4u32, 4usize);
     let pixels = image(1, w, h, ch);
     let stride = w as usize * ch;
@@ -499,66 +537,71 @@ fn declared_height_is_enforced() {
         PixelView::new(&pixels[..rows as usize * stride], w, rows, stride, desc(ch)).unwrap()
     };
 
-    let mut enc = QoiEncoderConfig::new().job().encoder().unwrap();
-    enc.begin(w, 2, desc(ch).clone()).unwrap();
+    let decl2 = EncodeDeclaration::new(w, 2, desc(ch).clone());
+    let mut enc = QoiEncoderConfig::new().job().row_encoder(&decl2).unwrap();
     enc.push_rows(strip(2)).unwrap();
     assert!(enc.push_rows(strip(1)).is_err(), "more rows than declared");
 
-    let mut enc = QoiEncoderConfig::new().job().encoder().unwrap();
-    enc.begin(w, h, desc(ch).clone()).unwrap();
+    let decl = EncodeDeclaration::new(w, h, desc(ch).clone());
+    let mut enc = QoiEncoderConfig::new().job().row_encoder(&decl).unwrap();
     enc.push_rows(strip(2)).unwrap();
     assert!(enc.finish().is_err(), "fewer rows than declared");
 
-    let mut enc = QoiEncoderConfig::new().job().encoder().unwrap();
-    enc.push_rows(strip(1)).unwrap();
+    let mut enc = QoiEncoderConfig::new().job().row_encoder(&decl).unwrap();
+    let bgra = PixelView::new(&pixels[..stride], w, 1, stride, &formats::BGRA8_SRGB).unwrap();
     assert!(
-        enc.begin(w, h, desc(ch).clone()).is_err(),
-        "begin after rows"
+        enc.push_rows(bgra).is_err(),
+        "layout changed after declaration"
     );
 
-    let mut enc = QoiEncoderConfig::new().job().encoder().unwrap();
-    enc.begin(w, h, PixelFormat::RGBA8_SRGB).unwrap();
-    let bgra = PixelView::new(&pixels[..stride], w, 1, stride, &formats::BGRA8_SRGB).unwrap();
-    assert!(enc.push_rows(bgra).is_err(), "layout changed after begin");
+    let bad = EncodeDeclaration::new(w, h, PixelFormat::GRAY8_SRGB);
+    assert!(
+        QoiEncoderConfig::new().job().plan_encode(&bad).is_err(),
+        "unsupported format rejected by plan_encode"
+    );
 }
 
 #[test]
 fn streaming_transcode_keeps_output_bounded() {
-    // Decode a QOI stream and re-encode it with output drained after every
-    // decoded strip: the bytes match, and output never piles up.
+    // Decode a QOI stream and re-encode it via StillStreamPump with output
+    // drained after every flush: the bytes match, and output never piles up.
     let (w, h, ch) = (256u32, 256u32, 4usize);
     let pixels = image(1, w, h, ch);
     let data = encode_oneshot(&pixels, w, h, ch);
-    let mut dec = QoiDecoderConfig::new()
+    let dec = QoiDecoderConfig::new()
         .job()
-        .dyn_incremental_decoder(&[])
+        .into_incremental_decoder(&[])
         .unwrap();
-    let enc = QoiEncoderConfig::new().job().encoder().unwrap();
-    let mut sink = EncoderSink::new(enc);
+    let sink = EncoderSink::new(QoiEncoderConfig::new().job());
+    let opts = DriveOptions::new(0, 4096).with_output_flush_bytes(16 * 1024);
+    let mut pump = StillStreamPump::new(dec, sink, opts);
     let mut out = Vec::new();
     let mut peak = 0usize;
-    let total = data.len() as u64;
     let mut at = 0usize;
-    let mut window = 0usize;
     loop {
-        let end = (at + window).min(data.len());
-        let input = Input::new(at as u64, &data[at..end]).with_total_len(total);
-        let p = dec.step(input, &mut sink, None).unwrap();
-        at += p.consumed;
-        window -= p.consumed.min(window);
-        peak = peak.max(sink.pending_output().len());
-        sink.write_pending(&mut out).unwrap();
-        match p.event {
-            Event::Done(_) => break,
-            Event::Need => {
-                let r = dec.requested()[0];
-                at = r.offset().unwrap() as usize;
-                window = 4096;
+        match pump.step(None).unwrap() {
+            StillPumpEvent::NeedInput => {
+                let end = (at + 4096).min(data.len());
+                let is_eof = end == data.len();
+                pump.supply_input(at as u64, &data[at..end], is_eof)
+                    .unwrap();
+                at = end;
+            }
+            StillPumpEvent::OutputReady | StillPumpEvent::Yield => {
+                peak = peak.max(pump.pending_output().len());
+                pump.take_output(&mut out);
+            }
+            StillPumpEvent::Done(_) => {
+                peak = peak.max(pump.pending_output().len());
+                pump.take_output(&mut out);
+                break;
             }
             _ => {}
         }
     }
-    out.extend_from_slice(&sink.finish().unwrap().into_vec());
+    assert_eq!(pump.streams_before_eof(), Some(true));
+    let (tail, _info, _stats, _scratch) = pump.finish().unwrap();
+    out.extend_from_slice(tail.data());
     assert_eq!(out, data);
     // One 64-row strip of noise is at most 64 * 256 * 5 bytes encoded.
     assert!(peak <= 64 * 256 * 5 + 14, "{peak} bytes pending");

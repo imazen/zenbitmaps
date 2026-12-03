@@ -48,22 +48,26 @@ pub(crate) fn encode_hdr(
 
     stop.check().map_err(|r| at!(BitmapError::from(r)))?;
 
-    write_hdr_rows(pixels, w, h, layout, &mut out, stop)?;
+    let mut rgbe_scanline = alloc::vec![[0u8; 4]; w];
+    write_hdr_rows_with_scratch(pixels, w, h, layout, &mut rgbe_scanline, &mut out, stop)?;
     Ok(out)
 }
 
 /// The RGBE scanlines of `pixels` (`h` packed rows of `w` pixels), appended
-/// to `out`.
-fn write_hdr_rows(
+/// to `out`, reusing `rgbe_scanline` (`len >= w`) across strips.
+fn write_hdr_rows_with_scratch(
     pixels: &[u8],
     w: usize,
     h: usize,
     layout: PixelLayout,
+    rgbe_scanline: &mut Vec<[u8; 4]>,
     out: &mut Vec<u8>,
     stop: &dyn Stop,
 ) -> crate::Result<()> {
-    // Convert each scanline to RGBE, then RLE-encode
-    let mut rgbe_scanline = alloc::vec![[0u8; 4]; w];
+    if rgbe_scanline.len() < w {
+        rgbe_scanline.resize(w, [0u8; 4]);
+    }
+    let rgbe_scanline = &mut rgbe_scanline[..w];
 
     for row in 0..h {
         if row % 16 == 0 {
@@ -125,11 +129,11 @@ fn write_hdr_rows(
 
             // Encode each channel separately
             for ch in 0..4 {
-                rle_encode_channel(&rgbe_scanline, ch, out);
+                rle_encode_channel(rgbe_scanline, ch, out);
             }
         } else {
             // Flat RGBE (width < 8 or > 32767)
-            for px in &rgbe_scanline {
+            for px in rgbe_scanline.iter() {
                 out.extend_from_slice(px);
             }
         }
@@ -139,14 +143,15 @@ fn write_hdr_rows(
 }
 
 /// Append `rows` packed rows of `pixels` (`width` wide) to `out` without a
-/// header: the scanlines [`encode_hdr`] writes after its header for those
-/// rows. The streaming encoder writes each strip this way.
+/// header, reusing `rgbe_scanline` across strips so steady-state streaming
+/// makes zero heap allocations.
 #[cfg(feature = "zencodec")]
-pub(crate) fn append_rows(
+pub(crate) fn append_rows_with_scratch(
     pixels: &[u8],
     width: u32,
     rows: u32,
     layout: PixelLayout,
+    rgbe_scanline: &mut Vec<[u8; 4]>,
     out: &mut Vec<u8>,
     stop: &dyn Stop,
 ) -> crate::Result<()> {
@@ -166,7 +171,7 @@ pub(crate) fn append_rows(
             actual: pixels.len(),
         }));
     }
-    write_hdr_rows(pixels, w, h, layout, out, stop)
+    write_hdr_rows_with_scratch(pixels, w, h, layout, rgbe_scanline, out, stop)
 }
 
 /// Convert 3×f32 linear RGB to RGBE (4 bytes).

@@ -1,5 +1,10 @@
 use super::*;
 use whereat::At;
+use zencodec::decode::DecodePolicy;
+use zencodec::encode::{
+    EncodeDeclaration, EncodePlan, Encoder as _, Fidelity, InputRetention, OutputTiming,
+};
+use zencodec::output_patch::OutputFinish;
 
 use crate::alloc_util::AllocPref;
 
@@ -9,6 +14,7 @@ use crate::alloc_util::AllocPref;
 
 static BMP_ENCODE_CAPS: EncodeCapabilities = EncodeCapabilities::new()
     .with_lossless(true)
+    .with_push_rows(true)
     .with_native_alpha(true)
     .with_stop(true)
     .with_enforces_max_pixels(true);
@@ -82,8 +88,12 @@ impl zencodec::encode::EncoderConfig for BmpEncoderConfig {
         &BMP_ENCODE_CAPS
     }
 
-    fn is_lossless(&self) -> Option<bool> {
-        Some(true)
+    fn with_fidelity(self, _fidelity: Fidelity) -> Self {
+        self
+    }
+
+    fn resolved_target_fidelity(&self) -> Option<Fidelity> {
+        Some(Fidelity::Lossless)
     }
 
     fn estimate_encode_resources(
@@ -113,10 +123,44 @@ pub struct BmpEncodeJob {
     pulse: zencodec::SharedPulse,
 }
 
+impl BmpEncodeJob {
+    fn effective_limits(&self) -> Option<Limits> {
+        self.limits.as_ref().map(convert_limits).or_else(|| {
+            let l = &self.config.limits;
+            if l.max_pixels.is_some()
+                || l.max_memory_bytes.is_some()
+                || l.max_width.is_some()
+                || l.max_height.is_some()
+            {
+                Some(convert_limits(l))
+            } else {
+                None
+            }
+        })
+    }
+
+    fn build_plan(&self, decl: &EncodeDeclaration) -> Result<EncodePlan, At<zencodec::CodecError>> {
+        let limits = self.effective_limits();
+        super::validate_encode_declaration(decl, limits.as_ref(), &self.pulse)?;
+        if bmp_layout(&decl.pixel_format).is_none() {
+            return Err(BmpEncoder::reject(
+                zencodec::UnsupportedOperation::PixelFormat,
+            ));
+        }
+        let plan =
+            EncodePlan::rows(OutputTiming::AT_FINISH).with_retention(InputRetention::FullFrame);
+        plan.validate(decl).map_err(|e| {
+            At::<zencodec::CodecError>::from(BitmapError::InvalidData(e.to_string()))
+        })?;
+        Ok(plan)
+    }
+}
+
 impl zencodec::encode::EncodeJob for BmpEncodeJob {
     type Error = At<zencodec::CodecError>;
     type Enc = BmpEncoder;
-    type AnimationFrameEnc = ();
+    type RowEnc = BmpRowEncoder;
+    type AnimationFrameEnc = zencodec::encode::Unsupported<Self::Error>;
 
     fn with_pulse(mut self, pulse: zencodec::SharedPulse) -> Self {
         self.pulse = pulse;
@@ -132,40 +176,55 @@ impl zencodec::encode::EncodeJob for BmpEncodeJob {
         self
     }
 
+    fn resource_limits(&self) -> Option<ResourceLimits> {
+        self.limits.or(Some(self.config.limits))
+    }
+
+    fn plan_encode(
+        &self,
+        declaration: &EncodeDeclaration,
+    ) -> Result<EncodePlan, zencodec::encode::BoxedError> {
+        self.build_plan(declaration)
+            .map_err(|e| alloc::boxed::Box::new(e) as zencodec::encode::BoxedError)
+    }
+
     fn encoder(self) -> Result<BmpEncoder, Self::Error> {
         Ok(BmpEncoder {
             config: self.config,
             limits: self.limits,
             pulse: self.pulse,
-            declared: None,
-            rows: None,
         })
     }
 
-    fn animation_frame_encoder(self) -> Result<(), Self::Error> {
+    fn row_encoder(self, declaration: &EncodeDeclaration) -> Result<BmpRowEncoder, Self::Error> {
+        let plan = self.build_plan(declaration)?;
+        Ok(BmpRowEncoder {
+            config: self.config,
+            limits: self.limits,
+            pulse: self.pulse,
+            plan,
+            declared: (
+                declaration.width,
+                declaration.height,
+                declaration.pixel_format.clone(),
+            ),
+            data: Vec::new(),
+            rows_pushed: 0,
+        })
+    }
+
+    fn animation_frame_encoder(self) -> Result<Self::AnimationFrameEnc, Self::Error> {
         Err(BitmapError::from(zencodec::UnsupportedOperation::AnimationEncode).into())
     }
 }
 
 // ── BmpEncoder ───────────────────────────────────────────────────
 
-/// Single-image BMP encoder.
+/// Single-image one-shot BMP encoder.
 pub struct BmpEncoder {
     config: BmpEncoderConfig,
     limits: Option<ResourceLimits>,
     pulse: zencodec::SharedPulse,
-    /// The image `begin` declared: width, height, pixel format.
-    declared: Option<(u32, u32, PixelFormat)>,
-    /// Rows pushed so far. BMP stores rows bottom-up, so `finish` encodes
-    /// them with the one-shot path: the same narrowing and the same bytes.
-    rows: Option<BmpRows>,
-}
-
-struct BmpRows {
-    data: Vec<u8>,
-    width: u32,
-    height: u32,
-    descriptor: PixelFormat,
 }
 
 impl BmpEncoder {
@@ -183,144 +242,8 @@ impl BmpEncoder {
             }
         })
     }
-}
 
-impl zencodec::encode::Encoder for BmpEncoder {
-    type Error = At<zencodec::CodecError>;
-
-    fn reject(op: zencodec::UnsupportedOperation) -> At<zencodec::CodecError> {
-        BitmapError::from(op).into()
-    }
-
-    fn encode(self, pixels: PixelView<'_>) -> Result<EncodeOutput, Self::Error> {
-        self.encode_slice(pixels)
-    }
-
-    /// Rows accumulate and the file is written at `finish`. Only formats
-    /// BMP stores directly (8-bit RGB, RGBA, BGRA) are declared; others may
-    /// still narrow into them, but only once the whole image is known.
-    fn begin(
-        &mut self,
-        width: u32,
-        height: u32,
-        descriptor: PixelFormat,
-    ) -> Result<zencodec::encode::OutputTiming, Self::Error> {
-        if self.declared.is_some() {
-            return Err(BitmapError::InvalidData("begin called twice".into()).into());
-        }
-        if self.rows.is_some() {
-            return Err(BitmapError::InvalidData("begin after rows were pushed".into()).into());
-        }
-        if width == 0 || height == 0 {
-            return Err(BitmapError::InvalidData("dimensions must be non-zero".into()).into());
-        }
-        if bmp_layout(&descriptor).is_none() {
-            return Err(Self::reject(zencodec::UnsupportedOperation::PixelFormat));
-        }
-        if let Some(limits) = self.effective_limits() {
-            limits
-                .check(width, height)
-                .map_err(zencodec::CodecError::of)?;
-        }
-        self.declared = Some((width, height, descriptor));
-        Ok(zencodec::encode::OutputTiming::AT_FINISH)
-    }
-
-    fn push_rows(&mut self, rows: PixelView<'_>) -> Result<(), Self::Error> {
-        self.pulse
-            .check()
-            .map_err(|r| At::<zencodec::CodecError>::from(BitmapError::from(r)))?;
-        let (width, descriptor) = (rows.width(), rows.format());
-        if self
-            .declared
-            .as_ref()
-            .is_some_and(|(w, _, d)| *w != width || d != descriptor)
-        {
-            return Err(
-                BitmapError::InvalidData("push_rows: rows differ from begin".into()).into(),
-            );
-        }
-        let acc = self.rows.get_or_insert_with(|| BmpRows {
-            data: Vec::new(),
-            width,
-            height: 0,
-            descriptor: descriptor.clone(),
-        });
-        if acc.width != width || &acc.descriptor != descriptor {
-            return Err(BitmapError::InvalidData(
-                "push_rows: width or pixel format changed".into(),
-            )
-            .into());
-        }
-        let height = acc.height.checked_add(rows.height()).ok_or_else(|| {
-            At::<zencodec::CodecError>::from(BitmapError::InvalidData("too many rows".into()))
-        })?;
-        if self.declared.as_ref().is_some_and(|(_, h, _)| height > *h) {
-            return Err(BitmapError::InvalidData(
-                "push_rows: more rows than begin declared".into(),
-            )
-            .into());
-        }
-        let limits = self.effective_limits();
-        if let Some(limits) = &limits {
-            limits
-                .check(width, height)
-                .map_err(zencodec::CodecError::of)?;
-        }
-        let row_bytes = width as usize * descriptor.layout().bytes_per_pixel();
-        let acc = self.rows.as_mut().expect("rows were just initialized");
-        acc.data
-            .try_reserve(row_bytes * rows.height() as usize)
-            .map_err(|_| {
-                At::<zencodec::CodecError>::from(BitmapError::OutOfMemory("BMP rows".into()))
-            })?;
-        for y in 0..rows.height() {
-            acc.data.extend_from_slice(&rows.row(y)[..row_bytes]);
-        }
-        acc.height = height;
-        Ok(())
-    }
-
-    fn finish(self) -> Result<EncodeOutput, Self::Error> {
-        let rows = self.rows.as_ref().ok_or_else(|| {
-            At::<zencodec::CodecError>::from(BitmapError::InvalidData(
-                "finish() without push_rows()".into(),
-            ))
-        })?;
-        if self
-            .declared
-            .as_ref()
-            .is_some_and(|(_, h, _)| *h != rows.height)
-        {
-            return Err(
-                BitmapError::InvalidData("finish: fewer rows than begin declared".into()).into(),
-            );
-        }
-        let stride = rows.width as usize * rows.descriptor.layout().bytes_per_pixel();
-        let pixels = PixelView::new(
-            &rows.data,
-            rows.width,
-            rows.height,
-            stride,
-            &rows.descriptor,
-        )
-        .map_err(|e| At::<zencodec::CodecError>::from(BitmapError::InvalidData(e.to_string())))?;
-        self.encode_slice(pixels)
-    }
-}
-
-/// The BMP layout that stores `desc` directly, and whether it has alpha.
-fn bmp_layout(desc: &PixelFormat) -> Option<(crate::PixelLayout, bool)> {
-    match (desc.layout().sample(), desc.layout().order()) {
-        (SampleType::U8, ChannelOrder::Rgb) => Some((crate::PixelLayout::Rgb8, false)),
-        (SampleType::U8, ChannelOrder::Rgba) => Some((crate::PixelLayout::Rgba8, true)),
-        (SampleType::U8, ChannelOrder::Bgra) => Some((crate::PixelLayout::Bgra8, true)),
-        _ => None,
-    }
-}
-
-impl BmpEncoder {
-    /// The one-shot encode, shared with `finish`.
+    /// The one-shot encode, shared with `BmpRowEncoder::finish_output`.
     fn encode_slice(
         &self,
         pixels: PixelView<'_>,
@@ -352,16 +275,133 @@ impl BmpEncoder {
         }
 
         let bytes = super::contiguous_bytes(&pixels)?;
-        // A well-formed request for a pixel format this encoder does not
-        // support — caller-request-origin, routed via the existing
-        // zencodec::UnsupportedOperation::PixelFormat axis.
         let Some((layout, alpha)) = bmp_layout(desc) else {
             return Err(BitmapError::from(zencodec::UnsupportedOperation::PixelFormat).into());
         };
 
         let encoded = crate::bmp::encode(&bytes, w, h, layout, alpha, stop)
             .map_err(zencodec::CodecError::of)?;
+        super::check_output_total(self.limits.as_ref(), encoded.len() as u64)?;
         Ok(EncodeOutput::new(encoded, ImageFormat::Bmp))
+    }
+}
+
+impl zencodec::encode::Encoder for BmpEncoder {
+    type Error = At<zencodec::CodecError>;
+
+    fn reject(op: zencodec::UnsupportedOperation) -> At<zencodec::CodecError> {
+        BitmapError::from(op).into()
+    }
+
+    fn encode(self, pixels: PixelView<'_>) -> Result<EncodeOutput, Self::Error> {
+        self.encode_slice(pixels)
+    }
+}
+
+// ── BmpRowEncoder ────────────────────────────────────────────────
+
+/// Started row-level BMP encoder (buffers bottom-up frame and emits at finish,
+/// byte-identical to one-shot `encode_bmp` including dead-alpha narrowing).
+pub struct BmpRowEncoder {
+    config: BmpEncoderConfig,
+    limits: Option<ResourceLimits>,
+    pulse: zencodec::SharedPulse,
+    plan: EncodePlan,
+    declared: (u32, u32, PixelFormat),
+    data: Vec<u8>,
+    rows_pushed: u32,
+}
+
+impl BmpRowEncoder {
+    fn effective_limits(&self) -> Option<Limits> {
+        self.limits.as_ref().map(convert_limits).or_else(|| {
+            let l = &self.config.limits;
+            if l.max_pixels.is_some()
+                || l.max_memory_bytes.is_some()
+                || l.max_width.is_some()
+                || l.max_height.is_some()
+            {
+                Some(convert_limits(l))
+            } else {
+                None
+            }
+        })
+    }
+}
+
+impl zencodec::encode::RowEncoder for BmpRowEncoder {
+    type Error = At<zencodec::CodecError>;
+
+    fn reject(op: zencodec::UnsupportedOperation) -> At<zencodec::CodecError> {
+        BitmapError::from(op).into()
+    }
+
+    fn plan(&self) -> &EncodePlan {
+        &self.plan
+    }
+
+    fn push_rows(&mut self, rows: PixelView<'_>) -> Result<(), Self::Error> {
+        self.pulse
+            .check()
+            .map_err(|r| At::<zencodec::CodecError>::from(BitmapError::from(r)))?;
+        let (decl_w, decl_h, ref decl_fmt) = self.declared;
+        if rows.width() != decl_w || rows.format() != decl_fmt {
+            return Err(
+                BitmapError::InvalidData("push_rows: rows differ from declaration".into()).into(),
+            );
+        }
+        let height = self.rows_pushed.checked_add(rows.height()).ok_or_else(|| {
+            At::<zencodec::CodecError>::from(BitmapError::InvalidData("too many rows".into()))
+        })?;
+        if height > decl_h {
+            return Err(
+                BitmapError::InvalidData("push_rows: more rows than declared".into()).into(),
+            );
+        }
+        if let Some(limits) = self.effective_limits() {
+            limits
+                .check(decl_w, height)
+                .map_err(zencodec::CodecError::of)?;
+        }
+        let row_bytes = decl_w as usize * decl_fmt.layout().bytes_per_pixel();
+        self.data
+            .try_reserve(row_bytes * rows.height() as usize)
+            .map_err(|_| {
+                At::<zencodec::CodecError>::from(BitmapError::OutOfMemory("BMP rows".into()))
+            })?;
+        for y in 0..rows.height() {
+            self.data.extend_from_slice(&rows.row(y)[..row_bytes]);
+        }
+        self.rows_pushed = height;
+        Ok(())
+    }
+
+    fn finish_output(self) -> Result<OutputFinish<EncodeOutput>, Self::Error> {
+        let (decl_w, decl_h, decl_fmt) = self.declared;
+        if self.rows_pushed != decl_h {
+            return Err(BitmapError::InvalidData("finish: fewer rows than declared".into()).into());
+        }
+        let stride = decl_w as usize * decl_fmt.layout().bytes_per_pixel();
+        let pixels =
+            PixelView::new(&self.data, decl_w, decl_h, stride, &decl_fmt).map_err(|e| {
+                At::<zencodec::CodecError>::from(BitmapError::InvalidData(e.to_string()))
+            })?;
+        let enc = BmpEncoder {
+            config: self.config,
+            limits: self.limits,
+            pulse: self.pulse,
+        };
+        Ok(OutputFinish::forward(enc.encode_slice(pixels)?))
+    }
+}
+
+/// The BMP layout that stores `desc` directly, and whether it has alpha.
+fn bmp_layout(desc: &PixelFormat) -> Option<(crate::PixelLayout, bool)> {
+    match (desc.layout().sample(), desc.layout().order()) {
+        (SampleType::U8, ChannelOrder::Rgb) => Some((crate::PixelLayout::Rgb8, false)),
+        (SampleType::U8, ChannelOrder::Rgba) => Some((crate::PixelLayout::Rgba8, true)),
+        (SampleType::U8, ChannelOrder::Bgra) => Some((crate::PixelLayout::Bgra8, true)),
+        _ => None,
     }
 }
 
@@ -407,9 +447,6 @@ impl zencodec::decode::DecoderConfig for BmpDecoderConfig {
         image: &zencodec::estimate::ImageCharacteristics,
         compute: &zencodec::estimate::ComputeEnvironment,
     ) -> zencodec::estimate::ResourceEstimate {
-        // BMP working set ≈ output buffer + one scanline + ≤256-entry palette
-        // (serial; RLE expands into a second output-sized buffer but the
-        // bomb-ratio guard keeps it bounded).
         super::trivial_decode_resources(image, compute)
     }
 
@@ -433,17 +470,35 @@ pub struct BmpDecodeJob {
     limits: Option<Limits>,
     pulse: zencodec::SharedPulse,
     max_input_bytes: Option<u64>,
-    /// Allocation-fallibility preference from
-    /// [`ResourceLimits::prefer_fallible_allocations`].
     alloc_pref: AllocPref,
     policy: Option<DecodePolicy>,
+}
+
+impl BmpDecodeJob {
+    fn into_strip_decoder(self) -> super::strips::StripDecoder<BmpStrips> {
+        let limits = self.limits.clone().or_else(|| self.config.limits.clone());
+        let permissiveness = policy_to_bmp_permissiveness(self.policy.as_ref());
+        let (pulse, max_input_bytes, alloc_pref) =
+            (self.pulse.clone(), self.max_input_bytes, self.alloc_pref);
+        super::strips::StripDecoder::new(
+            BmpStrips {
+                limits,
+                permissiveness,
+                alloc_pref,
+                plan: None,
+                job: Some(self),
+            },
+            pulse,
+            max_input_bytes,
+        )
+    }
 }
 
 impl<'a> zencodec::decode::DecodeJob<'a> for BmpDecodeJob {
     type Error = At<zencodec::CodecError>;
     type Dec = BmpDecoder<'a>;
-    type StreamDec = zencodec::Unsupported<At<zencodec::CodecError>>;
-    type AnimationFrameDec = zencodec::Unsupported<At<zencodec::CodecError>>;
+    type StreamDec = zencodec::decode::Unsupported<At<zencodec::CodecError>>;
+    type AnimationFrameDec = zencodec::decode::Unsupported<At<zencodec::CodecError>>;
 
     fn with_pulse(mut self, pulse: zencodec::SharedPulse) -> Self {
         self.pulse = pulse;
@@ -481,36 +536,12 @@ impl<'a> zencodec::decode::DecodeJob<'a> for BmpDecodeJob {
     }
 
     fn probe(&self, data: &[u8]) -> Result<ImageInfo, Self::Error> {
-        // Metadata only — do not reject on the pixel-count cap.
         let header = crate::bmp::decode::parse_bmp_header(data, u64::MAX)
             .map_err(zencodec::CodecError::of)?;
-        let has_alpha = header.has_alpha;
-        let channel_count: u8 = match header.layout {
-            crate::PixelLayout::Gray8 => 1,
-            crate::PixelLayout::Rgb8 => 3,
-            crate::PixelLayout::Rgba8 | crate::PixelLayout::Bgra8 => 4,
-            crate::PixelLayout::Rgba16 if has_alpha => 4,
-            _ => 3, // BMP decoded output is at least RGB
-        };
-        let mut info = ImageInfo::new(header.width, header.height, ImageFormat::Bmp)
-            .with_alpha(has_alpha)
-            .with_bit_depth(header.bpp as u8)
-            .with_channel_count(channel_count)
-            .with_cicp(zencodec::Cicp::SRGB)
-            .with_source_encoding_details(BitmapSourceEncoding);
-        // BMP stores resolution as pixels-per-meter
-        if header.x_pels_per_meter > 0 || header.y_pels_per_meter > 0 {
-            info = info.with_resolution(zencodec::Resolution {
-                x: header.x_pels_per_meter as f64,
-                y: header.y_pels_per_meter as f64,
-                unit: zencodec::ResolutionUnit::Meter,
-            });
-        }
-        Ok(info)
+        Ok(bmp_header_to_image_info(&header))
     }
 
     fn output_info(&self, data: &[u8]) -> Result<OutputInfo, Self::Error> {
-        // Metadata only — do not reject on the pixel-count cap.
         let header = crate::bmp::decode::parse_bmp_header(data, u64::MAX)
             .map_err(zencodec::CodecError::of)?;
         let has_alpha = header.has_alpha;
@@ -565,22 +596,24 @@ impl<'a> zencodec::decode::DecodeJob<'a> for BmpDecodeJob {
         })
     }
 
+    fn wrap_sink_error(err: zencodec::decode::SinkError) -> Self::Error {
+        super::wrap_sink_error(err)
+    }
+
     fn push_decoder(
         self,
         data: Cow<'a, [u8]>,
         sink: &mut dyn zencodec::decode::DecodeRowSink,
-        preferred: &[PixelFormat],
+        _preferred: &[PixelFormat],
     ) -> Result<OutputInfo, Self::Error> {
-        zencodec::helpers::copy_decode_to_sink(self, data, sink, preferred, |e| {
-            BitmapError::InvalidData(e.to_string()).into()
-        })
+        super::strips::drive_incremental_to_sink(self.into_strip_decoder(), &data, sink)
     }
 
     fn streaming_decoder(
         self,
         _data: Cow<'a, [u8]>,
         _preferred: &[PixelFormat],
-    ) -> Result<zencodec::Unsupported<At<zencodec::CodecError>>, Self::Error> {
+    ) -> Result<zencodec::decode::Unsupported<At<zencodec::CodecError>>, Self::Error> {
         Err(BitmapError::from(zencodec::UnsupportedOperation::RowLevelDecode).into())
     }
 
@@ -588,7 +621,7 @@ impl<'a> zencodec::decode::DecodeJob<'a> for BmpDecodeJob {
         self,
         _data: Cow<'a, [u8]>,
         _preferred: &[PixelFormat],
-    ) -> Result<zencodec::Unsupported<At<zencodec::CodecError>>, Self::Error> {
+    ) -> Result<zencodec::decode::Unsupported<At<zencodec::CodecError>>, Self::Error> {
         Err(BitmapError::from(zencodec::UnsupportedOperation::AnimationDecode).into())
     }
 
@@ -599,17 +632,108 @@ impl<'a> zencodec::decode::DecodeJob<'a> for BmpDecodeJob {
         alloc::boxed::Box<zencodec::decode::DynIncrementalDecoder>,
         zencodec::decode::BoxedError,
     > {
-        // Rows are not decodable before the whole file is here (bottom-up
-        // and RLE bodies): report the header early, decode at the end with
-        // this job's own one-shot path.
-        let (pulse, max_input_bytes) = (self.pulse.clone(), self.max_input_bytes);
         Ok(zencodec::decode::erase_incremental(
-            super::strips::StripDecoder::new(
-                super::strips::WholeFile::new(self, ImageFormat::Bmp),
-                pulse,
-                max_input_bytes,
-            ),
+            self.into_strip_decoder(),
         ))
+    }
+}
+
+// ── Incremental BMP strip decoder ────────────────────────────────
+
+/// BMP on the strip decoder: uncompressed top-down and bottom-up BMPs (1, 2, 4,
+/// 8, 16, 24, 32bpp, palette, grayscale, bitfields, Rgba16) stream directly
+/// into the sink buffer with zero per-strip allocations; RLE4/RLE8, Permissive,
+/// and truncated zero-padding files fall back honestly to whole-file decode.
+struct BmpStrips {
+    limits: Option<Limits>,
+    permissiveness: crate::bmp::BmpPermissiveness,
+    alloc_pref: AllocPref,
+    plan: Option<crate::bmp::decode::BmpStripPlan>,
+    job: Option<BmpDecodeJob>,
+}
+
+impl super::strips::StripFormat for BmpStrips {
+    fn geometry(
+        &mut self,
+        prefix: &[u8],
+        at_end: bool,
+        total_len: Option<u64>,
+    ) -> crate::Result<Option<super::strips::Geometry>> {
+        use super::strips::{Body, Geometry};
+        let plan = match crate::bmp::decode::parse_header_for_strips(
+            prefix,
+            at_end,
+            total_len,
+            self.permissiveness,
+            self.limits.as_ref(),
+            self.alloc_pref,
+        ) {
+            Ok(Some(p)) => p,
+            Ok(None) => return Ok(None),
+            Err(e) if !at_end && matches!(e.error(), BitmapError::UnexpectedEof) => {
+                return Ok(None);
+            }
+            Err(_) if self.permissiveness == crate::bmp::BmpPermissiveness::Permissive => {
+                // Permissive mode: defer to one-shot decoder on malformed/short headers.
+                return Ok(Some(Geometry {
+                    width: 0,
+                    height: 0,
+                    layout: crate::PixelLayout::Rgba8,
+                    info: ImageInfo::new(0, 0, ImageFormat::Bmp),
+                    body: Body::Whole,
+                }));
+            }
+            Err(e) => return Err(e),
+        };
+
+        let info = bmp_header_to_image_info(&plan.header);
+        let width = plan.header.width;
+        let height = plan.header.height;
+        let layout = plan.header.layout;
+        let body = if plan.can_stream_rows {
+            Body::Rows {
+                data_offset: plan.data_offset as u64,
+                row_bytes: plan.in_stride,
+                bottom_up: plan.bottom_up,
+                borrowed_passthrough: false,
+            }
+        } else {
+            Body::Whole
+        };
+        if plan.can_stream_rows {
+            self.plan = Some(plan);
+        }
+        Ok(Some(Geometry {
+            width,
+            height,
+            layout,
+            info,
+            body,
+        }))
+    }
+
+    fn decode_rows_into(
+        &mut self,
+        src: &[u8],
+        n: u32,
+        dst: &mut zenpixels::PixelViewMut<'_>,
+        stop: &dyn Stop,
+    ) -> crate::Result<usize> {
+        let plan = self.plan.as_mut().expect("geometry first");
+        plan.decode_strip_into(src, n, dst, stop)?;
+        Ok(src.len())
+    }
+
+    fn decode_whole(
+        &mut self,
+        file: &[u8],
+        _stop: &dyn Stop,
+    ) -> Result<DecodeOutput, At<zencodec::CodecError>> {
+        use zencodec::decode::{Decode as _, DecodeJob as _};
+        let job = self.job.take().ok_or_else(|| {
+            At::<zencodec::CodecError>::from(BitmapError::InvalidData("decoded twice".into()))
+        })?;
+        job.decoder(Cow::Borrowed(file), &[])?.decode()
     }
 }
 
@@ -631,13 +755,38 @@ impl BmpDecoder<'_> {
     }
 }
 
+fn bmp_header_to_image_info(header: &crate::bmp::decode::BmpHeader) -> ImageInfo {
+    let has_alpha = header.has_alpha;
+    let channel_count: u8 = match header.layout {
+        crate::PixelLayout::Gray8 => 1,
+        crate::PixelLayout::Rgb8 => 3,
+        crate::PixelLayout::Rgba8 | crate::PixelLayout::Bgra8 => 4,
+        crate::PixelLayout::Rgba16 if has_alpha => 4,
+        _ => 3,
+    };
+    let mut info = ImageInfo::new(header.width, header.height, ImageFormat::Bmp)
+        .with_alpha(has_alpha)
+        .with_bit_depth(header.bpp as u8)
+        .with_channel_count(channel_count)
+        .with_cicp(zencodec::Cicp::SRGB)
+        .with_source_encoding_details(BitmapSourceEncoding);
+    if header.x_pels_per_meter > 0 || header.y_pels_per_meter > 0 {
+        info = info.with_resolution(zencodec::Resolution {
+            x: header.x_pels_per_meter as f64,
+            y: header.y_pels_per_meter as f64,
+            unit: zencodec::ResolutionUnit::Meter,
+        });
+    }
+    info
+}
+
 impl zencodec::decode::Decode for BmpDecoder<'_> {
     type Error = At<zencodec::CodecError>;
 
     fn decode(self) -> Result<DecodeOutput, Self::Error> {
         let limits = self.effective_limits();
         let stop: &dyn Stop = &self.pulse;
-        let decoded = crate::bmp::decode_with_permissiveness_and_alloc_pref(
+        let (decoded, header) = crate::bmp::decode_with_header_and_alloc_pref(
             &self.data,
             limits,
             self.permissiveness,
@@ -645,15 +794,14 @@ impl zencodec::decode::Decode for BmpDecoder<'_> {
             stop,
         )
         .map_err(zencodec::CodecError::of)?;
-        decode_output_from_internal(&decoded, ImageFormat::Bmp).map_err(zencodec::CodecError::of)
+        let info = bmp_header_to_image_info(&header);
+        let descriptor = layout_to_pixel_format(decoded.layout);
+        decode_output_with_info_and_descriptor(&decoded, info, descriptor)
+            .map_err(zencodec::CodecError::of)
     }
 }
 
 /// Map [`DecodePolicy`] to [`BmpPermissiveness`].
-///
-/// - `strict == Some(true)` → `Strict`
-/// - `allow_truncated == Some(true)` → `Permissive`
-/// - otherwise (or no policy) → `Standard`
 fn policy_to_bmp_permissiveness(policy: Option<&DecodePolicy>) -> crate::bmp::BmpPermissiveness {
     use crate::bmp::BmpPermissiveness;
     let Some(p) = policy else {

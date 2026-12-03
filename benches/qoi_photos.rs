@@ -20,7 +20,7 @@ use enough::Unstoppable;
 use zenbench::prelude::*;
 use zenbitmaps::{PixelLayout, QoiDecoderConfig, QoiEncoderConfig};
 use zencodec::decode::{DecodeJob, DecoderConfig};
-use zencodec::encode::{EncodeJob, Encoder, EncoderConfig};
+use zencodec::encode::{EncodeDeclaration, EncodeJob, Encoder, EncoderConfig, RowEncoder};
 use zencodec_io::{CollectSink, EncoderSink, drive_from_slice, pump_read_to_sink};
 use zenpixels::{PixelFormat, PixelView, formats};
 
@@ -60,7 +60,7 @@ fn load_png(path: &PathBuf) -> (u32, u32, usize, Vec<u8>) {
         .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     let ps = out.pixels();
     let d = ps.format();
-    let channels = d.layout.bytes_per_pixel();
+    let channels = d.layout().bytes_per_pixel();
     assert!(
         channels == 3 || channels == 4,
         "{}: expected 8-bit RGB or RGBA, got {d:?}",
@@ -140,7 +140,8 @@ fn decode_pumped(p: &Photo) -> CollectSink {
 
 fn encode_streaming(p: &Photo, strip: u32) -> Vec<u8> {
     let stride = p.width as usize * p.channels;
-    let mut enc = QoiEncoderConfig::new().job().encoder().unwrap();
+    let decl = EncodeDeclaration::new(p.width, p.height, desc(p.channels).clone());
+    let mut enc = QoiEncoderConfig::new().job().row_encoder(&decl).unwrap();
     let mut y = 0;
     while y < p.height {
         let rows = (p.height - y).min(strip);
@@ -164,8 +165,7 @@ fn transcode_streaming(p: &Photo, chunk: usize) -> Vec<u8> {
         .job()
         .dyn_incremental_decoder(&[])
         .unwrap();
-    let enc = QoiEncoderConfig::new().job().encoder().unwrap();
-    let mut sink = EncoderSink::new(enc);
+    let mut sink = EncoderSink::new(QoiEncoderConfig::new().job());
     drive_from_slice(&mut *dec, &p.qoi, &mut sink, None, chunk).unwrap();
     sink.finish().unwrap().into_vec()
 }

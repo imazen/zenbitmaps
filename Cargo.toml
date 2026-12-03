@@ -20,14 +20,14 @@ include = [
 [dependencies]
 bytemuck = { version = "1.25.2", default-features = false, features = ["extern_crate_alloc"] }
 # Core (always available)
-enough = "0.4.4"
+enough = "0.4.5"
 imgref = { version = "1.12.3", default-features = false, optional = true }
 rgb = { version = "0.8.53", default-features = false, features = ["as-bytes"], optional = true }
 thiserror = { version = "2.0.21", default-features = false }
 whereat = { version = "0.1.5", default-features = false }
 # The zenpixels 0.5 / zencodec 0.3 family; [patch.crates-io] below resolves
 # unpublished commits so only one copy of each crate resolves in Cargo.lock.
-zencodec = { version = ">=0.3.0, <0.5.0", optional = true }
+zencodec = { version = ">=0.2.0, <0.3.0", optional = true }
 # zennode is not yet published; uncomment when it's on crates.io
 # zennode = { path = "../zennode/zennode", default-features = false, features = ["derive"], optional = true }
 zenpixels = { version = ">=0.5.0, <0.6.0", default-features = false, features = ["imgref"], optional = true }
@@ -36,19 +36,18 @@ zenpixels = { version = ">=0.5.0, <0.6.0", default-features = false, features = 
 # than for any entropy-coded codec.
 zenpixels-convert = { version = ">=0.5.0, <0.6.0", default-features = false, optional = true }
 # SIMD acceleration
-archmage = { version = ">=0.9.29, <0.10.0", default-features = false, optional = true }
+archmage = { version = "0.9.33", default-features = false, optional = true }
 garb = { version = "0.2.9", default-features = false, optional = true }
 
 [dev-dependencies]
-archmage = { version = ">=0.9.29, <0.10.0", features = ["std", "testable_dispatch"] }
+archmage = { version = "0.9.33", features = ["std", "testable_dispatch"] }
 zenutils-fuzz = "0.1.0"
-zenbench = "0.1.10"
+zenbench = "0.1.11"
 # zencodec conformance harness. Provides check_decode_truncation_series,
 # incremental/streaming honesty checks, and policy/inventory checks.
-zencodec-testkit = ">=0.3.0, <0.5.0"
-# Drivers for the incremental (sans-I/O) path (benches + tests); unpublished,
-# so it comes from the zencodec repo at the same commit the patch below pins.
-zencodec-io = { git = "https://github.com/imazen/zencodec", rev = "969ddd62f4defd2e80685e3c3cab8794c318f3be", features = ["std"] }
+zencodec-testkit = ">=0.2.0, <0.3.0"
+# Drivers for the incremental (sans-I/O) path (benches + tests).
+zencodec-io = { version = "0.1.0", features = ["std"] }
 # Real-photo benchmark inputs (benches/qoi_photos.rs): decode the corpus
 # PNGs and resample them to each benchmarked size with our own crates.
 zenpng = ">=0.2.0, <0.4.0"
@@ -116,16 +115,15 @@ name = "swizzle"
 harness = false
 required-features = ["simd"]
 
-# Stage D zenpixels 0.5 + zencodec 0.3 / zenmeta 0.2 pins.
-# Swap for published versions when released.
+# zencodec 0.2.0 + zenpixels 0.5.0 cohort pins (swap for published versions when released).
 [patch.crates-io]
 zenflate = { git = "https://github.com/imazen/zenflate", rev = "7270e38faca9cdbae793938fa229d40ac4fe4c39" }
-zencodec = { git = "https://github.com/imazen/zencodec", rev = "969ddd62f4defd2e80685e3c3cab8794c318f3be" }
-zencodec-io = { git = "https://github.com/imazen/zencodec", rev = "969ddd62f4defd2e80685e3c3cab8794c318f3be" }
-zencodec-testkit = { git = "https://github.com/imazen/zencodec", rev = "969ddd62f4defd2e80685e3c3cab8794c318f3be" }
-zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "2e5a1735f60dec2888ed07db29be936cdf9bf9db" }
-zenpixels-convert = { git = "https://github.com/imazen/zenpixels", rev = "2e5a1735f60dec2888ed07db29be936cdf9bf9db" }
+zencodec = { git = "https://github.com/imazen/zencodec", rev = "41b7999542b8f3cbb34e0230139ae4c59e237e0c" }
+zencodec-io = { git = "https://github.com/imazen/zencodec", rev = "41b7999542b8f3cbb34e0230139ae4c59e237e0c" }
+zenmeta = { git = "https://github.com/imazen/zencodec", rev = "41b7999542b8f3cbb34e0230139ae4c59e237e0c" }
+zencodec-testkit = { git = "https://github.com/imazen/zencodec", rev = "41b7999542b8f3cbb34e0230139ae4c59e237e0c" }
+zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "08f3753ff9a776c84a38269a6b750316946c6d14" }
+zenpixels-convert = { git = "https://github.com/imazen/zenpixels", rev = "08f3753ff9a776c84a38269a6b750316946c6d14" }
 garb = { git = "https://github.com/imazen/garb", rev = "457ff8b9153e9d675a39dc098052b2ffeb6206fa" }
-linear-srgb = { git = "https://github.com/imazen/linear-srgb", rev = "ae83f19426737635fee3dd16f228681019f52585" }
-zenpng = { git = "https://github.com/imazen/zenpng", rev = "d00977dd5d3cfe275dee3656404229972783e99d" }
-zenresize = { git = "https://github.com/imazen/zenresize", rev = "13dd36ad56348f72a00d966cec98428cc4b27854" }
+zenpng = { git = "https://github.com/imazen/zenpng", rev = "e8211bbee2abb87b90761725fdbb2884012a4ad8" }
+zenresize = { git = "https://github.com/imazen/zenresize", rev = "2186dfeef3d56b49e3ec2f9e686c09def482e935" }

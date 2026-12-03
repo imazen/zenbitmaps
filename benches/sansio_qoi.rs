@@ -17,7 +17,7 @@ use enough::Unstoppable;
 use zenbench::prelude::*;
 use zenbitmaps::{PixelLayout, QoiDecoderConfig, QoiEncoderConfig};
 use zencodec::decode::{DecodeJob, DecoderConfig};
-use zencodec::encode::{EncodeJob, Encoder, EncoderConfig};
+use zencodec::encode::{EncodeDeclaration, EncodeJob, Encoder, EncoderConfig, RowEncoder};
 use zencodec_io::{CollectSink, EncoderSink, drive_from_slice, pump_read_to_sink};
 use zenpixels::{PixelView, formats};
 
@@ -77,7 +77,8 @@ fn decode_pumped(data: &[u8], buffer: usize) -> CollectSink {
 
 fn encode_streaming(pixels: &[u8], side: u32, strip: u32) -> Vec<u8> {
     let stride = side as usize * 4;
-    let mut enc = QoiEncoderConfig::new().job().encoder().unwrap();
+    let decl = EncodeDeclaration::new(side, side, zenpixels::PixelFormat::RGBA8_SRGB);
+    let mut enc = QoiEncoderConfig::new().job().row_encoder(&decl).unwrap();
     let mut y = 0;
     while y < side {
         let rows = (side - y).min(strip);
@@ -101,8 +102,7 @@ fn transcode_streaming(data: &[u8], chunk: usize) -> Vec<u8> {
         .job()
         .dyn_incremental_decoder(&[])
         .unwrap();
-    let enc = QoiEncoderConfig::new().job().encoder().unwrap();
-    let mut sink = EncoderSink::new(enc);
+    let mut sink = EncoderSink::new(QoiEncoderConfig::new().job());
     drive_from_slice(&mut *dec, data, &mut sink, None, chunk).unwrap();
     sink.finish().unwrap().into_vec()
 }

@@ -28,6 +28,7 @@ fn inv_of<C: DecoderConfig>(cfg: C, data: &[u8]) -> Inventory {
     check(cfg.job().inventory(data).unwrap())
 }
 
+#[allow(deprecated)] // Intentional legacy adapter control.
 fn bmp_inv(data: &[u8], policy: Option<DecodePolicy>) -> Inventory {
     let job = BmpDecoderConfig::new().job();
     let job = match policy {
@@ -37,6 +38,7 @@ fn bmp_inv(data: &[u8], policy: Option<DecodePolicy>) -> Inventory {
     check(job.inventory(data).unwrap())
 }
 
+#[allow(deprecated)] // Intentional legacy adapter control.
 fn decode_with<C: DecoderConfig>(
     cfg: C,
     policy: Option<DecodePolicy>,
@@ -225,31 +227,47 @@ fn strict_image_size_is_structure_only_for_uncompressed_rgb() {
     assert!(decode_with(BmpDecoderConfig::new(), strict, &m).is_err());
 }
 
-// ── F4: metadata only probe() reports ────────────────────────────────
+// ── F4: metadata carried by both probe() and decode() ──────────────────
 
 #[test]
 fn probe_only_metadata_says_so() {
+    use zencodec::inventory::MetadataKind;
+
     let mut v = bmp_head(40, 1, 1, 24, 0, 0, 54);
     v[38..42].copy_from_slice(&le32(2835));
     v.extend_from_slice(&[1, 2, 3, 0]);
     let inv = bmp_inv(&v, None);
-    assert!(
-        named(&inv, "resolution")
-            .detail()
-            .unwrap()
-            .contains("probe() only")
+    let res = named(&inv, "resolution");
+    assert_eq!(
+        res.disposition(),
+        Disposition::Metadata(MetadataKind::Resolution)
     );
+    assert!(res.detail().unwrap().contains("decode()"));
+    let bmp_probe = BmpDecoderConfig::new().job().probe(&v).unwrap();
+    let bmp_dec = BmpDecoderConfig::new()
+        .job()
+        .decoder(Cow::Borrowed(&v), &[])
+        .unwrap()
+        .decode()
+        .unwrap();
+    assert_eq!(bmp_dec.info().resolution, bmp_probe.resolution);
+
     let mut q = b"qoif".to_vec();
     q.extend_from_slice(&1u32.to_be_bytes());
     q.extend_from_slice(&1u32.to_be_bytes());
     q.extend_from_slice(&[3, 1, 0xFE, 1, 2, 3, 0, 0, 0, 0, 0, 0, 0, 1]);
     let inv = inv_of(QoiDecoderConfig::new(), &q);
-    assert!(
-        named(&inv, "colorspace")
-            .detail()
-            .unwrap()
-            .contains("probe() only")
-    );
+    let cs = named(&inv, "colorspace");
+    assert_eq!(cs.disposition(), Disposition::Metadata(MetadataKind::Cicp));
+    assert!(cs.detail().unwrap().contains("decode()"));
+    let qoi_probe = QoiDecoderConfig::new().job().probe(&q).unwrap();
+    let qoi_dec = QoiDecoderConfig::new()
+        .job()
+        .decoder(Cow::Borrowed(&q), &[])
+        .unwrap()
+        .decode()
+        .unwrap();
+    assert_eq!(qoi_dec.info().source_color, qoi_probe.source_color);
 }
 
 // ── F5: files the decoder rejects ────────────────────────────────────
@@ -350,8 +368,8 @@ fn input_limits_return_typed_errors_before_inventory() {
         );
         assert_eq!(
             error.error().category(),
-            zencodec::ErrorCategory::Resource(zencodec::ResourceError::Limits(
-                zencodec::LimitKind::InputSize
+            zencodec::ErrorCategory::Resource(zencodec::errors::ResourceError::Limits(
+                zencodec::errors::LimitKind::InputSize
             ))
         );
     }
