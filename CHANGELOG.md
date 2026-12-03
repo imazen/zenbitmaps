@@ -1,5 +1,7 @@
 # Changelog
 
+[![commits since latest release](https://img.shields.io/github/commits-since/imazen/zenbitmaps/latest?style=flat-square)](https://github.com/imazen/zenbitmaps/releases)
+
 All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
