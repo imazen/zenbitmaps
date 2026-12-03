@@ -52,9 +52,9 @@ fn encode_oneshot(pixels: &[u8], w: u32, h: u32, channels: usize) -> Vec<u8> {
 
 fn desc(channels: usize) -> PixelDescriptor {
     if channels == 4 {
-        PixelDescriptor::RGBA8
+        PixelDescriptor::RGBA8_SRGB
     } else {
-        PixelDescriptor::RGB8
+        PixelDescriptor::RGB8_SRGB
     }
 }
 
