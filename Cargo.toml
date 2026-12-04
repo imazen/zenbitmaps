@@ -42,7 +42,7 @@ garb = { version = "0.2.9", default-features = false, optional = true }
 [dev-dependencies]
 archmage = { version = "0.9.33", features = ["std", "testable_dispatch"] }
 zenutils-fuzz = "0.1.0"
-zenbench = "0.1.11"
+zenbench = "0.1.12"
 # zencodec conformance harness. Provides check_decode_truncation_series,
 # incremental/streaming honesty checks, and policy/inventory checks.
 zencodec-testkit = ">=0.2.0, <0.3.0"
