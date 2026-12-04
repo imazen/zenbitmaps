@@ -105,7 +105,7 @@ pub enum BitmapError {
 
     /// Unsupported codec operation.
     #[cfg(feature = "zencodec")]
-    #[error(transparent)]
+    #[error("{0}")]
     UnsupportedOperation(#[from] zencodec::UnsupportedOperation),
 }
 

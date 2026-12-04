@@ -107,6 +107,7 @@ impl zencodec::encode::EncoderConfig for QoiEncoderConfig {
             config: self,
             limits: None,
             pulse: zencodec::SharedPulse::default(),
+            policy: None,
         }
     }
 }
@@ -118,6 +119,7 @@ pub struct QoiEncodeJob {
     config: QoiEncoderConfig,
     limits: Option<ResourceLimits>,
     pulse: zencodec::SharedPulse,
+    policy: Option<zencodec::encode::EncodePolicy>,
 }
 
 fn qoi_channels(desc: &PixelFormat) -> Result<(usize, bool), At<zencodec::CodecError>> {
@@ -150,6 +152,11 @@ impl QoiEncodeJob {
     fn build_plan(&self, decl: &EncodeDeclaration) -> Result<EncodePlan, At<zencodec::CodecError>> {
         let limits = self.effective_limits();
         super::validate_encode_declaration(decl, limits.as_ref(), &self.pulse)?;
+        super::validate_carrier_free_encode_color(
+            &decl.pixel_format,
+            self.policy,
+            &QOI_ENCODE_CAPS,
+        )?;
         let _ = qoi_channels(&decl.pixel_format)?;
         let plan = EncodePlan::rows(OutputTiming::streaming(0))
             .with_retention(InputRetention::bounded_strip(0));
@@ -175,6 +182,21 @@ impl zencodec::encode::EncodeJob for QoiEncodeJob {
         self
     }
 
+    fn try_set_policy(
+        &mut self,
+        policy: zencodec::encode::EncodePolicy,
+    ) -> Result<(), zencodec::UnsupportedOperation> {
+        super::admit_carrier_free_encode_policy(&mut self.policy, policy)
+    }
+
+    fn try_set_metadata_policy(
+        &mut self,
+        meta: Metadata,
+        policy: zencodec::MetadataPolicy,
+    ) -> Result<(), zencodec::encode::BoxedError> {
+        super::admit_carrier_free_metadata_policy(meta, policy)
+    }
+
     fn with_limits(mut self, limits: ResourceLimits) -> Self {
         self.limits = Some(limits);
         self
@@ -197,6 +219,7 @@ impl zencodec::encode::EncodeJob for QoiEncodeJob {
             config: self.config,
             limits: self.limits,
             pulse: self.pulse,
+            policy: self.policy,
         })
     }
 
@@ -257,6 +280,7 @@ pub struct QoiEncoder {
     config: QoiEncoderConfig,
     limits: Option<ResourceLimits>,
     pulse: zencodec::SharedPulse,
+    policy: Option<zencodec::encode::EncodePolicy>,
 }
 
 impl QoiEncoder {
@@ -276,6 +300,7 @@ impl QoiEncoder {
     }
 
     fn encode_inner(self, pixels: PixelView<'_>) -> Result<EncodeOutput, At<zencodec::CodecError>> {
+        super::validate_carrier_free_encode_color(pixels.format(), self.policy, &QOI_ENCODE_CAPS)?;
         // Bit-exact load-bearing narrowing (dead alpha / chroma-free /
         // replicated-low-bits) before format mapping — see
         // `super::reduce_for_raw_encode`. QOI has no grayscale layout, so

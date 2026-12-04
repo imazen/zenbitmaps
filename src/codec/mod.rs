@@ -563,6 +563,127 @@ pub(crate) fn validate_encode_declaration(
     Ok(())
 }
 
+/// Checked encode-policy admission for carrier-free sRGB bitmap encoders
+/// (formats with no ICC or CICP writers).
+///
+/// Admits [`EncodePolicy::none`](zencodec::encode::EncodePolicy::none) and any
+/// [`ColorEmitPolicy`](zencodec::ColorEmitPolicy), rejecting `strict` and any
+/// future `#[non_exhaustive]` field atomically without mutating `slot`.
+#[cfg(any(feature = "bmp", feature = "qoi"))]
+pub(crate) fn admit_carrier_free_encode_policy(
+    slot: &mut Option<zencodec::encode::EncodePolicy>,
+    policy: zencodec::encode::EncodePolicy,
+) -> Result<(), zencodec::UnsupportedOperation> {
+    use zencodec::encode::EncodePolicy;
+    if policy == EncodePolicy::none() {
+        *slot = None;
+        return Ok(());
+    }
+    let mut admitted = EncodePolicy::none();
+    admitted.color = policy.color;
+    // Reject `strict` or any field added by a future zencodec version atomically.
+    if admitted != policy {
+        return Err(zencodec::UnsupportedOperation::EncodePolicy);
+    }
+    *slot = Some(policy);
+    Ok(())
+}
+
+/// Validate output color representability under a checked `EncodePolicy` for
+/// carrier-free sRGB bitmap encoders.
+///
+/// Unchecked encodes (`policy == None`) are left untouched; checked encodes
+/// delegate to [`zencodec::color::resolve_color_emit`] so non-sRGB pixel
+/// formats fail loudly before output.
+#[cfg(any(feature = "bmp", feature = "qoi"))]
+pub(crate) fn validate_carrier_free_encode_color(
+    format: &PixelFormat,
+    policy: Option<zencodec::encode::EncodePolicy>,
+    caps: &EncodeCapabilities,
+) -> Result<(), whereat::At<zencodec::CodecError>> {
+    let Some(policy) = policy else {
+        return Ok(());
+    };
+    let color_policy = policy.resolve_color(zencodec::ColorEmitPolicy::Balanced);
+    let channels = match format.layout().order() {
+        ChannelOrder::Gray | ChannelOrder::GrayAlpha => 1,
+        _ => 3,
+    };
+    let source = zencodec::SourceColor::default().with_channel_count(channels);
+    zencodec::color::resolve_color_emit(&source, format.color(), caps, color_policy)
+        .map(|_| ())
+        .map_err(|_| {
+            whereat::At::<zencodec::CodecError>::from(BitmapError::from(
+                zencodec::UnsupportedOperation::PixelFormat,
+            ))
+        })
+}
+
+/// Checked metadata-retention admission for carrier-free bitmap encoders
+/// (no EXIF, XMP, ICC, CICP, or HDR metadata writers).
+///
+/// Admits empty metadata under any policy and non-empty records whose every
+/// populated field is discarded by `policy`. Refuses any retained field (or any
+/// unrecognised future `#[non_exhaustive]` field) with
+/// [`UnsupportedOperation::MetadataRetention`](zencodec::UnsupportedOperation::MetadataRetention).
+#[cfg(any(feature = "bmp", feature = "qoi"))]
+pub(crate) fn admit_carrier_free_metadata_policy(
+    meta: Metadata,
+    policy: zencodec::MetadataPolicy,
+) -> Result<(), zencodec::encode::BoxedError> {
+    use zencodec::{IccRetention, Orientation};
+    let refuse = || {
+        let err: whereat::At<zencodec::CodecError> =
+            BitmapError::from(zencodec::UnsupportedOperation::MetadataRetention).into();
+        alloc::boxed::Box::new(err) as zencodec::encode::BoxedError
+    };
+    if meta == Metadata::none() {
+        return Ok(());
+    }
+    // Guard against future #[non_exhaustive] fields on Metadata: clearing every
+    // known field must yield Metadata::none(), otherwise refuse conservatively.
+    let mut residual = meta.clone();
+    residual.icc_profile = None;
+    residual.exif = None;
+    residual.xmp = None;
+    residual.cicp = None;
+    residual.content_light_level = None;
+    residual.mastering_display = None;
+    residual.diffuse_white = None;
+    residual.orientation = Orientation::Identity;
+    if residual != Metadata::none() {
+        return Err(refuse());
+    }
+
+    let fields = policy.fields();
+    let keeps_icc = match fields.icc {
+        IccRetention::Drop => false,
+        IccRetention::KeepNonSrgb => meta
+            .icc_profile
+            .as_deref()
+            .is_some_and(|icc| !zenpixels::icc::IccIdentification::is_common_srgb(icc)),
+        _ => meta.icc_profile.is_some(),
+    };
+    let keeps_orientation =
+        fields.exif.orientation.keeps() && meta.orientation != Orientation::Identity;
+    // QOI (colorspace=0) and BMP always signal sRGB on readback, so Cicp::SRGB
+    // is faithfully retained; any other CICP cannot be represented.
+    let keeps_cicp = fields.cicp.keeps() && meta.cicp.is_some_and(|c| c != zencodec::Cicp::SRGB);
+    let keeps_hdr = fields.hdr.keeps()
+        && (meta.content_light_level.is_some()
+            || meta.mastering_display.is_some()
+            || meta.diffuse_white.is_some());
+    let keeps_xmp = fields.xmp.keeps() && meta.xmp.is_some();
+    // Without an EXIF parser, any EXIF payload under a policy that does not
+    // discard all EXIF categories cannot be proven empty after filtering.
+    let keeps_exif = meta.exif.is_some() && fields.exif != zencodec::exif::ExifPolicy::DISCARD_ALL;
+
+    if keeps_icc || keeps_orientation || keeps_cicp || keeps_hdr || keeps_xmp || keeps_exif {
+        return Err(refuse());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

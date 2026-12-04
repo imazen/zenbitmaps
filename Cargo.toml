@@ -94,6 +94,10 @@ required-features = ["qoi", "zencodec", "std"]
 name = "sansio_bitmaps"
 required-features = ["zencodec", "std"]
 
+[[test]]
+name = "checked_encode_policy"
+required-features = ["bmp", "qoi", "zencodec", "std"]
+
 [[bench]]
 name = "qoi_photos"
 harness = false

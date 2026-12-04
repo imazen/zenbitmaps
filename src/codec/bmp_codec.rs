@@ -110,6 +110,7 @@ impl zencodec::encode::EncoderConfig for BmpEncoderConfig {
             config: self,
             limits: None,
             pulse: zencodec::SharedPulse::default(),
+            policy: None,
         }
     }
 }
@@ -121,6 +122,7 @@ pub struct BmpEncodeJob {
     config: BmpEncoderConfig,
     limits: Option<ResourceLimits>,
     pulse: zencodec::SharedPulse,
+    policy: Option<zencodec::encode::EncodePolicy>,
 }
 
 impl BmpEncodeJob {
@@ -142,6 +144,11 @@ impl BmpEncodeJob {
     fn build_plan(&self, decl: &EncodeDeclaration) -> Result<EncodePlan, At<zencodec::CodecError>> {
         let limits = self.effective_limits();
         super::validate_encode_declaration(decl, limits.as_ref(), &self.pulse)?;
+        super::validate_carrier_free_encode_color(
+            &decl.pixel_format,
+            self.policy,
+            &BMP_ENCODE_CAPS,
+        )?;
         if bmp_layout(&decl.pixel_format).is_none() {
             return Err(BmpEncoder::reject(
                 zencodec::UnsupportedOperation::PixelFormat,
@@ -171,6 +178,21 @@ impl zencodec::encode::EncodeJob for BmpEncodeJob {
         self
     }
 
+    fn try_set_policy(
+        &mut self,
+        policy: zencodec::encode::EncodePolicy,
+    ) -> Result<(), zencodec::UnsupportedOperation> {
+        super::admit_carrier_free_encode_policy(&mut self.policy, policy)
+    }
+
+    fn try_set_metadata_policy(
+        &mut self,
+        meta: Metadata,
+        policy: zencodec::MetadataPolicy,
+    ) -> Result<(), zencodec::encode::BoxedError> {
+        super::admit_carrier_free_metadata_policy(meta, policy)
+    }
+
     fn with_limits(mut self, limits: ResourceLimits) -> Self {
         self.limits = Some(limits);
         self
@@ -193,6 +215,7 @@ impl zencodec::encode::EncodeJob for BmpEncodeJob {
             config: self.config,
             limits: self.limits,
             pulse: self.pulse,
+            policy: self.policy,
         })
     }
 
@@ -202,6 +225,7 @@ impl zencodec::encode::EncodeJob for BmpEncodeJob {
             config: self.config,
             limits: self.limits,
             pulse: self.pulse,
+            policy: self.policy,
             plan,
             declared: (
                 declaration.width,
@@ -225,6 +249,7 @@ pub struct BmpEncoder {
     config: BmpEncoderConfig,
     limits: Option<ResourceLimits>,
     pulse: zencodec::SharedPulse,
+    policy: Option<zencodec::encode::EncodePolicy>,
 }
 
 impl BmpEncoder {
@@ -248,6 +273,7 @@ impl BmpEncoder {
         &self,
         pixels: PixelView<'_>,
     ) -> Result<EncodeOutput, At<zencodec::CodecError>> {
+        super::validate_carrier_free_encode_color(pixels.format(), self.policy, &BMP_ENCODE_CAPS)?;
         // Bit-exact load-bearing narrowing (dead alpha / chroma-free /
         // replicated-low-bits) before format mapping — see
         // `super::reduce_for_raw_encode`. BMP encodes only 24-bit RGB and
@@ -306,6 +332,7 @@ pub struct BmpRowEncoder {
     config: BmpEncoderConfig,
     limits: Option<ResourceLimits>,
     pulse: zencodec::SharedPulse,
+    policy: Option<zencodec::encode::EncodePolicy>,
     plan: EncodePlan,
     declared: (u32, u32, PixelFormat),
     data: Vec<u8>,
@@ -390,6 +417,7 @@ impl zencodec::encode::RowEncoder for BmpRowEncoder {
             config: self.config,
             limits: self.limits,
             pulse: self.pulse,
+            policy: self.policy,
         };
         Ok(OutputFinish::forward(enc.encode_slice(pixels)?))
     }
