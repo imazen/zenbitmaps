@@ -1314,7 +1314,7 @@ dependencies = [
 [[package]]
 name = "zenpng"
 version = "0.2.0"
-source = "git+https://github.com/imazen/zenpng?rev=2b96808828eb75547caa0c5e3f45169222c36226#2b96808828eb75547caa0c5e3f45169222c36226"
+source = "git+https://github.com/imazen/zenpng?rev=42c1ab0935834f26c9d90cc262f7ad6529557a16#42c1ab0935834f26c9d90cc262f7ad6529557a16"
 dependencies = [
  "almost-enough",
  "archmage",
