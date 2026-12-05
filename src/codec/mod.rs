@@ -103,6 +103,7 @@ pub(crate) fn trivial_decode_resources(
 // Per-format codec modules
 // ══════════════════════════════════════════════════════════════════════
 
+mod operating_point;
 mod row_stream;
 mod strips;
 

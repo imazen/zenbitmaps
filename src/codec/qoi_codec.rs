@@ -50,6 +50,7 @@ static QOI_DECODE_FORMATS: &[PixelFormat] = &[PixelFormat::RGB8_SRGB, PixelForma
 #[derive(Clone, Debug)]
 pub struct QoiEncoderConfig {
     limits: ResourceLimits,
+    decode_complexity: Option<zencodec::encode::DecodeComplexity>,
 }
 
 impl Default for QoiEncoderConfig {
@@ -63,6 +64,7 @@ impl QoiEncoderConfig {
     pub fn new() -> Self {
         Self {
             limits: ResourceLimits::none(),
+            decode_complexity: None,
         }
     }
 }
@@ -90,6 +92,8 @@ impl zencodec::encode::EncoderConfig for QoiEncoderConfig {
     fn resolved_target_fidelity(&self) -> Option<Fidelity> {
         Some(Fidelity::Lossless)
     }
+
+    super::operating_point::fixed_bitmap_operating_point!(b"qoi:std ", "Standard QOI", 0.3);
 
     fn estimate_encode_resources(
         &self,
