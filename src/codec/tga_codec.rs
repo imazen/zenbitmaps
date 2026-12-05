@@ -267,10 +267,19 @@ impl zencodec::encode::Encoder for TgaEncoder {
 
     fn encode(self, pixels: PixelView<'_>) -> Result<EncodeOutput, Self::Error> {
         let reduced = super::reduce_for_raw_encode(&pixels, |_| true);
-        let pixels = match &reduced {
-            Some(buf) => buf.as_view(),
-            None => pixels,
-        };
+        match reduced {
+            Some(buf) => self.encode_native_pixels(buf.as_view()),
+            None => self.encode_native_pixels(pixels),
+        }
+    }
+}
+
+impl TgaEncoder {
+    // Keep the temporary compacted raster's borrow separate from the caller's.
+    fn encode_native_pixels(
+        self,
+        pixels: PixelView<'_>,
+    ) -> Result<EncodeOutput, At<zencodec::CodecError>> {
         let stop: &dyn Stop = &self.pulse;
         let w = pixels.width();
         let h = pixels.height();
