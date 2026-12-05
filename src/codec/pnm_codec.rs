@@ -77,6 +77,7 @@ static PNM_DECODE_FORMATS: &[PixelFormat] = &[
 #[derive(Clone, Debug)]
 pub struct PnmEncoderConfig {
     limits: ResourceLimits,
+    decode_complexity: Option<zencodec::encode::DecodeComplexity>,
 }
 
 impl Default for PnmEncoderConfig {
@@ -90,6 +91,7 @@ impl PnmEncoderConfig {
     pub fn new() -> Self {
         Self {
             limits: ResourceLimits::none(),
+            decode_complexity: None,
         }
     }
 }
@@ -117,6 +119,8 @@ impl zencodec::encode::EncoderConfig for PnmEncoderConfig {
     fn resolved_target_fidelity(&self) -> Option<Fidelity> {
         Some(Fidelity::Lossless)
     }
+
+    super::operating_point::fixed_bitmap_operating_point!(b"pnm:raw ", "Binary PNM/PAM/PFM", 0.1);
 
     fn estimate_encode_resources(
         &self,

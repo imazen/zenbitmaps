@@ -57,6 +57,7 @@ static FF_DECODE_FORMATS: &[PixelFormat] = &[
 #[derive(Clone, Debug)]
 pub struct FarbfeldEncoderConfig {
     limits: ResourceLimits,
+    decode_complexity: Option<zencodec::encode::DecodeComplexity>,
 }
 
 impl Default for FarbfeldEncoderConfig {
@@ -70,6 +71,7 @@ impl FarbfeldEncoderConfig {
     pub fn new() -> Self {
         Self {
             limits: ResourceLimits::none(),
+            decode_complexity: None,
         }
     }
 }
@@ -97,6 +99,8 @@ impl zencodec::encode::EncoderConfig for FarbfeldEncoderConfig {
     fn resolved_target_fidelity(&self) -> Option<Fidelity> {
         Some(Fidelity::Lossless)
     }
+
+    super::operating_point::fixed_bitmap_operating_point!(b"ff:raw  ", "Raw RGBA16", 0.2);
 
     fn estimate_encode_resources(
         &self,

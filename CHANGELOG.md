@@ -6,6 +6,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+- All six `zencodec` encoders now resolve and enumerate operating points through typed and erased APIs. Each advertises one fixed decode tier that accepts all decode-complexity requests, with no tunable encode effort or independent alpha quality.
+
 - Retain measured current-sample exact depth for integer PNM decode, and expose native U16 PGM/PPM/PAM encoding through both whole-image and row paths. Focused controls include padded short-final-row input and independent Netpbm numeric readback.
 - Independent Netpbm diagnostic reproduces noncanonical Gray16 MAXVAL handling for P5/P7 without changing the established decode contracts (`4016e793`).
 

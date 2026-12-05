@@ -55,6 +55,7 @@ static BMP_DECODE_FORMATS: &[PixelFormat] = &[
 #[derive(Clone, Debug)]
 pub struct BmpEncoderConfig {
     limits: ResourceLimits,
+    decode_complexity: Option<zencodec::encode::DecodeComplexity>,
 }
 
 impl Default for BmpEncoderConfig {
@@ -68,6 +69,7 @@ impl BmpEncoderConfig {
     pub fn new() -> Self {
         Self {
             limits: ResourceLimits::none(),
+            decode_complexity: None,
         }
     }
 }
@@ -95,6 +97,8 @@ impl zencodec::encode::EncoderConfig for BmpEncoderConfig {
     fn resolved_target_fidelity(&self) -> Option<Fidelity> {
         Some(Fidelity::Lossless)
     }
+
+    super::operating_point::fixed_bitmap_operating_point!(b"bmp:raw ", "Uncompressed BMP", 0.2);
 
     fn estimate_encode_resources(
         &self,

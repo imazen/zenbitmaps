@@ -45,6 +45,7 @@ static HDR_DECODE_FORMATS: &[PixelFormat] = &[PixelFormat::RGBF32_LINEAR];
 #[derive(Clone, Debug)]
 pub struct HdrEncoderConfig {
     limits: ResourceLimits,
+    decode_complexity: Option<zencodec::encode::DecodeComplexity>,
 }
 
 impl Default for HdrEncoderConfig {
@@ -58,6 +59,7 @@ impl HdrEncoderConfig {
     pub fn new() -> Self {
         Self {
             limits: ResourceLimits::none(),
+            decode_complexity: None,
         }
     }
 }
@@ -77,6 +79,8 @@ impl zencodec::encode::EncoderConfig for HdrEncoderConfig {
     fn capabilities() -> &'static EncodeCapabilities {
         &HDR_ENCODE_CAPS
     }
+
+    super::operating_point::fixed_bitmap_operating_point!(b"hdr:rgbe", "Fixed RGBE", 0.4);
 
     fn estimate_encode_resources(
         &self,

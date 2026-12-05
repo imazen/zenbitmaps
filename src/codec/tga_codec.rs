@@ -52,6 +52,7 @@ static TGA_DECODE_DESCRIPTORS: &[PixelFormat] = &[
 #[derive(Clone, Debug)]
 pub struct TgaEncoderConfig {
     limits: ResourceLimits,
+    decode_complexity: Option<zencodec::encode::DecodeComplexity>,
 }
 
 impl Default for TgaEncoderConfig {
@@ -65,6 +66,7 @@ impl TgaEncoderConfig {
     pub fn new() -> Self {
         Self {
             limits: ResourceLimits::none(),
+            decode_complexity: None,
         }
     }
 }
@@ -92,6 +94,8 @@ impl zencodec::encode::EncoderConfig for TgaEncoderConfig {
     fn resolved_target_fidelity(&self) -> Option<Fidelity> {
         Some(Fidelity::Lossless)
     }
+
+    super::operating_point::fixed_bitmap_operating_point!(b"tga:raw ", "Uncompressed TGA", 0.2);
 
     fn estimate_encode_resources(
         &self,
