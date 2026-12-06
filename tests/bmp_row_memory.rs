@@ -29,7 +29,7 @@ fn declared_bmp_frame_is_admitted_before_rows() {
         .with_limits(ResourceLimits::none().with_max_memory(12))
         .row_encoder(&declaration)
         .unwrap();
-    for row in pixels.chunks_exact(6) {
+    for row in pixels.as_chunks::<6>().0 {
         rows.push_rows(PixelView::new(row, 2, 1, 6, &format).unwrap())
             .unwrap();
     }
