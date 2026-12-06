@@ -154,6 +154,18 @@ impl BmpEncodeJob {
                 zencodec::UnsupportedOperation::PixelFormat,
             ));
         }
+        // Bottom-up BMP retains the declared raster until finish. Admit that
+        // buffer before accepting rows, including on the generic job path.
+        let frame_bytes = (decl.width as usize)
+            .checked_mul(decl.pixel_format.layout().bytes_per_pixel())
+            .and_then(|row| row.checked_mul(decl.height as usize))
+            .ok_or_else(|| {
+                At::<zencodec::CodecError>::from(BitmapError::InvalidData(
+                    "BMP frame size overflows usize".into(),
+                ))
+            })?;
+        crate::limits::check_output_size(frame_bytes, limits.as_ref())
+            .map_err(zencodec::CodecError::of)?;
         let plan =
             EncodePlan::rows(OutputTiming::AT_FINISH).with_retention(InputRetention::FullFrame);
         plan.validate(decl).map_err(|e| {
@@ -400,7 +412,7 @@ impl zencodec::encode::RowEncoder for BmpRowEncoder {
         }
         let row_bytes = decl_w as usize * decl_fmt.layout().bytes_per_pixel();
         self.data
-            .try_reserve(row_bytes * rows.height() as usize)
+            .try_reserve_exact(row_bytes * rows.height() as usize)
             .map_err(|_| {
                 At::<zencodec::CodecError>::from(BitmapError::OutOfMemory("BMP rows".into()))
             })?;
