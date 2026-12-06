@@ -56,6 +56,13 @@ Same as other zen* codecs — see codec-design/README.md. Key points:
 
 ## Known Bugs
 
+- Pixel 0.6 migration: PNM/BMP/QOI/TGA compaction selected a caller raster
+  and a temporary owned raster in one invariant-lifetime expression, causing
+  four E0597 errors. Separate private encoder calls retain both original
+  paths without rebuilding descriptors or copying the caller view. Existing
+  exact roundtrip, streaming, policy and allocation controls cover this change.
+  The benchmark PNG dependency must also share the 0.6 core/pixel family.
+
 - PNM native U16 encoding and current-sample depth evidence were missing from
   the canonical-U16 review candidate (2026-11-06). New regressions reproduce
   both. The candidate now advertises and writes Gray16/RGB16/RGBA16 through

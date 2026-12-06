@@ -300,10 +300,18 @@ impl PnmEncoder {
         // `super::reduce_for_raw_encode`. PNM encodes grayscale, so every
         // narrowing target is encodable and the reduction is always safe.
         let reduced = super::reduce_for_raw_encode(&pixels, |_| true);
-        let pixels = match &reduced {
-            Some(buf) => buf.as_view(),
-            None => pixels,
-        };
+        // The reduced buffer and caller view have independent borrow lifetimes.
+        // Dispatch separately instead of unifying the invariant raster lifetimes.
+        match reduced {
+            Some(buf) => self.encode_native_pixels(buf.as_view()),
+            None => self.encode_native_pixels(pixels),
+        }
+    }
+
+    fn encode_native_pixels(
+        self,
+        pixels: PixelView<'_>,
+    ) -> Result<EncodeOutput, At<zencodec::CodecError>> {
         let stop: &dyn Stop = &self.pulse;
         let desc = pixels.format();
         let w = pixels.width();
