@@ -411,11 +411,15 @@ impl zencodec::encode::RowEncoder for BmpRowEncoder {
                 .map_err(zencodec::CodecError::of)?;
         }
         let row_bytes = decl_w as usize * decl_fmt.layout().bytes_per_pixel();
-        self.data
-            .try_reserve_exact(row_bytes * rows.height() as usize)
-            .map_err(|_| {
-                At::<zencodec::CodecError>::from(BitmapError::OutOfMemory("BMP rows".into()))
-            })?;
+        if self.data.is_empty() {
+            // The declaration checked this product and admitted its budget.
+            // Reserve once, without geometric growth or per-strip reallocations.
+            self.data
+                .try_reserve_exact(row_bytes * decl_h as usize)
+                .map_err(|_| {
+                    At::<zencodec::CodecError>::from(BitmapError::OutOfMemory("BMP rows".into()))
+                })?;
+        }
         for y in 0..rows.height() {
             self.data.extend_from_slice(&rows.row(y)[..row_bytes]);
         }
