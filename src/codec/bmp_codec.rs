@@ -867,3 +867,36 @@ fn policy_to_bmp_permissiveness(policy: Option<&DecodePolicy>) -> crate::bmp::Bm
         BmpPermissiveness::Standard
     }
 }
+
+#[cfg(test)]
+mod row_memory_tests {
+    use super::*;
+    use zencodec::encode::{EncodeJob, EncoderConfig, RowEncoder};
+
+    #[test]
+    fn bmp_row_storage_remains_stable_across_single_row_pushes() {
+        let format = PixelFormat::RGB8_SRGB;
+        let declaration = EncodeDeclaration::new(1, 64, format.clone());
+        let mut encoder = BmpEncoderConfig::new()
+            .job()
+            .with_limits(ResourceLimits::none().with_max_memory(192))
+            .row_encoder(&declaration)
+            .unwrap();
+        assert_eq!(encoder.data.capacity(), 0);
+        let row = [11, 37, 91];
+        encoder
+            .push_rows(PixelView::new(&row, 1, 1, 3, &format).unwrap())
+            .unwrap();
+        let pointer = encoder.data.as_ptr();
+        let capacity = encoder.data.capacity();
+        assert_eq!(capacity, 192);
+        for _ in 1..64 {
+            encoder
+                .push_rows(PixelView::new(&row, 1, 1, 3, &format).unwrap())
+                .unwrap();
+            assert_eq!(encoder.data.capacity(), capacity);
+            assert_eq!(encoder.data.as_ptr(), pointer);
+        }
+        assert_eq!(encoder.data.len(), 192);
+    }
+}
