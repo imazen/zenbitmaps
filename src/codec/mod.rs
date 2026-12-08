@@ -2854,6 +2854,7 @@ mod tests {
 #[cfg(test)]
 mod bitmap_negotiate_tests {
     use super::*;
+    use alloc::vec;
     use zencodec::decode::DecodeOutput;
     use zenpixels::{AlphaMode, PixelBuf, PixelFormat, SampleLayout};
 
