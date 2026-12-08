@@ -77,6 +77,7 @@ static PNM_DECODE_FORMATS: &[PixelFormat] = &[
 #[derive(Clone, Debug)]
 pub struct PnmEncoderConfig {
     limits: ResourceLimits,
+    decode_complexity: Option<zencodec::encode::DecodeComplexity>,
 }
 
 impl Default for PnmEncoderConfig {
@@ -90,6 +91,7 @@ impl PnmEncoderConfig {
     pub fn new() -> Self {
         Self {
             limits: ResourceLimits::none(),
+            decode_complexity: None,
         }
     }
 }
@@ -117,6 +119,8 @@ impl zencodec::encode::EncoderConfig for PnmEncoderConfig {
     fn resolved_target_fidelity(&self) -> Option<Fidelity> {
         Some(Fidelity::Lossless)
     }
+
+    super::operating_point::fixed_bitmap_operating_point!(b"pnm:raw ", "Binary PNM/PAM/PFM", 0.1);
 
     fn estimate_encode_resources(
         &self,
@@ -758,7 +762,7 @@ impl<'a> zencodec::decode::DecodeJob<'a> for PnmDecodeJob {
     fn decoder(
         self,
         data: Cow<'a, [u8]>,
-        _preferred: &[PixelFormat],
+        preferred: &[PixelFormat],
     ) -> Result<PnmDecoder<'a>, Self::Error> {
         if let Some(max) = self.max_input_bytes
             && data.len() as u64 > max
@@ -775,6 +779,7 @@ impl<'a> zencodec::decode::DecodeJob<'a> for PnmDecodeJob {
             data,
             pulse: self.pulse,
             alloc_pref: self.alloc_pref,
+            preferred: preferred.to_vec(),
         })
     }
 
@@ -1028,6 +1033,7 @@ pub struct PnmDecoder<'a> {
     data: Cow<'a, [u8]>,
     pulse: zencodec::SharedPulse,
     alloc_pref: AllocPref,
+    preferred: Vec<PixelFormat>,
 }
 
 impl PnmDecoder<'_> {
@@ -1048,6 +1054,6 @@ impl zencodec::decode::Decode for PnmDecoder<'_> {
             .map_err(zencodec::CodecError::of)?;
         stop.check()
             .map_err(|r| At::<zencodec::CodecError>::from(BitmapError::from(r)))?;
-        Ok(output)
+        Ok(super::negotiate_bitmap_output(output, &self.preferred))
     }
 }

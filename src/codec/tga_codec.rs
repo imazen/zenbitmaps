@@ -52,6 +52,7 @@ static TGA_DECODE_DESCRIPTORS: &[PixelFormat] = &[
 #[derive(Clone, Debug)]
 pub struct TgaEncoderConfig {
     limits: ResourceLimits,
+    decode_complexity: Option<zencodec::encode::DecodeComplexity>,
 }
 
 impl Default for TgaEncoderConfig {
@@ -65,6 +66,7 @@ impl TgaEncoderConfig {
     pub fn new() -> Self {
         Self {
             limits: ResourceLimits::none(),
+            decode_complexity: None,
         }
     }
 }
@@ -92,6 +94,8 @@ impl zencodec::encode::EncoderConfig for TgaEncoderConfig {
     fn resolved_target_fidelity(&self) -> Option<Fidelity> {
         Some(Fidelity::Lossless)
     }
+
+    super::operating_point::fixed_bitmap_operating_point!(b"tga:raw ", "Uncompressed TGA", 0.2);
 
     fn estimate_encode_resources(
         &self,
@@ -563,7 +567,7 @@ impl<'a> zencodec::decode::DecodeJob<'a> for TgaDecodeJob {
     fn decoder(
         self,
         data: Cow<'a, [u8]>,
-        _preferred: &[PixelFormat],
+        preferred: &[PixelFormat],
     ) -> Result<TgaDecoder<'a>, Self::Error> {
         if let Some(max) = self.max_input_bytes
             && data.len() as u64 > max
@@ -580,6 +584,7 @@ impl<'a> zencodec::decode::DecodeJob<'a> for TgaDecodeJob {
             data,
             pulse: self.pulse,
             alloc_pref: self.alloc_pref,
+            preferred: preferred.to_vec(),
         })
     }
 
@@ -903,6 +908,7 @@ pub struct TgaDecoder<'a> {
     data: Cow<'a, [u8]>,
     pulse: zencodec::SharedPulse,
     alloc_pref: AllocPref,
+    preferred: Vec<PixelFormat>,
 }
 
 impl TgaDecoder<'_> {
@@ -919,7 +925,9 @@ impl zencodec::decode::Decode for TgaDecoder<'_> {
         let stop: &dyn Stop = &self.pulse;
         let decoded = crate::tga::decode_with_alloc_pref(&self.data, limits, self.alloc_pref, stop)
             .map_err(zencodec::CodecError::of)?;
-        decode_output_from_internal(&decoded, ImageFormat::Tga).map_err(zencodec::CodecError::of)
+        let output = decode_output_from_internal(&decoded, ImageFormat::Tga)
+            .map_err(zencodec::CodecError::of)?;
+        Ok(super::negotiate_bitmap_output(output, &self.preferred))
     }
 }
 

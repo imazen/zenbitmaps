@@ -103,6 +103,7 @@ pub(crate) fn trivial_decode_resources(
 // Per-format codec modules
 // ══════════════════════════════════════════════════════════════════════
 
+mod operating_point;
 mod row_stream;
 mod strips;
 
@@ -166,6 +167,65 @@ pub use tga_codec::*;
 // ══════════════════════════════════════════════════════════════════════
 // Shared helpers
 // ══════════════════════════════════════════════════════════════════════
+
+const BITMAP_DECODE_TARGETS: &[PixelFormat] = &[
+    PixelFormat::RGB8_SRGB,
+    PixelFormat::RGBA8_SRGB,
+    PixelFormat::BGRA8_SRGB,
+    PixelFormat::GRAY8_SRGB,
+    PixelFormat::RGB16_SRGB,
+    PixelFormat::RGBA16_SRGB,
+    PixelFormat::GRAY16_SRGB,
+    PixelFormat::RGBF32_LINEAR,
+    PixelFormat::RGBAF32_LINEAR,
+    PixelFormat::GRAYF32_LINEAR,
+];
+
+/// Apply source-aware preferred pixel-format negotiation to a decoded bitmap.
+///
+/// Preserves high-bit-depth (e.g. Farbfeld 16-bit) and HDR float (Radiance `.hdr`)
+/// fidelity unless the caller explicitly requested an acceptable SDR reduction,
+/// and supports lossless swizzles, alpha padding (`RGB8 -> RGBA8/BGRA8`), and widening.
+pub(crate) fn negotiate_bitmap_output(
+    output: DecodeOutput,
+    preferred: &[PixelFormat],
+) -> DecodeOutput {
+    if preferred.is_empty() {
+        return output;
+    }
+    let (pixels, details) = output.into_parts();
+    let Some(target) = zencodec::decode::negotiate_decode_target(
+        pixels.format(),
+        preferred,
+        BITMAP_DECODE_TARGETS,
+        pixels.attached_claims(),
+        zencodec::decode::DecodeNegotiationPolicy::PreferLosslessThenRequested,
+    ) else {
+        return DecodeOutput::from_parts(pixels, details);
+    };
+    let source = pixels.format();
+    let alpha =
+        if target.layout().order().has_alpha_slot() && !source.layout().order().has_alpha_slot() {
+            zenpixels::AlphaMode::Opaque
+        } else {
+            target.color().alpha()
+        };
+    let color = if source.layout().order().is_gray_family()
+        == target.layout().order().is_gray_family()
+        && target.layout().sample() != SampleType::F32
+    {
+        source.color().clone().with_alpha(alpha)
+    } else {
+        target.color().clone().with_alpha(alpha)
+    };
+    let Ok(dst_fmt) = PixelFormat::new(target.layout(), color) else {
+        return DecodeOutput::from_parts(pixels, details);
+    };
+    let policy = zenpixels_convert::ConvertPolicy::codec_fit();
+    let converted = zenpixels_convert::PixelPlan::convert(&pixels.as_view(), &dst_fmt, &policy)
+        .unwrap_or(pixels);
+    DecodeOutput::from_parts(converted, details)
+}
 
 pub(crate) fn contiguous_bytes<'a>(
     pixels: &PixelView<'a>,
@@ -731,7 +791,7 @@ mod tests {
         config.job().encoder().unwrap().encode(slice).unwrap()
     }
 
-    trait DefaultTestColor: zenpixels::PixelType {
+    trait DefaultTestColor: zenpixels::PixelElement {
         fn test_color() -> ColorSpace;
     }
     impl DefaultTestColor for rgb::Rgb<u8> {
@@ -2788,5 +2848,46 @@ mod tests {
             .job()
             .animation_frame_decoder(Cow::Borrowed(encoded.data()), &[]);
         assert!(result.is_err());
+    }
+}
+
+#[cfg(test)]
+mod bitmap_negotiate_tests {
+    use super::*;
+    use zencodec::decode::DecodeOutput;
+    use zenpixels::{AlphaMode, PixelBuf, PixelFormat, SampleLayout};
+
+    #[test]
+    fn bitmap_negotiation_preserves_farbfeld_16bit_and_hdr_f32_and_expands_rgb8() {
+        // 1. RGB8 -> RGBA8 / BGRA8 expansion succeeds with Opaque alpha.
+        let rgb = PixelBuf::from_bytes(vec![10, 20, 30], 1, 1, PixelFormat::RGB8_SRGB).unwrap();
+        let info = ImageInfo::new(1, 1, ImageFormat::Pnm);
+        let out = negotiate_bitmap_output(DecodeOutput::new(rgb, info), &[PixelFormat::BGRA8_SRGB]);
+        assert_eq!(out.pixels().format().layout(), SampleLayout::BGRA8);
+        assert_eq!(out.pixels().format().color().alpha(), AlphaMode::Opaque);
+        assert_eq!(out.pixels().row(0), &[30, 20, 10, 255]);
+
+        // 2. Farbfeld 16-bit RGBA with [RGBA8, RGBA16] keeps 16-bit.
+        let ff = PixelBuf::from_typed(
+            vec![1000u16, 2000, 3000, 65535],
+            1,
+            1,
+            PixelFormat::RGBA16_SRGB,
+        )
+        .unwrap();
+        let info_ff = ImageInfo::new(1, 1, ImageFormat::Farbfeld);
+        let out_ff = negotiate_bitmap_output(
+            DecodeOutput::new(ff, info_ff),
+            &[PixelFormat::RGBA8_SRGB, PixelFormat::RGBA16_SRGB],
+        );
+        assert_eq!(out_ff.pixels().format().layout(), SampleLayout::RGBA16);
+
+        // 3. Radiance HDR F32 with [RGB8_SRGB] refuses unanchored float HDR -> 8-bit SDR flattening.
+        let hdr = PixelBuf::from_typed(vec![2.5f32, 1.0, 0.25], 1, 1, PixelFormat::RGBF32_LINEAR)
+            .unwrap();
+        let info_hdr = ImageInfo::new(1, 1, ImageFormat::Hdr);
+        let out_hdr =
+            negotiate_bitmap_output(DecodeOutput::new(hdr, info_hdr), &[PixelFormat::RGB8_SRGB]);
+        assert_eq!(out_hdr.pixels().format().layout(), SampleLayout::RGBF32);
     }
 }

@@ -50,6 +50,7 @@ static QOI_DECODE_FORMATS: &[PixelFormat] = &[PixelFormat::RGB8_SRGB, PixelForma
 #[derive(Clone, Debug)]
 pub struct QoiEncoderConfig {
     limits: ResourceLimits,
+    decode_complexity: Option<zencodec::encode::DecodeComplexity>,
 }
 
 impl Default for QoiEncoderConfig {
@@ -63,6 +64,7 @@ impl QoiEncoderConfig {
     pub fn new() -> Self {
         Self {
             limits: ResourceLimits::none(),
+            decode_complexity: None,
         }
     }
 }
@@ -90,6 +92,8 @@ impl zencodec::encode::EncoderConfig for QoiEncoderConfig {
     fn resolved_target_fidelity(&self) -> Option<Fidelity> {
         Some(Fidelity::Lossless)
     }
+
+    super::operating_point::fixed_bitmap_operating_point!(b"qoi:std ", "Standard QOI", 0.3);
 
     fn estimate_encode_resources(
         &self,
@@ -829,7 +833,7 @@ impl<'a> zencodec::decode::DecodeJob<'a> for QoiDecodeJob {
     fn decoder(
         self,
         data: Cow<'a, [u8]>,
-        _preferred: &[PixelFormat],
+        preferred: &[PixelFormat],
     ) -> Result<QoiDecoder<'a>, Self::Error> {
         if let Some(max) = self.max_input_bytes
             && data.len() as u64 > max
@@ -846,6 +850,7 @@ impl<'a> zencodec::decode::DecodeJob<'a> for QoiDecodeJob {
             data,
             pulse: self.pulse,
             alloc_pref: self.alloc_pref,
+            preferred: preferred.to_vec(),
         })
     }
 
@@ -1205,6 +1210,7 @@ pub struct QoiDecoder<'a> {
     data: Cow<'a, [u8]>,
     pulse: zencodec::SharedPulse,
     alloc_pref: AllocPref,
+    preferred: Vec<PixelFormat>,
 }
 
 impl QoiDecoder<'_> {
@@ -1228,8 +1234,9 @@ impl zencodec::decode::Decode for QoiDecoder<'_> {
         .map_err(zencodec::CodecError::of)?;
         let info = qoi_image_info(&hdr);
         let descriptor = qoi_descriptor(hdr.has_alpha, hdr.is_linear);
-        decode_output_with_info_and_descriptor(&decoded, info, descriptor)
-            .map_err(zencodec::CodecError::of)
+        let output = decode_output_with_info_and_descriptor(&decoded, info, descriptor)
+            .map_err(zencodec::CodecError::of)?;
+        Ok(super::negotiate_bitmap_output(output, &self.preferred))
     }
 }
 
