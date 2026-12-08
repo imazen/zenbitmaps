@@ -204,26 +204,38 @@ pub(crate) fn negotiate_bitmap_output(
         return DecodeOutput::from_parts(pixels, details);
     };
     let source = pixels.format();
-    let alpha =
-        if target.layout().order().has_alpha_slot() && !source.layout().order().has_alpha_slot() {
-            zenpixels::AlphaMode::Opaque
-        } else {
-            target.color().alpha()
-        };
-    let color = if source.layout().order().is_gray_family()
-        == target.layout().order().is_gray_family()
-        && target.layout().sample() != SampleType::F32
-    {
-        source.color().clone().with_alpha(alpha)
-    } else {
-        target.color().clone().with_alpha(alpha)
-    };
-    let Ok(dst_fmt) = PixelFormat::new(target.layout(), color) else {
-        return DecodeOutput::from_parts(pixels, details);
-    };
     let policy = zenpixels_convert::ConvertPolicy::codec_fit();
-    let converted = zenpixels_convert::PixelPlan::convert(&pixels.as_view(), &dst_fmt, &policy)
-        .unwrap_or(pixels);
+    let converted = if source.order().is_gray_family() == target.order().is_gray_family()
+        && target.sample() != SampleType::F32
+    {
+        zenpixels_convert::PixelPlan::convert_to_layout(
+            &pixels.as_view(),
+            target.layout(),
+            zenpixels::AlphaMode::Opaque,
+            &policy,
+        )
+        .unwrap_or(pixels)
+    } else {
+        let dst_fmt = if target.order().has_alpha_slot() && !source.order().has_alpha_slot() {
+            PixelFormat::new(
+                target.layout(),
+                target
+                    .color()
+                    .clone()
+                    .with_alpha(zenpixels::AlphaMode::Opaque),
+            )
+            .ok()
+        } else {
+            Some(target)
+        };
+        match dst_fmt {
+            Some(dst_fmt) => {
+                zenpixels_convert::PixelPlan::convert(&pixels.as_view(), &dst_fmt, &policy)
+                    .unwrap_or(pixels)
+            }
+            None => pixels,
+        }
+    };
     DecodeOutput::from_parts(converted, details)
 }
 
