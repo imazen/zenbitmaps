@@ -16,11 +16,7 @@
   </picture>
 </a>
 
-zenbitmaps is a pure-Rust decoder and encoder for the simple, lossless bitmap
-formats — PNM (PBM/PGM/PPM/PAM/PFM), farbfeld, BMP, QOI, TGA, and Radiance HDR.
-`#![forbid(unsafe_code)]`, `no_std` + `alloc`, and panic-free, with cooperative
-cancellation and resource limits on every decode path. Built as ground-truth I/O
-for codec testing and apples-to-apples comparisons.
+Pure-Rust decoder and encoder for lossless bitmap image formats: PNM (PBM, PGM, PPM, PAM, PFM), farbfeld, BMP, QOI, TGA, and Radiance HDR. Designed for fast, predictable image I/O with resource limits and cooperative cancellation on every path.
 
 | Format | Feature | Decode | Encode | Detection |
 |--------|---------|--------|--------|-----------|
