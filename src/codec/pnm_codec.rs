@@ -77,6 +77,7 @@ static PNM_DECODE_FORMATS: &[PixelFormat] = &[
 #[derive(Clone, Debug)]
 pub struct PnmEncoderConfig {
     limits: ResourceLimits,
+    decode_complexity: Option<zencodec::encode::DecodeComplexity>,
 }
 
 impl Default for PnmEncoderConfig {
@@ -90,6 +91,7 @@ impl PnmEncoderConfig {
     pub fn new() -> Self {
         Self {
             limits: ResourceLimits::none(),
+            decode_complexity: None,
         }
     }
 }
@@ -117,6 +119,8 @@ impl zencodec::encode::EncoderConfig for PnmEncoderConfig {
     fn resolved_target_fidelity(&self) -> Option<Fidelity> {
         Some(Fidelity::Lossless)
     }
+
+    super::operating_point::fixed_bitmap_operating_point!(b"pnm:raw ", "Binary PNM/PAM/PFM", 0.1);
 
     fn estimate_encode_resources(
         &self,
@@ -300,10 +304,18 @@ impl PnmEncoder {
         // `super::reduce_for_raw_encode`. PNM encodes grayscale, so every
         // narrowing target is encodable and the reduction is always safe.
         let reduced = super::reduce_for_raw_encode(&pixels, |_| true);
-        let pixels = match &reduced {
-            Some(buf) => buf.as_view(),
-            None => pixels,
-        };
+        // The reduced buffer and caller view have independent borrow lifetimes.
+        // Dispatch separately instead of unifying the invariant raster lifetimes.
+        match reduced {
+            Some(buf) => self.encode_native_pixels(buf.as_view()),
+            None => self.encode_native_pixels(pixels),
+        }
+    }
+
+    fn encode_native_pixels(
+        self,
+        pixels: PixelView<'_>,
+    ) -> Result<EncodeOutput, At<zencodec::CodecError>> {
         let stop: &dyn Stop = &self.pulse;
         let desc = pixels.format();
         let w = pixels.width();
@@ -750,7 +762,7 @@ impl<'a> zencodec::decode::DecodeJob<'a> for PnmDecodeJob {
     fn decoder(
         self,
         data: Cow<'a, [u8]>,
-        _preferred: &[PixelFormat],
+        preferred: &[PixelFormat],
     ) -> Result<PnmDecoder<'a>, Self::Error> {
         if let Some(max) = self.max_input_bytes
             && data.len() as u64 > max
@@ -767,6 +779,7 @@ impl<'a> zencodec::decode::DecodeJob<'a> for PnmDecodeJob {
             data,
             pulse: self.pulse,
             alloc_pref: self.alloc_pref,
+            preferred: preferred.to_vec(),
         })
     }
 
@@ -1020,6 +1033,7 @@ pub struct PnmDecoder<'a> {
     data: Cow<'a, [u8]>,
     pulse: zencodec::SharedPulse,
     alloc_pref: AllocPref,
+    preferred: Vec<PixelFormat>,
 }
 
 impl PnmDecoder<'_> {
@@ -1040,6 +1054,6 @@ impl zencodec::decode::Decode for PnmDecoder<'_> {
             .map_err(zencodec::CodecError::of)?;
         stop.check()
             .map_err(|r| At::<zencodec::CodecError>::from(BitmapError::from(r)))?;
-        Ok(output)
+        Ok(super::negotiate_bitmap_output(output, &self.preferred))
     }
 }

@@ -55,6 +55,7 @@ static BMP_DECODE_FORMATS: &[PixelFormat] = &[
 #[derive(Clone, Debug)]
 pub struct BmpEncoderConfig {
     limits: ResourceLimits,
+    decode_complexity: Option<zencodec::encode::DecodeComplexity>,
 }
 
 impl Default for BmpEncoderConfig {
@@ -68,6 +69,7 @@ impl BmpEncoderConfig {
     pub fn new() -> Self {
         Self {
             limits: ResourceLimits::none(),
+            decode_complexity: None,
         }
     }
 }
@@ -95,6 +97,8 @@ impl zencodec::encode::EncoderConfig for BmpEncoderConfig {
     fn resolved_target_fidelity(&self) -> Option<Fidelity> {
         Some(Fidelity::Lossless)
     }
+
+    super::operating_point::fixed_bitmap_operating_point!(b"bmp:raw ", "Uncompressed BMP", 0.2);
 
     fn estimate_encode_resources(
         &self,
@@ -154,6 +158,18 @@ impl BmpEncodeJob {
                 zencodec::UnsupportedOperation::PixelFormat,
             ));
         }
+        // Bottom-up BMP retains the declared raster until finish. Admit that
+        // buffer before accepting rows, including on the generic job path.
+        let frame_bytes = (decl.width as usize)
+            .checked_mul(decl.pixel_format.layout().bytes_per_pixel())
+            .and_then(|row| row.checked_mul(decl.height as usize))
+            .ok_or_else(|| {
+                At::<zencodec::CodecError>::from(BitmapError::InvalidData(
+                    "BMP frame size overflows usize".into(),
+                ))
+            })?;
+        crate::limits::check_output_size(frame_bytes, limits.as_ref())
+            .map_err(zencodec::CodecError::of)?;
         let plan =
             EncodePlan::rows(OutputTiming::AT_FINISH).with_retention(InputRetention::FullFrame);
         plan.validate(decl).map_err(|e| {
@@ -287,10 +303,18 @@ impl BmpEncoder {
                     | (SampleType::U8, ChannelOrder::Bgra)
             )
         });
-        let pixels = match &reduced {
-            Some(buf) => buf.as_view(),
-            None => pixels,
-        };
+        // The reduced buffer and caller view have independent borrow lifetimes.
+        // Dispatch separately instead of unifying the invariant raster lifetimes.
+        match reduced {
+            Some(buf) => self.encode_native_pixels(buf.as_view()),
+            None => self.encode_native_pixels(pixels),
+        }
+    }
+
+    fn encode_native_pixels(
+        &self,
+        pixels: PixelView<'_>,
+    ) -> Result<EncodeOutput, At<zencodec::CodecError>> {
         let stop: &dyn Stop = &self.pulse;
         let desc = pixels.format();
         let w = pixels.width();
@@ -391,11 +415,15 @@ impl zencodec::encode::RowEncoder for BmpRowEncoder {
                 .map_err(zencodec::CodecError::of)?;
         }
         let row_bytes = decl_w as usize * decl_fmt.layout().bytes_per_pixel();
-        self.data
-            .try_reserve(row_bytes * rows.height() as usize)
-            .map_err(|_| {
-                At::<zencodec::CodecError>::from(BitmapError::OutOfMemory("BMP rows".into()))
-            })?;
+        if self.data.is_empty() {
+            // The declaration checked this product and admitted its budget.
+            // Reserve once, without geometric growth or per-strip reallocations.
+            self.data
+                .try_reserve_exact(row_bytes * decl_h as usize)
+                .map_err(|_| {
+                    At::<zencodec::CodecError>::from(BitmapError::OutOfMemory("BMP rows".into()))
+                })?;
+        }
         for y in 0..rows.height() {
             self.data.extend_from_slice(&rows.row(y)[..row_bytes]);
         }
@@ -602,7 +630,7 @@ impl<'a> zencodec::decode::DecodeJob<'a> for BmpDecodeJob {
     fn decoder(
         self,
         data: Cow<'a, [u8]>,
-        _preferred: &[PixelFormat],
+        preferred: &[PixelFormat],
     ) -> Result<BmpDecoder<'a>, Self::Error> {
         if let Some(max) = self.max_input_bytes
             && data.len() as u64 > max
@@ -621,6 +649,7 @@ impl<'a> zencodec::decode::DecodeJob<'a> for BmpDecodeJob {
             pulse: self.pulse,
             permissiveness,
             alloc_pref: self.alloc_pref,
+            preferred: preferred.to_vec(),
         })
     }
 
@@ -775,6 +804,7 @@ pub struct BmpDecoder<'a> {
     pulse: zencodec::SharedPulse,
     permissiveness: crate::bmp::BmpPermissiveness,
     alloc_pref: AllocPref,
+    preferred: Vec<PixelFormat>,
 }
 
 impl BmpDecoder<'_> {
@@ -824,8 +854,9 @@ impl zencodec::decode::Decode for BmpDecoder<'_> {
         .map_err(zencodec::CodecError::of)?;
         let info = bmp_header_to_image_info(&header);
         let descriptor = layout_to_pixel_format(decoded.layout);
-        decode_output_with_info_and_descriptor(&decoded, info, descriptor)
-            .map_err(zencodec::CodecError::of)
+        let output = decode_output_with_info_and_descriptor(&decoded, info, descriptor)
+            .map_err(zencodec::CodecError::of)?;
+        Ok(super::negotiate_bitmap_output(output, &self.preferred))
     }
 }
 
@@ -841,5 +872,38 @@ fn policy_to_bmp_permissiveness(policy: Option<&DecodePolicy>) -> crate::bmp::Bm
         BmpPermissiveness::Permissive
     } else {
         BmpPermissiveness::Standard
+    }
+}
+
+#[cfg(test)]
+mod row_memory_tests {
+    use super::*;
+    use zencodec::encode::{EncodeJob, EncoderConfig, RowEncoder};
+
+    #[test]
+    fn bmp_row_storage_remains_stable_across_single_row_pushes() {
+        let format = PixelFormat::RGB8_SRGB;
+        let declaration = EncodeDeclaration::new(1, 64, format.clone());
+        let mut encoder = BmpEncoderConfig::new()
+            .job()
+            .with_limits(ResourceLimits::none().with_max_memory(192))
+            .row_encoder(&declaration)
+            .unwrap();
+        assert_eq!(encoder.data.capacity(), 0);
+        let row = [11, 37, 91];
+        encoder
+            .push_rows(PixelView::new(&row, 1, 1, 3, &format).unwrap())
+            .unwrap();
+        let pointer = encoder.data.as_ptr();
+        let capacity = encoder.data.capacity();
+        assert_eq!(capacity, 192);
+        for _ in 1..64 {
+            encoder
+                .push_rows(PixelView::new(&row, 1, 1, 3, &format).unwrap())
+                .unwrap();
+            assert_eq!(encoder.data.capacity(), capacity);
+            assert_eq!(encoder.data.as_ptr(), pointer);
+        }
+        assert_eq!(encoder.data.len(), 192);
     }
 }

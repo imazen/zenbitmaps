@@ -45,6 +45,7 @@ static HDR_DECODE_FORMATS: &[PixelFormat] = &[PixelFormat::RGBF32_LINEAR];
 #[derive(Clone, Debug)]
 pub struct HdrEncoderConfig {
     limits: ResourceLimits,
+    decode_complexity: Option<zencodec::encode::DecodeComplexity>,
 }
 
 impl Default for HdrEncoderConfig {
@@ -58,6 +59,7 @@ impl HdrEncoderConfig {
     pub fn new() -> Self {
         Self {
             limits: ResourceLimits::none(),
+            decode_complexity: None,
         }
     }
 }
@@ -77,6 +79,8 @@ impl zencodec::encode::EncoderConfig for HdrEncoderConfig {
     fn capabilities() -> &'static EncodeCapabilities {
         &HDR_ENCODE_CAPS
     }
+
+    super::operating_point::fixed_bitmap_operating_point!(b"hdr:rgbe", "Fixed RGBE", 0.4);
 
     fn estimate_encode_resources(
         &self,
@@ -467,7 +471,7 @@ impl<'a> zencodec::decode::DecodeJob<'a> for HdrDecodeJob {
     fn decoder(
         self,
         data: Cow<'a, [u8]>,
-        _preferred: &[PixelFormat],
+        preferred: &[PixelFormat],
     ) -> Result<HdrDecoder<'a>, Self::Error> {
         if let Some(max) = self.max_input_bytes
             && data.len() as u64 > max
@@ -484,6 +488,7 @@ impl<'a> zencodec::decode::DecodeJob<'a> for HdrDecodeJob {
             data,
             pulse: self.pulse,
             alloc_pref: self.alloc_pref,
+            preferred: preferred.to_vec(),
         })
     }
 
@@ -670,6 +675,7 @@ pub struct HdrDecoder<'a> {
     data: Cow<'a, [u8]>,
     pulse: zencodec::SharedPulse,
     alloc_pref: AllocPref,
+    preferred: Vec<PixelFormat>,
 }
 
 impl HdrDecoder<'_> {
@@ -686,7 +692,9 @@ impl zencodec::decode::Decode for HdrDecoder<'_> {
         let stop: &dyn Stop = &self.pulse;
         let decoded = crate::hdr::decode_with_alloc_pref(&self.data, limits, self.alloc_pref, stop)
             .map_err(zencodec::CodecError::of)?;
-        decode_output_from_internal(&decoded, ImageFormat::Hdr).map_err(zencodec::CodecError::of)
+        let output = decode_output_from_internal(&decoded, ImageFormat::Hdr)
+            .map_err(zencodec::CodecError::of)?;
+        Ok(super::negotiate_bitmap_output(output, &self.preferred))
     }
 }
 

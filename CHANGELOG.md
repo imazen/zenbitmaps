@@ -6,6 +6,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-09
+
+- Release against published crates.io `zenpixels 0.6`, `zenpixels-convert 0.6.1`, `zencodec 0.2`, `garb 0.3.0`, `enough 0.4.5`, and `whereat 0.1.5`, dropping all `[patch.crates-io]` git pins.
+- Use zenpixels/zenpixels-convert 0.6 and zencodec 0.2. Dispatch compacted and original encoder views through separate borrows, preserving narrowing, pixels and row-stream behavior.
+- All six `zencodec` encoders now resolve and enumerate operating points through typed and erased APIs. Each advertises one fixed decode tier that accepts all decode-complexity requests, with no tunable encode effort or independent alpha quality.
+
 - Retain measured current-sample exact depth for integer PNM decode, and expose native U16 PGM/PPM/PAM encoding through both whole-image and row paths. Focused controls include padded short-final-row input and independent Netpbm numeric readback.
 - Independent Netpbm diagnostic reproduces noncanonical Gray16 MAXVAL handling for P5/P7 without changing the established decode contracts (`4016e793`).
 
@@ -14,6 +20,8 @@ All notable changes to this project will be documented in this file.
 - TGA shared row encoding now retains and enforces declared dimensions and descriptor, rejects one-shot encoding after row admission, and preserves Pulse cancellation at each boundary. See `docs/tga-row-contract.md`.
 
 ### QUEUED BREAKING CHANGES
+
+- The optional zencodec adapter uses the zenpixels 0.6 raster family; callers must use the same pixel/core sources.
 
 - Deep integer PNM now returns full-range U16: Gray16 normalizes MAXVAL, PPM/PAM RGB uses the new `PixelLayout::Rgb16`, and PAM RGBA uses `Rgba16`. Callers expecting raw gray codes or narrowed RGB8/RGBA8 must migrate. PAM encoding supports all three deep layouts.
 
