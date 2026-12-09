@@ -399,6 +399,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "linear-srgb"
+version = "0.6.14"
+source = "git+https://github.com/imazen/linear-srgb?rev=1a1c94ed925dc6634368b293929ca6c03d43dbb8#1a1c94ed925dc6634368b293929ca6c03d43dbb8"
+dependencies = [
+ "archmage",
+ "magemath",
+ "magetypes",
+ "num-traits",
+]
+
+[[package]]
 name = "linux-raw-sys"
 version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1195,7 +1206,7 @@ dependencies = [
  "zencodec",
  "zencodec-io",
  "zencodec-testkit",
- "zenpixels 0.6.0",
+ "zenpixels",
  "zenpixels-convert",
  "zenpng",
  "zenresize",
@@ -1223,7 +1234,7 @@ dependencies = [
  "how-far",
  "spin",
  "whereat",
- "zenpixels 0.6.0",
+ "zenpixels",
 ]
 
 [[package]]
@@ -1234,7 +1245,7 @@ dependencies = [
  "enough",
  "how-far",
  "zencodec",
- "zenpixels 0.6.0",
+ "zenpixels",
 ]
 
 [[package]]
@@ -1249,7 +1260,7 @@ dependencies = [
  "zencodec",
  "zencodec-io",
  "zenmeta",
- "zenpixels 0.6.0",
+ "zenpixels",
 ]
 
 [[package]]
@@ -1268,17 +1279,7 @@ version = "0.1.0"
 source = "git+https://github.com/imazen/zencodec?rev=008dc990a5e8fe20e425755c0fb26a2db0d1d944#008dc990a5e8fe20e425755c0fb26a2db0d1d944"
 dependencies = [
  "zencodec",
- "zenpixels 0.6.0",
-]
-
-[[package]]
-name = "zenpixels"
-version = "0.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f5805966a788263fabc9324acc8512472b281959206770bb739b3f8da2426590"
-dependencies = [
- "bytemuck",
- "whereat",
+ "zenpixels",
 ]
 
 [[package]]
@@ -1303,19 +1304,19 @@ dependencies = [
  "garb",
  "how-far",
  "libm",
- "linear-srgb",
+ "linear-srgb 0.6.14 (registry+https://github.com/rust-lang/crates.io-index)",
  "lz4_flex",
  "magemath",
  "magetypes",
  "once_cell",
  "whereat",
- "zenpixels 0.6.0",
+ "zenpixels",
 ]
 
 [[package]]
 name = "zenpng"
 version = "0.2.0"
-source = "git+https://github.com/imazen/zenpng?rev=f4503a696431177fd38c9300b37b538dc2a0f029#f4503a696431177fd38c9300b37b538dc2a0f029"
+source = "git+https://github.com/imazen/zenpng?rev=5abbf4a873c3b1a6c6463e92d35be234e3ce876f#5abbf4a873c3b1a6c6463e92d35be234e3ce876f"
 dependencies = [
  "almost-enough",
  "archmage",
@@ -1323,7 +1324,7 @@ dependencies = [
  "enough",
  "garb",
  "imgref",
- "linear-srgb",
+ "linear-srgb 0.6.14 (registry+https://github.com/rust-lang/crates.io-index)",
  "magetypes",
  "memchr",
  "rgb",
@@ -1334,7 +1335,7 @@ dependencies = [
  "zencodec",
  "zenflate",
  "zenmeta",
- "zenpixels 0.6.0",
+ "zenpixels",
  "zenpixels-convert",
  "zenquant",
 ]
@@ -1347,7 +1348,7 @@ checksum = "440257260e03abacc233712332cd164f59afb98e8385e49ca5a0581ef0c7269d"
 dependencies = [
  "archmage",
  "imgref",
- "linear-srgb",
+ "linear-srgb 0.6.14 (registry+https://github.com/rust-lang/crates.io-index)",
  "magetypes",
  "num-traits",
  "rgb",
@@ -1357,18 +1358,18 @@ dependencies = [
 [[package]]
 name = "zenresize"
 version = "0.3.1"
-source = "git+https://github.com/imazen/zenresize?rev=2186dfeef3d56b49e3ec2f9e686c09def482e935#2186dfeef3d56b49e3ec2f9e686c09def482e935"
+source = "git+https://github.com/imazen/zenresize?rev=26103a4e06593f7ec0c3b05485b35fb7c1bd9e83#26103a4e06593f7ec0c3b05485b35fb7c1bd9e83"
 dependencies = [
  "archmage",
  "imgref",
  "libm",
- "linear-srgb",
+ "linear-srgb 0.6.14 (git+https://github.com/imazen/linear-srgb?rev=1a1c94ed925dc6634368b293929ca6c03d43dbb8)",
  "magetypes",
  "rgb",
  "safe_unaligned_simd",
  "whereat",
  "zenblend",
- "zenpixels 0.5.0",
+ "zenpixels",
 ]
 
 [[package]]
