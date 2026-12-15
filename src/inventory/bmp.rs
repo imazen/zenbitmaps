@@ -272,13 +272,13 @@ pub(crate) fn walk(
             }
         });
         fields.push(field(36, 4, "colors-important", Disposition::Dropped));
-        if ihsize >= 52 {
+        if matches!(ihsize, 52 | 56 | 108 | 124) {
             fields.push(Field {
                 detail: masks_detail(),
                 ..field(40, 12, "masks", masks_disposition)
             });
         }
-        if ihsize >= 56 {
+        if matches!(ihsize, 56 | 108 | 124) {
             fields.push(Field {
                 detail: masks_detail(),
                 ..field(52, 4, "alpha-mask", masks_disposition)
@@ -298,7 +298,7 @@ pub(crate) fn walk(
         } else if ihsize == 64 {
             fields.push(Field {
                 detail: Some("OS/2 2.x extension fields, not read".into()),
-                ..field(56, 8, "os2-extension", Disposition::Dropped)
+                ..field(40, 24, "os2-extension", Disposition::Dropped)
             });
         }
         if ihsize >= 124 {
@@ -358,10 +358,6 @@ pub(crate) fn walk(
         }
     };
     let pixel_start = trace.pixel_start as u64;
-    // Overreads of the 52/56/64-byte headers: the decoder reads the V4 colour
-    // block after the header, whatever is there.
-    let overreads = matches!(ihsize, 52 | 56 | 64);
-
     // ── external masks (40-byte header with BITFIELDS) ────────────────
     let mut cursor_after_header = dib_end;
     let mut notes: Vec<String> = Vec::new();
@@ -488,7 +484,7 @@ pub(crate) fn walk(
             );
             let end = rle.end;
             rle_pads = rle.pads;
-            let mut detail = match rle.stop {
+            let detail = match rle.stop {
                 RleStop::Marker => None,
                 RleStop::Ended => {
                     Some("RLE data ends without the end-of-bitmap marker".to_string())
@@ -497,15 +493,8 @@ pub(crate) fn walk(
             };
             let disposition = if let RleStop::Rejected(_) = rle.stop {
                 Disposition::Malformed
-            } else if paletted {
-                Disposition::ImageData
             } else {
-                let d = "RLE stream parsed for validity only: without a colour table the decoder discards the decoded pixels and the output is zero-filled";
-                detail = Some(match detail {
-                    Some(x) => format!("{x}; {d}"),
-                    None => d.to_string(),
-                });
-                Disposition::Dropped
+                Disposition::ImageData
             };
             (end, disposition, detail)
         } else {
@@ -659,44 +648,7 @@ pub(crate) fn walk(
         }
     }
 
-    // ── 52-byte header: the decoder reads the alpha mask just past the header ──
     let before = pixel_start.min(len);
-    if ihsize == 52
-        && let Some(r) = clip(dib_end, 4, before)
-        && claimed.try_claim(&r)
-    {
-        inv.push(
-            None,
-            Part::new(
-                PartKind::Field,
-                PartTag::Name("alpha-mask".into()),
-                r,
-                masks_disposition,
-            )
-            .with_detail(
-                masks_detail()
-                    .map(|d| format!("read past the 52-byte header (over-read); {d}"))
-                    .unwrap_or_else(|| "read past the 52-byte header (over-read)".into()),
-            ),
-        )?;
-    }
-
-    // ── holes ────────────────────────────────────────────────────────
-    if overreads {
-        // The V4 colour block the decoder skips after the header, up to 14 + 108.
-        let zone_start = if ihsize == 52 { dib_end + 4 } else { dib_end };
-        if zone_start < before.min(14 + 108) {
-            fill_top_level_holes(&mut inv, zone_start..before.min(14 + 108), |_| {
-                (
-                    Disposition::Skipped,
-                    Some(
-                        "read by the decoder as the V4 colour block of the header (52/56/64-byte headers are over-read), then skipped"
-                            .into(),
-                    ),
-                )
-            })?;
-        }
-    }
     fill_top_level_holes(&mut inv, 0..before, |_| {
         (
             Disposition::Unreferenced,

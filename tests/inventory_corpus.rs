@@ -201,11 +201,7 @@ fn bmp_corpus() {
     let mut t = TRUNCATED_BUT_DECODED.lock().unwrap().clone();
     t.sort();
     eprintln!("decoded despite a truncated pixel array: {t:?}");
-    assert_eq!(
-        t,
-        ["rgb32h52.bmp", "rgba32h56.bmp"],
-        "files the 52/56/64-byte header over-read leaves short"
-    );
+    assert!(t.is_empty(), "unexpected truncated BMP pixel arrays: {t:?}");
     assert!(accepted >= 80, "decodable bmp files: {accepted}");
 }
 

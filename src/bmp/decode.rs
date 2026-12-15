@@ -568,7 +568,14 @@ impl<'a> BmpDecoderState<'a> {
                 planes = self.bytes.get_u16_le_err()?;
                 bpp = self.bytes.get_u16_le_err()?;
                 compression = if ihsize >= 40 {
-                    match BmpCompression::from_u32(self.bytes.get_u32_le_err()?, is_permissive) {
+                    let code = self.bytes.get_u32_le_err()?;
+                    // OS/2 uses 3 for Huffman and 4 for RLE24, not Windows bitfields.
+                    let compression = if ihsize == 64 && code > 2 {
+                        None
+                    } else {
+                        BmpCompression::from_u32(code, is_permissive)
+                    };
+                    match compression {
                         Some(c) => c,
                         None => {
                             return Err(at!(BitmapError::UnsupportedVariant(
@@ -633,31 +640,23 @@ impl<'a> BmpDecoderState<'a> {
                     // Bitfield masks: embedded in header for ihsize >= 52
                     // (BITMAPV2INFOHEADER+), or external (after 40-byte header)
                     // when compression is BI_BITFIELDS.
-                    if ihsize >= 52 || compression == BmpCompression::Bitfields {
+                    if matches!(ihsize, 52 | 56 | 108 | 124)
+                        || (ihsize == 40 && compression == BmpCompression::Bitfields)
+                    {
                         self.rgb_bitfields[0] = self.bytes.get_u32_le_err()?;
                         self.rgb_bitfields[1] = self.bytes.get_u32_le_err()?;
                         self.rgb_bitfields[2] = self.bytes.get_u32_le_err()?;
                     }
 
-                    let mut _colorspace_type: u32 = 0;
-
-                    if ihsize > 40 {
-                        // Alpha mask (V4+)
+                    if matches!(ihsize, 56 | 108 | 124) {
                         self.rgb_bitfields[3] = self.bytes.get_u32_le_err()?;
-                        _colorspace_type = self.bytes.get_u32_le_err()?;
-
-                        // Color primaries (9 fixed-point values) + gamma (3)
-                        self.bytes.skip(4 * 9)?; // primaries
-                        self.bytes.skip(4 * 3)?; // gamma
                     }
 
-                    if ihsize > 108 {
-                        // BMP v5: intent, ICC profile data/size, reserved
-                        let _intent = self.bytes.get_u32_le_err()?;
-                        let _profile_data = self.bytes.get_u32_le_err()?;
-                        let _profile_size = self.bytes.get_u32_le_err()?;
-                        // Skip reserved
-                        self.bytes.skip(4)?;
+                    match ihsize {
+                        64 => self.bytes.skip(24)?,  // OS/2 2.x extension fields
+                        108 => self.bytes.skip(52)?, // V4 color space, endpoints and gamma
+                        124 => self.bytes.skip(68)?, // V4 fields plus V5 profile and intent
+                        _ => {}
                     }
                 }
             }
@@ -712,6 +711,18 @@ impl<'a> BmpDecoderState<'a> {
         if bpp == 0 {
             return Err(at!(BitmapError::InvalidHeader(
                 "BMP bit depth is zero".into()
+            )));
+        }
+
+        if matches!(compression, BmpCompression::Rle4 | BmpCompression::Rle8)
+            && !matches!(
+                (compression, bpp),
+                (BmpCompression::Rle4, 4) | (BmpCompression::Rle8, 8)
+            )
+        {
+            return Err(at!(BitmapError::UnsupportedVariant(
+                UnsupportedKind::Feature,
+                alloc::format!("unsupported BMP {compression:?} depth {bpp}")
             )));
         }
 
@@ -955,6 +966,11 @@ impl<'a> BmpDecoderState<'a> {
             if self.pix_fmt == BmpPixelFormat::Pal8 {
                 self.expand_palette(&scanline_data, buf, false)?;
                 self.flip_vertically = true;
+            } else {
+                // RLE8 without a color table is grayscale. The RLE walker
+                // already placed the rows in display order.
+                buf.copy_from_slice(&scanline_data);
+                self.flip_vertically = false;
             }
         } else {
             match self.depth {

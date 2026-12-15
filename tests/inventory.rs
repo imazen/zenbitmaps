@@ -567,7 +567,7 @@ mod bmp {
         v
     }
 
-    /// A 52-byte-header file: the decoder over-reads the V4 colour block.
+    /// A 52-byte-header file with distinguishable pixel and trailing bytes.
     pub(super) fn header52() -> Vec<u8> {
         let mut s = Spec::new(52, 2, 1, 24);
         s.off = 66;
@@ -689,7 +689,7 @@ mod bmp {
     }
 
     #[test]
-    fn pinned_header52_overread() {
+    fn pinned_header52_pixel_start() {
         let v = header52();
         let inv = inventory_of(BmpDecoderConfig::new(), &v);
         assert_parts(
@@ -707,10 +707,8 @@ mod bmp {
                 "  field colors-used 46..50 dropped",
                 "  field colors-important 50..54 dropped",
                 "  field masks 54..66 dropped",
-                "field alpha-mask 66..70 dropped",
-                "gap - 70..122 skipped",
-                "block pixel-array 122..130 image-data",
-                "gap - 130..134 trailing",
+                "block pixel-array 66..74 image-data",
+                "gap - 74..134 trailing",
             ],
         );
         zencodec_testkit::check_inventory(BmpDecoderConfig::new(), &v).unwrap();
