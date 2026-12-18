@@ -208,6 +208,7 @@ impl zencodec::encode::EncodeJob for TgaEncodeJob {
             limits: self.limits,
             pulse: self.pulse,
             plan,
+            failed: false,
             declared: (
                 declaration.width,
                 declaration.height,
@@ -253,6 +254,7 @@ impl TgaEncoder {
 fn pixel_slice_to_tga_layout(
     desc: &PixelFormat,
 ) -> Result<crate::PixelLayout, At<zencodec::CodecError>> {
+    super::validate_encode_format(desc, TGA_ENCODE_DESCRIPTORS)?;
     match (desc.layout().sample(), desc.layout().order()) {
         (SampleType::U8, ChannelOrder::Rgb) => Ok(crate::PixelLayout::Rgb8),
         (SampleType::U8, ChannelOrder::Rgba) => Ok(crate::PixelLayout::Rgba8),
@@ -270,7 +272,12 @@ impl zencodec::encode::Encoder for TgaEncoder {
     }
 
     fn encode(self, pixels: PixelView<'_>) -> Result<EncodeOutput, Self::Error> {
-        let reduced = super::reduce_for_raw_encode(&pixels, |_| true);
+        super::validate_encode_format(pixels.format(), TGA_ENCODE_DESCRIPTORS)?;
+        super::validate_encode_opacity(&pixels, &self.pulse)?;
+        let reduced = super::reduce_for_raw_encode(&pixels, |d| {
+            super::validate_encode_format(d, TGA_ENCODE_DESCRIPTORS).is_ok()
+        });
+
         match reduced {
             Some(buf) => self.encode_native_pixels(buf.as_view()),
             None => self.encode_native_pixels(pixels),
@@ -310,6 +317,7 @@ pub struct TgaRowEncoder {
     limits: Option<ResourceLimits>,
     pulse: zencodec::SharedPulse,
     plan: EncodePlan,
+    failed: bool,
     declared: (u32, u32, PixelFormat),
     layout: crate::PixelLayout,
     data: Vec<u8>,
@@ -349,38 +357,47 @@ impl zencodec::encode::RowEncoder for TgaRowEncoder {
     }
 
     fn push_rows(&mut self, rows: PixelView<'_>) -> Result<(), Self::Error> {
-        self.pulse.check().map_err(BitmapError::from)?;
-        let (decl_w, decl_h, ref decl_fmt) = self.declared;
-        let bad = || {
-            BitmapError::InvalidData("rows do not match the declared canvas or prior strips".into())
-        };
-        let total = self.total_rows.checked_add(rows.height()).ok_or_else(bad)?;
-        if decl_w != rows.width() || total > decl_h || decl_fmt != rows.format() {
-            return Err(bad().into());
-        }
-        let limits = self.effective_limits();
-        if let Some(ref lim) = limits {
-            lim.check(rows.width(), total)
+        super::check_row_encoder(self.failed)?;
+        let result = (|| {
+            self.pulse.check().map_err(BitmapError::from)?;
+            let (decl_w, decl_h, ref decl_fmt) = self.declared;
+            let bad = || {
+                BitmapError::InvalidData(
+                    "rows do not match the declared canvas or prior strips".into(),
+                )
+            };
+            let total = self.total_rows.checked_add(rows.height()).ok_or_else(bad)?;
+            if decl_w != rows.width() || total > decl_h || decl_fmt != rows.format() {
+                return Err(bad().into());
+            }
+            super::validate_encode_opacity(&rows, &self.pulse)?;
+            let limits = self.effective_limits();
+            if let Some(ref lim) = limits {
+                lim.check(rows.width(), total)
+                    .map_err(zencodec::CodecError::of)?;
+            }
+            let total_bytes = (rows.width() as usize)
+                .checked_mul(total as usize)
+                .and_then(|n| n.checked_mul(self.layout.bytes_per_pixel()))
+                .ok_or_else(|| BitmapError::OutOfMemory("row accumulation overflow".into()))?;
+            crate::limits::check_output_size(total_bytes, limits.as_ref())
                 .map_err(zencodec::CodecError::of)?;
-        }
-        let total_bytes = (rows.width() as usize)
-            .checked_mul(total as usize)
-            .and_then(|n| n.checked_mul(self.layout.bytes_per_pixel()))
-            .ok_or_else(|| BitmapError::OutOfMemory("row accumulation overflow".into()))?;
-        crate::limits::check_output_size(total_bytes, limits.as_ref())
-            .map_err(zencodec::CodecError::of)?;
-        let row_bytes = rows.width() as usize * self.layout.bytes_per_pixel();
-        self.data
-            .try_reserve(row_bytes * rows.height() as usize)
-            .map_err(|_| BitmapError::OutOfMemory("row accumulation".into()))?;
-        for y in 0..rows.height() {
-            self.data.extend_from_slice(&rows.row(y)[..row_bytes]);
-        }
-        self.total_rows = total;
-        Ok(())
+            let row_bytes = rows.width() as usize * self.layout.bytes_per_pixel();
+            self.data
+                .try_reserve(row_bytes * rows.height() as usize)
+                .map_err(|_| BitmapError::OutOfMemory("row accumulation".into()))?;
+            for y in 0..rows.height() {
+                self.data.extend_from_slice(&rows.row(y)[..row_bytes]);
+            }
+            self.total_rows = total;
+            Ok(())
+        })();
+        self.failed = result.is_err();
+        result
     }
 
     fn finish_output(self) -> Result<OutputFinish<EncodeOutput>, Self::Error> {
+        super::check_row_encoder(self.failed)?;
         self.pulse.check().map_err(BitmapError::from)?;
         let (decl_w, decl_h, _) = self.declared;
         if self.total_rows != decl_h {

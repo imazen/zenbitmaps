@@ -6,6 +6,18 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+- Apply lossless decode preferences consistently across whole-image and row APIs.
+  Charge negotiated buffers to the memory limit and preserve the source transfer.
+- Report native RGB F32 for HDR and RGB PFM, and retain probe color metadata
+  on decoded output. RGBE decoding applies cumulative exposure and refuses XYZE
+  or unsupported color signaling. RGBE encoding linearizes typed sRGB8 input.
+- Validate encode sample packing, color and alpha before writing. PNM BGRA8
+  writes PAM with alpha, and row encoders cannot finish after a failed push.
+- Respect BMP DIB boundaries and external alpha masks. Decode palette-free
+  RLE8 as grayscale and reject unsupported RLE depth combinations.
+- Use published zenpng 0.2.0, lock zenpixels-convert 0.6.2 in the root and
+  fuzz builds, and correct the Rust CodeQL initialization mode.
+
 ## [0.2.0] - 2026-12-09
 
 - Release against published crates.io `zenpixels 0.6`, `zenpixels-convert 0.6.1`, `zencodec 0.2`, `garb 0.3.0`, `enough 0.4.5`, and `whereat 0.1.5`, dropping all `[patch.crates-io]` git pins.

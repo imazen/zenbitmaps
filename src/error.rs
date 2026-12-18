@@ -27,7 +27,7 @@ pub type Result<T> = core::result::Result<T, At<BitmapError>>;
 /// Which kind of "unsupported" a [`BitmapError::UnsupportedVariant`] describes.
 ///
 /// Mirrors the origin-first split in zencodec's `UnsupportedImageKind` — when
-/// the `zencodec` feature is enabled, [`category()`](zencodec::CategorizedError::category)
+/// the `zencodec` feature is enabled, `CategorizedError::category()`
 /// maps [`Type`](Self::Type) to `ImageError::Unsupported(UnsupportedImageKind::Type)`
 /// and [`Feature`](Self::Feature) to `..::Feature` — but this enum has no
 /// dependency on `zencodec` itself, so it stays available in the bare
@@ -229,8 +229,8 @@ impl zencodec::errors::CategorizedError for BitmapError {
 ///
 /// Mirrors zenpng/zenwebp/zengif/zenjxl/zenavif's identical bridge:
 /// `.start_at()` begins the location trace; [`CodecError::of`](zencodec::CodecError::of)
-/// then reads the [`category`](zencodec::CategorizedError::category) *and* the
-/// [`codec_name`](zencodec::CategorizedError::codec_name) from the value,
+/// then reads the `category` *and* the
+/// `codec_name` from the value,
 /// keeping the trace on the outside. With this, `?`/`.into()` on a bare
 /// `BitmapError` auto-wraps into the envelope the zencodec trait impls return.
 ///

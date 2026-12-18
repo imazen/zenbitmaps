@@ -44,9 +44,15 @@ fn declared_tga_checks_before_mutating_and_preserves_strided_samples() {
         e.push_rows(PixelView::new(&[1, 2, 3], 1, 1, 3, &formats::RGB8_SRGB).unwrap())
             .is_err()
     );
+    assert!(e.push_rows(pixels()).is_err());
+    assert!(e.finish().is_err());
+    let mut e = row_encoder(2, 2).unwrap();
+    e.push_rows(pixels()).unwrap();
+    assert_eq!(e.finish().unwrap().into_vec(), want);
+    let mut e = row_encoder(2, 2).unwrap();
     e.push_rows(pixels()).unwrap();
     assert!(e.push_rows(pixels()).is_err());
-    assert_eq!(e.finish().unwrap().into_vec(), want);
+    assert!(e.finish().is_err());
 }
 
 #[test]

@@ -153,6 +153,7 @@ impl BmpEncodeJob {
             self.policy,
             &BMP_ENCODE_CAPS,
         )?;
+        super::validate_encode_format(&decl.pixel_format, BMP_ENCODE_FORMATS)?;
         if bmp_layout(&decl.pixel_format).is_none() {
             return Err(BmpEncoder::reject(
                 zencodec::UnsupportedOperation::PixelFormat,
@@ -243,6 +244,7 @@ impl zencodec::encode::EncodeJob for BmpEncodeJob {
             pulse: self.pulse,
             policy: self.policy,
             plan,
+            failed: false,
             declared: (
                 declaration.width,
                 declaration.height,
@@ -295,13 +297,13 @@ impl BmpEncoder {
         // `super::reduce_for_raw_encode`. BMP encodes only 24-bit RGB and
         // 32-bit RGBA/BGRA, so the predicate forbids the →Gray narrowing
         // while still allowing dead-alpha and bit-depth reductions.
+        if !pixels.format().packing().is_full()
+            || pixels.format().alpha() == zenpixels::AlphaMode::Premultiplied
+        {
+            return Err(BitmapError::from(zencodec::UnsupportedOperation::PixelFormat).into());
+        }
         let reduced = super::reduce_for_raw_encode(&pixels, |d| {
-            matches!(
-                (d.layout().sample(), d.layout().order()),
-                (SampleType::U8, ChannelOrder::Rgb)
-                    | (SampleType::U8, ChannelOrder::Rgba)
-                    | (SampleType::U8, ChannelOrder::Bgra)
-            )
+            super::validate_encode_format(d, BMP_ENCODE_FORMATS).is_ok()
         });
         // The reduced buffer and caller view have independent borrow lifetimes.
         // Dispatch separately instead of unifying the invariant raster lifetimes.
@@ -324,6 +326,8 @@ impl BmpEncoder {
             limits.check(w, h).map_err(zencodec::CodecError::of)?;
         }
 
+        super::validate_encode_format(desc, BMP_ENCODE_FORMATS)?;
+        super::validate_encode_opacity(&pixels, stop)?;
         let bytes = super::contiguous_bytes(&pixels)?;
         let Some((layout, alpha)) = bmp_layout(desc) else {
             return Err(BitmapError::from(zencodec::UnsupportedOperation::PixelFormat).into());
@@ -358,6 +362,7 @@ pub struct BmpRowEncoder {
     pulse: zencodec::SharedPulse,
     policy: Option<zencodec::encode::EncodePolicy>,
     plan: EncodePlan,
+    failed: bool,
     declared: (u32, u32, PixelFormat),
     data: Vec<u8>,
     rows_pushed: u32,
@@ -392,46 +397,56 @@ impl zencodec::encode::RowEncoder for BmpRowEncoder {
     }
 
     fn push_rows(&mut self, rows: PixelView<'_>) -> Result<(), Self::Error> {
-        self.pulse
-            .check()
-            .map_err(|r| At::<zencodec::CodecError>::from(BitmapError::from(r)))?;
-        let (decl_w, decl_h, ref decl_fmt) = self.declared;
-        if rows.width() != decl_w || rows.format() != decl_fmt {
-            return Err(
-                BitmapError::InvalidData("push_rows: rows differ from declaration".into()).into(),
-            );
-        }
-        let height = self.rows_pushed.checked_add(rows.height()).ok_or_else(|| {
-            At::<zencodec::CodecError>::from(BitmapError::InvalidData("too many rows".into()))
-        })?;
-        if height > decl_h {
-            return Err(
-                BitmapError::InvalidData("push_rows: more rows than declared".into()).into(),
-            );
-        }
-        if let Some(limits) = self.effective_limits() {
-            limits
-                .check(decl_w, height)
-                .map_err(zencodec::CodecError::of)?;
-        }
-        let row_bytes = decl_w as usize * decl_fmt.layout().bytes_per_pixel();
-        if self.data.is_empty() {
-            // The declaration checked this product and admitted its budget.
-            // Reserve once, without geometric growth or per-strip reallocations.
-            self.data
-                .try_reserve_exact(row_bytes * decl_h as usize)
-                .map_err(|_| {
-                    At::<zencodec::CodecError>::from(BitmapError::OutOfMemory("BMP rows".into()))
-                })?;
-        }
-        for y in 0..rows.height() {
-            self.data.extend_from_slice(&rows.row(y)[..row_bytes]);
-        }
-        self.rows_pushed = height;
-        Ok(())
+        super::check_row_encoder(self.failed)?;
+        let result = (|| {
+            self.pulse
+                .check()
+                .map_err(|r| At::<zencodec::CodecError>::from(BitmapError::from(r)))?;
+            let (decl_w, decl_h, ref decl_fmt) = self.declared;
+            if rows.width() != decl_w || rows.format() != decl_fmt {
+                return Err(BitmapError::InvalidData(
+                    "push_rows: rows differ from declaration".into(),
+                )
+                .into());
+            }
+            let height = self.rows_pushed.checked_add(rows.height()).ok_or_else(|| {
+                At::<zencodec::CodecError>::from(BitmapError::InvalidData("too many rows".into()))
+            })?;
+            if height > decl_h {
+                return Err(
+                    BitmapError::InvalidData("push_rows: more rows than declared".into()).into(),
+                );
+            }
+            if let Some(limits) = self.effective_limits() {
+                limits
+                    .check(decl_w, height)
+                    .map_err(zencodec::CodecError::of)?;
+            }
+            super::validate_encode_opacity(&rows, &self.pulse)?;
+            let row_bytes = decl_w as usize * decl_fmt.layout().bytes_per_pixel();
+            if self.data.is_empty() {
+                // The declaration checked this product and admitted its budget.
+                // Reserve once, without geometric growth or per-strip reallocations.
+                self.data
+                    .try_reserve_exact(row_bytes * decl_h as usize)
+                    .map_err(|_| {
+                        At::<zencodec::CodecError>::from(BitmapError::OutOfMemory(
+                            "BMP rows".into(),
+                        ))
+                    })?;
+            }
+            for y in 0..rows.height() {
+                self.data.extend_from_slice(&rows.row(y)[..row_bytes]);
+            }
+            self.rows_pushed = height;
+            Ok(())
+        })();
+        self.failed = result.is_err();
+        result
     }
 
     fn finish_output(self) -> Result<OutputFinish<EncodeOutput>, Self::Error> {
+        super::check_row_encoder(self.failed)?;
         let (decl_w, decl_h, decl_fmt) = self.declared;
         if self.rows_pushed != decl_h {
             return Err(BitmapError::InvalidData("finish: fewer rows than declared".into()).into());

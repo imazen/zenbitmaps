@@ -166,6 +166,7 @@ impl RowStream {
         if let Some(l) = &self.limits {
             l.check(self.width, total).map_err(CodecError::of)?;
         }
+        super::validate_encode_opacity(&rows, stop)?;
         // Encode straight into the output buffer: packed strips in one call,
         // strided ones a row at a time (no gathering copy). A strip that fails
         // leaves nothing behind.
@@ -243,7 +244,7 @@ pub(crate) fn pnm_file(desc: &PixelFormat) -> Option<RowFile> {
         (SampleType::U8, ChannelOrder::Rgb) => RowFile::Pnm(PnmFormat::Ppm, PixelLayout::Rgb8),
         (SampleType::U8, ChannelOrder::Rgba) => RowFile::Pnm(PnmFormat::Pam, PixelLayout::Rgba8),
         (SampleType::U8, ChannelOrder::Gray) => RowFile::Pnm(PnmFormat::Pgm, PixelLayout::Gray8),
-        (SampleType::U8, ChannelOrder::Bgra) => RowFile::Pnm(PnmFormat::Ppm, PixelLayout::Bgra8),
+        (SampleType::U8, ChannelOrder::Bgra) => RowFile::Pnm(PnmFormat::Pam, PixelLayout::Bgra8),
         _ => return None,
     })
 }

@@ -196,6 +196,7 @@ impl zencodec::encode::EncodeJob for HdrEncodeJob {
             limits: self.limits,
             pulse: self.pulse,
             plan,
+            failed: false,
             stream,
             sent: 0,
         };
@@ -287,6 +288,7 @@ pub struct HdrRowEncoder {
     limits: Option<ResourceLimits>,
     pulse: zencodec::SharedPulse,
     plan: EncodePlan,
+    failed: bool,
     stream: super::row_stream::RowStream,
     sent: u64,
 }
@@ -307,26 +309,41 @@ impl zencodec::encode::RowEncoder for HdrRowEncoder {
     }
 
     fn push_rows(&mut self, rows: PixelView<'_>) -> Result<(), Self::Error> {
-        self.stream.push(rows, &self.pulse)?;
-        let total = self.sent + self.pending_output().len() as u64;
-        super::check_output_total(self.limits.as_ref(), total)
+        super::check_row_encoder(self.failed)?;
+        let result = (|| {
+            self.stream.push(rows, &self.pulse)?;
+            let total = self.sent + self.pending_output().len() as u64;
+            super::check_output_total(self.limits.as_ref(), total)
+        })();
+        self.failed = result.is_err();
+        result
     }
 
     fn pending_output(&self) -> &[u8] {
+        if self.failed {
+            return &[];
+        }
         self.stream.pending()
     }
 
     fn consume_output(&mut self, n: usize) {
+        if self.failed {
+            return;
+        }
         self.sent += n.min(self.pending_output().len()) as u64;
         self.stream.consume(n);
     }
 
     fn take_output(&mut self, into: &mut Vec<u8>) {
+        if self.failed {
+            return;
+        }
         self.sent += self.pending_output().len() as u64;
         self.stream.take_into(into);
     }
 
     fn finish_output(self) -> Result<OutputFinish<EncodeOutput>, Self::Error> {
+        super::check_row_encoder(self.failed)?;
         let out = EncodeOutput::new(self.stream.finish(&self.pulse)?, ImageFormat::Hdr);
         super::check_output_total(self.limits.as_ref(), self.sent + out.data().len() as u64)?;
         Ok(OutputFinish::forward(out))

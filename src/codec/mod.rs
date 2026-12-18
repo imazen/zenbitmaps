@@ -534,6 +534,57 @@ pub(crate) fn wrap_sink_error(
     BitmapError::InvalidData(err.to_string()).into()
 }
 
+/// Require a stored layout and color interpretation the file writer can carry.
+fn validate_encode_format(
+    format: &PixelFormat,
+    supported: &[PixelFormat],
+) -> Result<(), whereat::At<zencodec::CodecError>> {
+    let supported_opaque = format.alpha() == zenpixels::AlphaMode::Opaque
+        && format
+            .clone()
+            .with_alpha(zenpixels::AlphaMode::Straight)
+            .is_ok_and(|straight| supported.contains(&straight));
+    if supported.contains(format) || supported_opaque {
+        Ok(())
+    } else {
+        Err(BitmapError::from(zencodec::UnsupportedOperation::PixelFormat).into())
+    }
+}
+
+/// A logically opaque view may still contain arbitrary stored alpha. The
+/// raw writers accept it only when the stored lane already encodes opacity.
+fn validate_encode_opacity(
+    pixels: &PixelView<'_>,
+    stop: &dyn Stop,
+) -> Result<(), whereat::At<zencodec::CodecError>> {
+    let format = pixels.format();
+    if format.alpha() != zenpixels::AlphaMode::Opaque || pixels.attached_claims().all_opaque {
+        return Ok(());
+    }
+    let bpp = format.layout().bytes_per_pixel();
+    let alpha_bytes = format.sample().byte_size();
+    for y in 0..pixels.height() {
+        stop.check().map_err(BitmapError::from)?;
+        let active = &pixels.row(y)[..pixels.width() as usize * bpp];
+        if active
+            .chunks_exact(bpp)
+            .any(|pixel| pixel[bpp - alpha_bytes..].iter().any(|&v| v != 255))
+        {
+            return Err(BitmapError::from(zencodec::UnsupportedOperation::PixelFormat).into());
+        }
+    }
+    Ok(())
+}
+
+fn check_row_encoder(failed: bool) -> Result<(), whereat::At<zencodec::CodecError>> {
+    if failed {
+        return Err(
+            BitmapError::InvalidData("row encoder failed on an earlier operation".into()).into(),
+        );
+    }
+    Ok(())
+}
+
 /// Shared declaration validation for `EncodeJob::plan_encode` and `EncodeJob::row_encoder`.
 pub(crate) fn validate_encode_declaration(
     decl: &zencodec::encode::EncodeDeclaration,

@@ -57,14 +57,10 @@ and `into_owned() -> DecodeOutput<'static>` are **methods**. `PixelLayout` and
 `ImageFormat` are `#[non_exhaustive]` enums — a `match` on either needs a wildcard
 (`_ =>`) arm.
 
-**`encode_ppm` contract.** P6 is RGB-only and `encode_ppm` always writes
-**`maxval = 255`** (8-bit). It accepts `Rgb8` (verbatim), `Bgr8`/`Rgba8`/`Bgra8`
-(swizzled to RGB; alpha dropped), and `Gray8` (replicated to R=G=B). Any other
-layout — including the 16-bit/float ones (`Gray16`, `Rgb16`, `Rgba16`, `GrayF32`,
-`RgbF32`) and `Bgrx8` — is **rejected** with `BitmapError::UnsupportedVariant`
-(it does not silently truncate or mis-encode). For 16-bit/float output use
-`encode_pam` (16-bit integer) or `encode_pfm` (float); `encode_pgm` is the
-grayscale analog (also 8-bit `maxval = 255`).
+**PNM encoding.** `encode_ppm` writes P6 with `MAXVAL 255` for RGB8
+and compatible 8-bit layouts, or `MAXVAL 65535` for RGB16. `encode_pgm`
+writes P5 from Gray8 or Gray16. Use `encode_pam` for alpha and `encode_pfm`
+for floating-point samples.
 
 ### Output pixel layout (read `decoded.layout`)
 
@@ -352,15 +348,28 @@ directly (`tracing::error!("{e}")`) records where it came from.
 | `std` | Enable `std` support (not required — `no_std` + `alloc` by default) |
 | `all` | All format + pixel API features |
 
-With `zencodec`, every format decodes incrementally through
-`DecodeJob::dyn_incremental_decoder`, so the drivers in zencodec-io run it over
-files, streams and async sources and rows arrive as bytes do. QOI, binary PNM,
-farbfeld and HDR decode each strip straight from the driver's bytes; PFM reads
-its bottom-up rows with range requests; ASCII PNM, BMP and TGA report the header
-early and decode once the whole file is there. QOI, PNM, farbfeld and HDR
-encoders stream their output after `Encoder::begin`, byte-identical to a one-shot
-encode of the same pixels (PFM, BMP and TGA store rows bottom-up and write at
-`finish`).
+The `zencodec` feature uses zencodec 0.2 and zenpixels 0.6. Pass an
+empty preference list for native output. Whole-image, push, incremental,
+and available pull decoders honor lossless layout preferences, preserving
+color interpretation and live alpha. `output_info()` describes native output.
+HDR and RGB PFM deliver three-channel linear F32. PNM integer samples use
+the common sRGB interpretation. Netpbm's nominal PGM and PPM transfer is
+BT.709, and these formats carry no tag that distinguishes the two.
+
+RGBE decode undoes cumulative `EXPOSURE`. Files with unspecified RGB
+primaries use the linear BT.709/D65 convention. Explicit BT.709/D65
+primaries are accepted, including the conventional rounded white point.
+XYZE, other explicit primaries, and non-unit `COLORCORR` return an
+unsupported-format error. The zencodec encoder linearizes sRGB8 before
+writing RGBE. The raw `encode_hdr` API treats RGB8 byte values as linear.
+
+Binary PNM, farbfeld, HDR, and QOI decode from bounded strips. PFM,
+uncompressed BMP, and bottom-up uncompressed TGA can request byte ranges.
+ASCII PNM, BMP RLE, and bottom-up TGA RLE need the whole input. QOI, integer
+PNM, farbfeld, and HDR can emit bytes before completion, while PFM, BMP,
+and TGA row encoders buffer the frame. A failed row push ends that
+encoding session. Native writers accept their declared packed formats
+and refuse unsupported sample packing, color spaces, and alpha modes.
 
 ## API
 

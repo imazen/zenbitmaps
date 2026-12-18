@@ -161,6 +161,7 @@ impl QoiEncodeJob {
             self.policy,
             &QOI_ENCODE_CAPS,
         )?;
+        super::validate_encode_format(&decl.pixel_format, QOI_ENCODE_FORMATS)?;
         let _ = qoi_channels(&decl.pixel_format)?;
         let plan = EncodePlan::rows(OutputTiming::streaming(0))
             .with_retention(InputRetention::bounded_strip(0));
@@ -247,6 +248,7 @@ impl zencodec::encode::EncodeJob for QoiEncodeJob {
             limits: self.limits,
             pulse: self.pulse,
             plan,
+            failed: false,
             state: QoiStreamState {
                 out,
                 index: [[0; 4]; 64],
@@ -310,13 +312,13 @@ impl QoiEncoder {
         // `super::reduce_for_raw_encode`. QOI has no grayscale layout, so
         // the predicate forbids the →Gray narrowing (chroma-free RGB stays
         // RGB) while still allowing dead-alpha and bit-depth reductions.
+        if !pixels.format().packing().is_full()
+            || pixels.format().alpha() == zenpixels::AlphaMode::Premultiplied
+        {
+            return Err(BitmapError::from(zencodec::UnsupportedOperation::PixelFormat).into());
+        }
         let reduced = super::reduce_for_raw_encode(&pixels, |d| {
-            matches!(
-                (d.layout().sample(), d.layout().order()),
-                (SampleType::U8, ChannelOrder::Rgb)
-                    | (SampleType::U8, ChannelOrder::Rgba)
-                    | (SampleType::U8, ChannelOrder::Bgra)
-            )
+            super::validate_encode_format(d, QOI_ENCODE_FORMATS).is_ok()
         });
         // The reduced buffer and caller view have independent borrow lifetimes.
         // Dispatch separately instead of unifying the invariant raster lifetimes.
@@ -339,6 +341,8 @@ impl QoiEncoder {
             limits.check(w, h).map_err(zencodec::CodecError::of)?;
         }
 
+        super::validate_encode_format(desc, QOI_ENCODE_FORMATS)?;
+        super::validate_encode_opacity(&pixels, stop)?;
         let bytes = super::contiguous_bytes(&pixels)?;
         let layout = match (desc.layout().sample(), desc.layout().order()) {
             (SampleType::U8, ChannelOrder::Rgb) => crate::PixelLayout::Rgb8,
@@ -401,6 +405,7 @@ pub struct QoiRowEncoder {
     limits: Option<ResourceLimits>,
     pulse: zencodec::SharedPulse,
     plan: EncodePlan,
+    failed: bool,
     state: QoiStreamState,
     /// Bytes handed out through `consume_output` / `take_output` (whole-file output limit).
     sent: u64,
@@ -492,60 +497,66 @@ impl zencodec::encode::RowEncoder for QoiRowEncoder {
     }
 
     fn push_rows(&mut self, rows: PixelView<'_>) -> Result<(), Self::Error> {
-        self.pulse
-            .check()
-            .map_err(|r| At::<zencodec::CodecError>::from(BitmapError::from(r)))?;
-        let total_rows = self
-            .state
-            .validate_strip(rows.width(), rows.height(), rows.format())?;
-        let row_bytes = self.state.width as usize * self.state.channels;
+        super::check_row_encoder(self.failed)?;
+        let result = (|| {
+            self.pulse
+                .check()
+                .map_err(|r| At::<zencodec::CodecError>::from(BitmapError::from(r)))?;
+            let total_rows =
+                self.state
+                    .validate_strip(rows.width(), rows.height(), rows.format())?;
+            super::validate_encode_opacity(&rows, &self.pulse)?;
+            let row_bytes = self.state.width as usize * self.state.channels;
 
-        if self.state.needs_swizzle {
-            self.state.swizzle_buf.clear();
-            let strip_bytes = row_bytes * rows.height() as usize;
-            if self.state.swizzle_buf.capacity() < strip_bytes {
-                self.state.swizzle_buf.reserve(strip_bytes);
-            }
-            if let Some(bytes) = rows.as_contiguous_bytes() {
-                self.state.swizzle_buf.extend_from_slice(bytes);
+            if self.state.needs_swizzle {
+                self.state.swizzle_buf.clear();
+                let strip_bytes = row_bytes * rows.height() as usize;
+                if self.state.swizzle_buf.capacity() < strip_bytes {
+                    self.state.swizzle_buf.reserve(strip_bytes);
+                }
+                if let Some(bytes) = rows.as_contiguous_bytes() {
+                    self.state.swizzle_buf.extend_from_slice(bytes);
+                } else {
+                    for y in 0..rows.height() {
+                        self.state
+                            .swizzle_buf
+                            .extend_from_slice(&rows.row(y)[..row_bytes]);
+                    }
+                }
+                crate::swizzle::swap_rb_4(&mut self.state.swizzle_buf);
+                let px_count = self.state.swizzle_buf.len() / 4;
+                let worst = px_count * 5 + 8;
+                let needed = self.state.len + worst;
+                if self.state.out.len() < needed {
+                    let new_len = needed
+                        .max(self.state.out.len().saturating_mul(2))
+                        .max(self.state.out.capacity());
+                    self.state.out.resize(new_len, 0);
+                }
+                let dst = &mut self.state.out[self.state.len..self.state.len + worst];
+                let written = encode_strip::<4>(
+                    &mut self.state.index,
+                    &mut self.state.px_rgba,
+                    &mut self.state.run,
+                    &self.state.swizzle_buf,
+                    dst,
+                )
+                .map_err(At::<zencodec::CodecError>::from)?;
+                self.state.len += written;
+            } else if let Some(bytes) = rows.as_contiguous_bytes() {
+                self.state.encode_packed_rgba_or_rgb(bytes)?;
             } else {
                 for y in 0..rows.height() {
                     self.state
-                        .swizzle_buf
-                        .extend_from_slice(&rows.row(y)[..row_bytes]);
+                        .encode_packed_rgba_or_rgb(&rows.row(y)[..row_bytes])?;
                 }
             }
-            crate::swizzle::swap_rb_4(&mut self.state.swizzle_buf);
-            let px_count = self.state.swizzle_buf.len() / 4;
-            let worst = px_count * 5 + 8;
-            let needed = self.state.len + worst;
-            if self.state.out.len() < needed {
-                let new_len = needed
-                    .max(self.state.out.len().saturating_mul(2))
-                    .max(self.state.out.capacity());
-                self.state.out.resize(new_len, 0);
-            }
-            let dst = &mut self.state.out[self.state.len..self.state.len + worst];
-            let written = encode_strip::<4>(
-                &mut self.state.index,
-                &mut self.state.px_rgba,
-                &mut self.state.run,
-                &self.state.swizzle_buf,
-                dst,
-            )
-            .map_err(At::<zencodec::CodecError>::from)?;
-            self.state.len += written;
-        } else if let Some(bytes) = rows.as_contiguous_bytes() {
-            self.state.encode_packed_rgba_or_rgb(bytes)?;
-        } else {
-            for y in 0..rows.height() {
-                self.state
-                    .encode_packed_rgba_or_rgb(&rows.row(y)[..row_bytes])?;
-            }
-        }
-        self.state.rows = total_rows;
-        let total = self.sent + self.pending_output().len() as u64;
-        super::check_output_total(self.limits.as_ref(), total)
+            self.state.rows = total_rows;
+            let total = self.sent + self.pending_output().len() as u64;
+            super::check_output_total(self.limits.as_ref(), total)
+        })();
+        self.failed = result.is_err();
+        result
     }
 
     /// Zero-allocation in-place BGRA→RGBA swizzle before encoding straight
@@ -554,44 +565,56 @@ impl zencodec::encode::RowEncoder for QoiRowEncoder {
         &mut self,
         mut rows: zenpixels::PixelViewMut<'_>,
     ) -> Result<(), Self::Error> {
-        self.pulse
-            .check()
-            .map_err(|r| At::<zencodec::CodecError>::from(BitmapError::from(r)))?;
-        let total_rows = self
-            .state
-            .validate_strip(rows.width(), rows.height(), rows.format())?;
-        let row_bytes = self.state.width as usize * self.state.channels;
+        super::check_row_encoder(self.failed)?;
+        let result = (|| {
+            self.pulse
+                .check()
+                .map_err(|r| At::<zencodec::CodecError>::from(BitmapError::from(r)))?;
+            let total_rows =
+                self.state
+                    .validate_strip(rows.width(), rows.height(), rows.format())?;
+            super::validate_encode_opacity(&rows.as_view(), &self.pulse)?;
+            let row_bytes = self.state.width as usize * self.state.channels;
 
-        if self.state.needs_swizzle {
-            if let Some(bytes) = rows.as_contiguous_bytes_mut() {
-                crate::swizzle::swap_rb_4(bytes);
+            if self.state.needs_swizzle {
+                if let Some(bytes) = rows.as_contiguous_bytes_mut() {
+                    crate::swizzle::swap_rb_4(bytes);
+                    self.state.encode_packed_rgba_or_rgb(bytes)?;
+                } else {
+                    for y in 0..rows.height() {
+                        let row = &mut rows.row_mut(y)[..row_bytes];
+                        crate::swizzle::swap_rb_4(row);
+                        self.state.encode_packed_rgba_or_rgb(row)?;
+                    }
+                }
+            } else if let Some(bytes) = rows.as_view().as_contiguous_bytes() {
                 self.state.encode_packed_rgba_or_rgb(bytes)?;
             } else {
-                for y in 0..rows.height() {
-                    let row = &mut rows.row_mut(y)[..row_bytes];
-                    crate::swizzle::swap_rb_4(row);
-                    self.state.encode_packed_rgba_or_rgb(row)?;
+                let view = rows.as_view();
+                for y in 0..view.height() {
+                    self.state
+                        .encode_packed_rgba_or_rgb(&view.row(y)[..row_bytes])?;
                 }
             }
-        } else if let Some(bytes) = rows.as_view().as_contiguous_bytes() {
-            self.state.encode_packed_rgba_or_rgb(bytes)?;
-        } else {
-            let view = rows.as_view();
-            for y in 0..view.height() {
-                self.state
-                    .encode_packed_rgba_or_rgb(&view.row(y)[..row_bytes])?;
-            }
-        }
-        self.state.rows = total_rows;
-        let total = self.sent + self.pending_output().len() as u64;
-        super::check_output_total(self.limits.as_ref(), total)
+            self.state.rows = total_rows;
+            let total = self.sent + self.pending_output().len() as u64;
+            super::check_output_total(self.limits.as_ref(), total)
+        })();
+        self.failed = result.is_err();
+        result
     }
 
     fn pending_output(&self) -> &[u8] {
+        if self.failed {
+            return &[];
+        }
         &self.state.out[self.state.drained..self.state.len]
     }
 
     fn consume_output(&mut self, n: usize) {
+        if self.failed {
+            return;
+        }
         self.sent += n.min(self.pending_output().len()) as u64;
         let st = &mut self.state;
         st.drained = (st.drained + n).min(st.len);
@@ -607,6 +630,9 @@ impl zencodec::encode::RowEncoder for QoiRowEncoder {
     }
 
     fn take_output(&mut self, into: &mut Vec<u8>) {
+        if self.failed {
+            return;
+        }
         let n = self.pending_output().len();
         if n == 0 {
             return;
@@ -625,6 +651,7 @@ impl zencodec::encode::RowEncoder for QoiRowEncoder {
     }
 
     fn finish_output(self) -> Result<OutputFinish<EncodeOutput>, Self::Error> {
+        super::check_row_encoder(self.failed)?;
         use crate::qoi::rapid_qoi::{QOI_OP_RUN, QOI_PADDING};
 
         self.pulse
