@@ -190,7 +190,7 @@ and reference-test status by variant.
 - Detection: header heuristic (TGA has no magic bytes)
 
 **Radiance HDR** (`hdr` feature):
-- RGBE format with new-style per-channel RLE
+- RGBE format with new-style per-channel RLE. Decode accepts all axis orders and directions.
 - Decodes to `RgbF32` (linear float)
 - RGBE↔f32 via IEEE 754 bit manipulation (no libm, no unsafe)
 - Encodes from `RgbF32` or `Rgb8`
@@ -402,9 +402,9 @@ XYZE, other explicit primaries, and non-unit `COLORCORR` return an
 unsupported-format error. The zencodec encoder linearizes sRGB8 before
 writing RGBE. The raw `encode_hdr` API treats RGB8 byte values as linear.
 
-Binary PNM, farbfeld, HDR, and QOI decode from bounded strips. PFM,
+Binary PNM, farbfeld, top-down HDR rows, and QOI decode from bounded strips. PFM,
 uncompressed BMP, and bottom-up uncompressed TGA can request byte ranges.
-ASCII PNM, BMP RLE, and bottom-up TGA RLE need the whole input. QOI, integer
+ASCII PNM, BMP RLE, bottom-up TGA RLE, and HDR stored bottom-up or by column need the whole input. QOI, integer
 PNM, farbfeld, and HDR can emit bytes before completion, while PFM, BMP,
 and TGA row encoders buffer the frame. A failed row push ends that
 encoding session. Native writers accept their declared packed formats
