@@ -449,6 +449,20 @@ fn decode_dispatch<'a>(
 
 // ── PNM encode ───────────────────────────────────────────────────────
 
+pub use pnm::variants::PnmVariant;
+
+/// Encode a zenpixels view as plain PBM/PGM/PPM or packed PBM.
+///
+/// Pass sRGB Gray8/Gray16 for PBM or PGM and sRGB RGB8/RGB16 for PPM.
+/// PBM requires every sample to be either black (zero) or full-scale white.
+pub fn encode_pnm_variant(
+    pixels: zenpixels::PixelView<'_>,
+    variant: PnmVariant,
+    stop: impl Stop,
+) -> Result<alloc::vec::Vec<u8>> {
+    pnm::variants::encode(pixels, variant, &stop)
+}
+
 /// Encode pixels as PPM (P6, binary RGB).
 pub fn encode_ppm(
     pixels: &[u8],

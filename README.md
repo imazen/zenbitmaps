@@ -64,8 +64,10 @@ and `into_owned() -> DecodeOutput<'static>` are **methods**. `PixelLayout` and
 
 **PNM encoding.** `encode_ppm` writes P6 with `MAXVAL 255` for RGB8
 and compatible 8-bit layouts, or `MAXVAL 65535` for RGB16. `encode_pgm`
-writes P5 from Gray8 or Gray16. Use `encode_pam` for alpha and `encode_pfm`
-for floating-point samples.
+writes P5 from Gray8 or Gray16. Use `encode_pnm_variant` with a zenpixels view
+for P1 through P4, `encode_pam` for alpha, and `encode_pfm` for floating-point
+samples. The zencodec encoder selects P1 through P4 with
+`PnmEncoderConfig::with_variant`.
 
 ### Output pixel layout (read `decoded.layout`)
 
@@ -155,7 +157,7 @@ and reference-test status by variant.
 - P7 (PAM) — grayscale, RGB, and RGBA tuples, 8-bit and 16-bit
 - PFM — floating-point grayscale and RGB (32-bit per channel)
 - Integer PNM uses the sRGB convention. PFM samples are linear.
-- Decode: all 9 variants. Encode: P5/P6/P7/PFM (binary)
+- Decode and encode: P1–P7 and Pf/PF
 - Magic: `P1`-`P7`/`Pf`/`PF`
 
 **Farbfeld** (always available):

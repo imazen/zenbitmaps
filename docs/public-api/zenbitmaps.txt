@@ -6,24 +6,24 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zenbitmaps.txt 81 lines (supported surface) | zenbitmaps.features.txt 201 added (features: all,bmp,hdr,imgref,inventory,qoi,rgb,simd,std,tga,zencodec) | zenbitmaps.internal.txt 8 lines (8 hidden + 0 excluded-feature)
+# files: zenbitmaps.txt 88 lines (supported surface) | zenbitmaps.features.txt 202 added (features: all,bmp,hdr,imgref,inventory,qoi,rgb,simd,std,tga,zencodec) | zenbitmaps.internal.txt 9 lines (9 hidden + 0 excluded-feature)
 
 ## summary
 #
 #   pub modules                                 1
-#   pub types (struct/enum/trait/alias)         7
-#   free functions                             10
+#   pub types (struct/enum/trait/alias)         8
+#   free functions                             11
 #   inherent methods                            9
 #   struct fields                              13
-#   enum variants                              31
+#   enum variants                              35
 #   re-exports                                  3
-#   trait roster entries (type × trait)        27
-#   auto-trait-complete types                   6
+#   trait roster entries (type × trait)        32
+#   auto-trait-complete types                   7
 #
 # per-module pub lines:
-#   (root)                           74
+#   (root)                           80
 
-## items (74 lines)
+## items (80 lines)
 
 pub mod zenbitmaps
 pub use At
@@ -70,6 +70,11 @@ pub PixelLayout::Rgba8
 pub fn PixelLayout::bytes_per_pixel(&self) -> usize
 pub fn PixelLayout::channels(&self) -> usize
 pub fn PixelLayout::is_memory_compatible(&self, PixelLayout) -> bool
+#[non_exhaustive] pub enum PnmVariant
+pub PnmVariant::PackedPbm
+pub PnmVariant::PlainPbm
+pub PnmVariant::PlainPgm
+pub PnmVariant::PlainPpm
 #[non_exhaustive] pub enum UnsupportedKind
 pub UnsupportedKind::Feature
 pub UnsupportedKind::Type
@@ -97,18 +102,20 @@ pub fn encode_farbfeld(&[u8], u32, u32, PixelLayout, impl enough::Stop) -> Resul
 pub fn encode_pam(&[u8], u32, u32, PixelLayout, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
 pub fn encode_pfm(&[u8], u32, u32, PixelLayout, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
 pub fn encode_pgm(&[u8], u32, u32, PixelLayout, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
+pub fn encode_pnm_variant(zenpixels::pixel::view::PixelView<'_>, PnmVariant, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
 pub fn encode_ppm(&[u8], u32, u32, PixelLayout, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
 pub type Result<T> = core::result::Result<T, whereat::at::At<BitmapError>>
 
-## trait impls (6 types)
+## trait impls (7 types)
 
 BitmapError: Debug, Display, Error, From<enough::reason::StopReason>
 DecodeOutput<'a>: Clone, Debug
 ImageFormat: Clone, Copy, Debug, Eq, Hash, PartialEq
 Limits: Clone, Debug, Default, PartialEq
 PixelLayout: Clone, Copy, Debug, Eq, Hash, PartialEq
+PnmVariant: Clone, Copy, Debug, Eq, PartialEq
 UnsupportedKind: Clone, Copy, Debug, Eq, PartialEq
 
 ## auto traits
 
-6 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+7 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
