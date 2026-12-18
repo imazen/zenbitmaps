@@ -7,12 +7,14 @@ use zencodec::encode::{
 use zencodec::output_patch::OutputFinish;
 
 use crate::alloc_util::AllocPref;
+use crate::bmp::color::EmbeddedProfile;
 
 // ══════════════════════════════════════════════════════════════════════
 // BMP capabilities and descriptors
 // ══════════════════════════════════════════════════════════════════════
 
 static BMP_ENCODE_CAPS: EncodeCapabilities = EncodeCapabilities::new()
+    .with_icc(true)
     .with_lossless(true)
     .with_push_rows(true)
     .with_native_alpha(true)
@@ -33,6 +35,7 @@ static BMP_DECODE_CAPS: DecodeCapabilities = DecodeCapabilities::new()
 
 static BMP_ENCODE_FORMATS: &[PixelFormat] = &[
     PixelFormat::RGB8_SRGB,
+    PixelFormat::BGR8_SRGB,
     PixelFormat::RGBA8_SRGB,
     PixelFormat::BGRA8_SRGB,
 ];
@@ -53,7 +56,7 @@ static BMP_DECODE_FORMATS: &[PixelFormat] = &[
 
 /// Encoding configuration for BMP format.
 ///
-/// Supports 24-bit RGB and 32-bit RGBA BMP output.
+/// Supports 24-bit RGB and 32-bit RGBA BMP output, including active RGB ICC profiles.
 #[derive(Clone, Debug)]
 pub struct BmpEncoderConfig {
     limits: ResourceLimits,
@@ -150,17 +153,7 @@ impl BmpEncodeJob {
     fn build_plan(&self, decl: &EncodeDeclaration) -> Result<EncodePlan, At<zencodec::CodecError>> {
         let limits = self.effective_limits();
         super::validate_encode_declaration(decl, limits.as_ref(), &self.pulse)?;
-        super::validate_carrier_free_encode_color(
-            &decl.pixel_format,
-            self.policy,
-            &BMP_ENCODE_CAPS,
-        )?;
-        super::validate_encode_format(&decl.pixel_format, BMP_ENCODE_FORMATS)?;
-        if bmp_layout(&decl.pixel_format).is_none() {
-            return Err(BmpEncoder::reject(
-                zencodec::UnsupportedOperation::PixelFormat,
-            ));
-        }
+        validate_bmp_format(&decl.pixel_format, self.policy)?;
         // Bottom-up BMP retains the declared raster until finish. Admit that
         // buffer before accepting rows, including on the generic job path.
         let frame_bytes = (decl.width as usize)
@@ -294,6 +287,9 @@ impl BmpEncoder {
         &self,
         pixels: PixelView<'_>,
     ) -> Result<EncodeOutput, At<zencodec::CodecError>> {
+        if matches!(pixels.format().color(), zenpixels::ColorSpace::Icc { .. }) {
+            return self.encode_native_pixels(pixels);
+        }
         super::validate_carrier_free_encode_color(pixels.format(), self.policy, &BMP_ENCODE_CAPS)?;
         // Bit-exact load-bearing narrowing (dead alpha / chroma-free /
         // replicated-low-bits) before format mapping — see
@@ -329,14 +325,14 @@ impl BmpEncoder {
             limits.check(w, h).map_err(zencodec::CodecError::of)?;
         }
 
-        super::validate_encode_format(desc, BMP_ENCODE_FORMATS)?;
+        let profile = validate_bmp_format(desc, self.policy)?;
         super::validate_encode_opacity(&pixels, stop)?;
         let bytes = super::contiguous_bytes(&pixels)?;
         let Some((layout, alpha)) = bmp_layout(desc) else {
             return Err(BitmapError::from(zencodec::UnsupportedOperation::PixelFormat).into());
         };
 
-        let encoded = crate::bmp::encode(&bytes, w, h, layout, alpha, stop)
+        let encoded = crate::bmp::encode::encode_bmp(&bytes, w, h, layout, alpha, profile, stop)
             .map_err(zencodec::CodecError::of)?;
         super::check_output_total(self.limits.as_ref(), encoded.len() as u64)?;
         Ok(EncodeOutput::new(encoded, ImageFormat::Bmp))
@@ -469,10 +465,48 @@ impl zencodec::encode::RowEncoder for BmpRowEncoder {
     }
 }
 
+fn validate_bmp_format(
+    format: &PixelFormat,
+    policy: Option<zencodec::encode::EncodePolicy>,
+) -> Result<Option<EmbeddedProfile<'_>>, At<zencodec::CodecError>> {
+    let reject = || BmpEncoder::reject(zencodec::UnsupportedOperation::PixelFormat);
+    let zenpixels::ColorSpace::Icc {
+        profile, intent, ..
+    } = format.color()
+    else {
+        super::validate_encode_format(format, BMP_ENCODE_FORMATS)?;
+        return Ok(None);
+    };
+    if bmp_layout(format).is_none()
+        || !format.packing().is_full()
+        || format.alpha() == zenpixels::AlphaMode::Premultiplied
+    {
+        return Err(reject());
+    }
+    let profile_bytes = EmbeddedProfile::new(profile, *intent).ok_or_else(reject)?;
+    if let Some(policy) = policy {
+        let source = zencodec::SourceColor::default()
+            .with_channel_count(3)
+            .with_icc_profile(profile.clone());
+        let emission = zencodec::color::resolve_color_emit(
+            &source,
+            format.color(),
+            &BMP_ENCODE_CAPS,
+            policy.resolve_color(zencodec::ColorEmitPolicy::Balanced),
+        )
+        .map_err(|_| reject())?;
+        if emission.icc != zencodec::color::IccDisposition::KeepSource {
+            return Err(reject());
+        }
+    }
+    Ok(Some(profile_bytes))
+}
+
 /// The BMP layout that stores `desc` directly, and whether it has alpha.
 fn bmp_layout(desc: &PixelFormat) -> Option<(crate::PixelLayout, bool)> {
     match (desc.layout().sample(), desc.layout().order()) {
         (SampleType::U8, ChannelOrder::Rgb) => Some((crate::PixelLayout::Rgb8, false)),
+        (SampleType::U8, ChannelOrder::Bgr) => Some((crate::PixelLayout::Bgr8, false)),
         (SampleType::U8, ChannelOrder::Rgba) => Some((crate::PixelLayout::Rgba8, true)),
         (SampleType::U8, ChannelOrder::Bgra) => Some((crate::PixelLayout::Bgra8, true)),
         _ => None,

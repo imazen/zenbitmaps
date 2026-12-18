@@ -297,3 +297,133 @@ fn inventory_marks_the_embedded_profile_as_delivered_metadata() {
         .unwrap();
     assert_eq!(profile.range(), PROFILE_START as u64..BMP.len() as u64);
 }
+
+#[cfg(feature = "zencodec")]
+#[test]
+fn bmp_write_keeps_the_active_profile_through_one_shot_and_rows() {
+    use zenbitmaps::BmpEncoderConfig;
+    use zencodec::encode::{
+        EncodeDeclaration, EncodeJob, EncodePolicy, Encoder, EncoderConfig, RowEncoder,
+    };
+
+    let image = zenbitmaps::decode_bmp(BMP, Unstoppable).unwrap();
+    let job = || {
+        BmpEncoderConfig::new()
+            .job()
+            .try_with_policy(EncodePolicy::none().with_color(zencodec::ColorEmitPolicy::Balanced))
+            .unwrap()
+    };
+    let native = zenbitmaps::decode_bmp_native(BMP, Unstoppable).unwrap();
+    for (image, intent, code) in [
+        (&image, RenderingIntent::RelativeColorimetric, 2u32),
+        (&native, RenderingIntent::Perceptual, 4),
+        (&native, RenderingIntent::Saturation, 1),
+        (&image, RenderingIntent::AbsoluteColorimetric, 8),
+    ] {
+        let color = ColorSpace::icc(
+            BMP[PROFILE_START..].into(),
+            3,
+            zenpixels::AlphaMode::None,
+            intent,
+        );
+        let format = PixelFormat::new(image.pixel_format().layout(), color).unwrap();
+        let decl = EncodeDeclaration::new(image.width, image.height, format.clone());
+        let view = zenpixels::PixelView::new(image.pixels(), image.width, image.height, 6, &format)
+            .unwrap();
+        let encoded = job().encoder().unwrap().encode(view.clone()).unwrap();
+        let mut rows = job().row_encoder(&decl).unwrap();
+        rows.push_rows(view).unwrap();
+        assert_eq!(rows.finish().unwrap().data(), encoded.data());
+        assert_eq!(&encoded.data()[122..126], &code.to_le_bytes());
+        let decoded = zenbitmaps::decode_bmp(encoded.data(), Unstoppable).unwrap();
+        assert_eq!(decoded.pixel_format().color(), format.color());
+        assert_eq!(decoded.pixels(), RGB);
+    }
+}
+
+#[cfg(feature = "zencodec")]
+#[test]
+fn bmp_profiled_bgra_writes_v5_alpha_masks_and_keeps_hidden_rgb() {
+    use zenbitmaps::BmpEncoderConfig;
+    use zencodec::encode::{EncodeDeclaration, EncodeJob, Encoder, EncoderConfig, RowEncoder};
+    use zenpixels::{AlphaMode, PixelView, SampleLayout};
+
+    let source = zenbitmaps::decode_bmp(BMP, Unstoppable).unwrap();
+    let color = source
+        .pixel_format()
+        .color()
+        .clone()
+        .with_alpha(AlphaMode::Straight);
+    let format = PixelFormat::new(SampleLayout::BGRA8, color).unwrap();
+    let bgra = [56, 34, 12, 0, 34, 90, 78, 128, 123, 222, 111, 255];
+    let rgba = [12, 34, 56, 0, 78, 90, 34, 128, 111, 222, 123, 255];
+    let view = PixelView::new(&bgra, 3, 1, 12, &format).unwrap();
+    let job = || BmpEncoderConfig::new().job();
+    let decl = EncodeDeclaration::new(3, 1, format.clone());
+
+    assert!(BmpEncoderConfig::capabilities().icc());
+    assert!(job().plan_encode(&decl).is_ok());
+    let encoded = job().encoder().unwrap().encode(view.clone()).unwrap();
+    let bytes = encoded.data();
+    let field = |offset| u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap());
+    assert_eq!(field(2) as usize, bytes.len());
+    assert_eq!(field(10), 138);
+    assert_eq!(field(14), 124);
+    assert_eq!(field(30), 3);
+    assert_eq!(field(66), 0xff00_0000);
+    assert_eq!(field(126) + 14, 150);
+    assert_eq!(&bytes[150..], &BMP[PROFILE_START..]);
+    assert_eq!(&bytes[138..150], &bgra);
+
+    let mut row_encoder = job().row_encoder(&decl).unwrap();
+    row_encoder.push_rows(view).unwrap();
+    assert_eq!(row_encoder.finish().unwrap().data(), bytes);
+    let decoded = zenbitmaps::decode_bmp(bytes, Unstoppable).unwrap();
+    assert_profile(&decoded.pixel_format());
+    assert_eq!(decoded.pixel_format().alpha(), AlphaMode::Straight);
+    assert_eq!(decoded.pixels(), rgba);
+}
+
+#[cfg(feature = "zencodec")]
+#[test]
+fn bmp_rejects_a_malformed_profile_and_a_policy_that_would_drop_it() {
+    use zenbitmaps::BmpEncoderConfig;
+    use zencodec::color::{CicpEmission, ColorEmitFields};
+    use zencodec::encode::{EncodeDeclaration, EncodeJob, EncodePolicy, Encoder, EncoderConfig};
+    use zencodec::{CodecErrorExt, ColorEmitPolicy, IccRetention, UnsupportedOperation};
+    use zenpixels::{AlphaMode, PixelView, SampleLayout};
+
+    let source = zenbitmaps::decode_bmp(BMP, Unstoppable).unwrap();
+    let mut invalid_pcs = BMP[PROFILE_START..].to_vec();
+    invalid_pcs[20..24].copy_from_slice(b"RGB ");
+    let color = ColorSpace::icc(
+        invalid_pcs.into(),
+        3,
+        AlphaMode::None,
+        RenderingIntent::Perceptual,
+    );
+    let malformed = PixelFormat::new(SampleLayout::RGB8, color).unwrap();
+    let drop = EncodePolicy::none().with_color(ColorEmitPolicy::Custom(ColorEmitFields::new(
+        IccRetention::Drop,
+        CicpEmission::Never,
+    )));
+    for (format, policy) in [
+        (malformed, EncodePolicy::none()),
+        (source.pixel_format(), drop),
+    ] {
+        let decl = EncodeDeclaration::new(2, 2, format.clone());
+        let view = PixelView::new(&RGB, 2, 2, 6, &format).unwrap();
+        let job = || {
+            BmpEncoderConfig::new()
+                .job()
+                .try_with_policy(policy)
+                .unwrap()
+        };
+        assert!(job().plan_encode(&decl).is_err());
+        let err = job().encoder().unwrap().encode(view).unwrap_err();
+        assert_eq!(
+            err.unsupported_operation(),
+            Some(&UnsupportedOperation::PixelFormat)
+        );
+    }
+}
