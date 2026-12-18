@@ -618,7 +618,7 @@ pub fn decode_qoi_with_limits<'a>(
     qoi::decode(data, Some(limits), &stop)
 }
 
-/// Encode pixels as QOI.
+/// Encode sRGB pixels as QOI.
 ///
 /// Accepts `Rgb8`, `Rgba8`, `Bgr8`, `Bgra8` input layouts.
 #[cfg(feature = "qoi")]
@@ -629,7 +629,7 @@ pub fn encode_qoi(
     layout: PixelLayout,
     stop: impl Stop,
 ) -> Result<alloc::vec::Vec<u8>> {
-    qoi::encode(pixels, width, height, layout, &stop)
+    qoi::encode(pixels, width, height, layout, false, &stop)
 }
 
 // ── BMP (auto-detected, or explicit) ─────────────────────────────────

@@ -1,0 +1,100 @@
+# Format conformance coverage
+
+Each valid file variant needs an independent fixture or reference-tool check.
+For each writer, check the emitted header and metadata and compare the decoded
+samples with a reference reader. For a variant shared by the whole-buffer and
+row APIs, compare samples and color interpretation on both paths. Keep
+malformed-input cases separate so rejecting an invalid file does not count as
+coverage for a valid variant.
+
+## BMP and DIB
+
+Present: Windows and OS/2 header parsing, supported indexed and truecolor
+layouts, bitfields, RLE4/RLE8, both vertical orientations, and V5 embedded ICC
+decode. Writers emit uncompressed RGB, RGBA, or the legacy palette-free
+grayscale variant.
+
+- [ ] Write V5 embedded ICC from the active zenpixels format.
+- [ ] Read and write calibrated V4/V5 RGB endpoints, gamma, and intent. Preserve
+  linked ICC names and support caller-provided profile resolution.
+- [ ] Check the valid OS/2 header and bitmap-array variants, Huffman 1D and
+  RLE24, and Windows embedded JPEG/PNG via codec delegation.
+- [ ] Write indexed files with explicit palettes, RLE4/RLE8 and OS/2 RLE24,
+  selectable bit depths and masks, and top-down DIBs. Check density and other
+  supported header values on read and write.
+
+References: [Windows bitmap headers](https://learn.microsoft.com/en-us/windows/win32/gdi/bitmap-header-types),
+[bitmap storage](https://learn.microsoft.com/en-us/windows/win32/gdi/bitmap-storage),
+and [V5 header fields](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-bitmapv5header).
+
+## Netpbm and PFM
+
+Present: P1–P7 and Pf/PF decode, P5/P6/P7 and little-endian PFM encode.
+Integer samples decode to full range. Existing integer PNM APIs use the
+sRGB convention.
+
+- [ ] Write P1/P4 and plain P2/P3, including PBM polarity, padding and odd
+  widths. Select MAXVAL and expose exact source codes where required.
+- [ ] Read and write all standard PAM tuples, including grayscale and
+  black-and-white with alpha. Preserve arbitrary channel counts, named
+  tuples, and repeated TUPLTYPE values as specified.
+- [ ] Read and write multi-image streams where specified, and provide an
+  explicit transfer choice for standard BT.709 and common conventions.
+- [ ] Write big-endian or non-unit-scale PFM. Validate both endian branches,
+  scale, and the Netpbm row order against independent tools.
+
+References: [PBM](https://netpbm.sourceforge.net/doc/pbm.html),
+[PGM](https://netpbm.sourceforge.net/doc/pgm.html),
+[PPM](https://netpbm.sourceforge.net/doc/ppm.html),
+[PAM](https://netpbm.sourceforge.net/doc/pam.html),
+and [PFM](https://netpbm.sourceforge.net/doc/pfm.html).
+
+## TGA
+
+Present: uncompressed and RLE truecolor, grayscale and color-map decode,
+including all four origins. The writer emits uncompressed RGB and RGBA.
+Decode currently interprets stored samples without applying the extension
+area's color and alpha declarations.
+
+- [ ] Read and write v2 extension and developer areas, including attribute
+  type, gamma, aspect ratio, color correction, postage stamp, scanline table,
+  author fields, and application data. Honor alpha association explicitly.
+- [ ] Write grayscale, palette, packed truecolor and RLE variants with
+  selectable origin. Check color-map entry sizes and interleave variants.
+
+Reference: [Truevision TGA 2.0 specification](https://raw.githubusercontent.com/DEAKSoftware/Truevision-TGA/master/truevision-tga.pdf).
+
+## Radiance picture
+
+Present: RGBE, flat and run-length decoding, canonical `-Y +X` order,
+and exposure normalization. The writer emits RGBE.
+
+- [ ] Support XYZE and every valid axis order and direction.
+- [ ] Read and write custom primaries, chained COLORCORR and exposure,
+  pixel aspect, view and other Radiance header records.
+- [ ] Offer control over flat and scanline-RLE output and test the old
+  run notation against the Radiance tools.
+
+Reference: [Radiance file formats](https://floyd.lbl.gov/radiance/refer/filefmts.pdf).
+
+## QOI
+
+Present: RGB and RGBA, all chunk operations, sRGB and linear transfer flags
+on decode and typed zencodec encode. The byte encoder emits sRGB. Existing
+tests compare exact one-shot and row-encoded bytes and independent RGBA
+samples.
+
+- [ ] Verify all valid chunk and transfer combinations with a reference
+  implementation. Audit end-marker and length validation across entry points.
+
+Reference: [QOI specification](https://qoiformat.org/qoi-specification.pdf).
+
+## Farbfeld
+
+Present: big-endian RGBA16 read and write, including row IO, and an external
+fixture with nonzero RGB at zero alpha.
+
+- [ ] Verify complete read and write interoperability with the reference
+  tool for padded views, boundary sizes and truncated inputs.
+
+Reference: [farbfeld format](https://tools.suckless.org/farbfeld/).

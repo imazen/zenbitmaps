@@ -30,23 +30,32 @@ static QOI_DECODE_CAPS: DecodeCapabilities = DecodeCapabilities::new()
     .with_enforces_max_input_bytes(true)
     .with_inventory(cfg!(feature = "inventory"));
 
+const QOI_LINEAR_RGB: PixelFormat = PixelFormat::new_const(
+    zenpixels::SampleLayout::RGB8,
+    zenpixels::ColorSpace::LINEAR_SRGB,
+);
+const QOI_LINEAR_RGBA: PixelFormat = PixelFormat::new_const(
+    zenpixels::SampleLayout::RGBA8,
+    zenpixels::ColorSpace::LINEAR_SRGB_ALPHA,
+);
+
 static QOI_ENCODE_FORMATS: &[PixelFormat] = &[
     PixelFormat::RGB8_SRGB,
     PixelFormat::RGBA8_SRGB,
     PixelFormat::BGRA8_SRGB,
+    QOI_LINEAR_RGB,
+    QOI_LINEAR_RGBA,
+    PixelFormat::new_const(
+        zenpixels::SampleLayout::BGRA8,
+        zenpixels::ColorSpace::LINEAR_SRGB_ALPHA,
+    ),
 ];
 
 static QOI_DECODE_FORMATS: &[PixelFormat] = &[
     PixelFormat::RGB8_SRGB,
     PixelFormat::RGBA8_SRGB,
-    PixelFormat::new_const(
-        zenpixels::SampleLayout::RGB8,
-        zenpixels::ColorSpace::LINEAR_SRGB,
-    ),
-    PixelFormat::new_const(
-        zenpixels::SampleLayout::RGBA8,
-        zenpixels::ColorSpace::LINEAR_SRGB_ALPHA,
-    ),
+    QOI_LINEAR_RGB,
+    QOI_LINEAR_RGBA,
 ];
 
 // ══════════════════════════════════════════════════════════════════════
@@ -57,7 +66,7 @@ static QOI_DECODE_FORMATS: &[PixelFormat] = &[
 
 /// Encoding configuration for QOI format.
 ///
-/// Accepts Rgb8, Rgba8, Bgra8 input layouts.
+/// Accepts RGB8, RGBA8 and BGRA8 with either sRGB or linear sRGB transfer.
 #[derive(Clone, Debug)]
 pub struct QoiEncoderConfig {
     limits: ResourceLimits,
@@ -122,7 +131,6 @@ impl zencodec::encode::EncoderConfig for QoiEncoderConfig {
             config: self,
             limits: None,
             pulse: zencodec::SharedPulse::default(),
-            policy: None,
         }
     }
 }
@@ -134,7 +142,6 @@ pub struct QoiEncodeJob {
     config: QoiEncoderConfig,
     limits: Option<ResourceLimits>,
     pulse: zencodec::SharedPulse,
-    policy: Option<zencodec::encode::EncodePolicy>,
 }
 
 fn qoi_channels(desc: &PixelFormat) -> Result<(usize, bool), At<zencodec::CodecError>> {
@@ -167,11 +174,6 @@ impl QoiEncodeJob {
     fn build_plan(&self, decl: &EncodeDeclaration) -> Result<EncodePlan, At<zencodec::CodecError>> {
         let limits = self.effective_limits();
         super::validate_encode_declaration(decl, limits.as_ref(), &self.pulse)?;
-        super::validate_carrier_free_encode_color(
-            &decl.pixel_format,
-            self.policy,
-            &QOI_ENCODE_CAPS,
-        )?;
         super::validate_encode_format(&decl.pixel_format, QOI_ENCODE_FORMATS)?;
         let _ = qoi_channels(&decl.pixel_format)?;
         let plan = EncodePlan::rows(OutputTiming::streaming(0))
@@ -198,11 +200,12 @@ impl zencodec::encode::EncodeJob for QoiEncodeJob {
         self
     }
 
+    // Every accepted pixel format maps to an exact native QOI transfer flag.
     fn try_set_policy(
         &mut self,
         policy: zencodec::encode::EncodePolicy,
     ) -> Result<(), zencodec::UnsupportedOperation> {
-        super::admit_carrier_free_encode_policy(&mut self.policy, policy)
+        super::admit_color_encode_policy(policy).map(|_| ())
     }
 
     fn try_set_metadata_policy(
@@ -235,7 +238,6 @@ impl zencodec::encode::EncodeJob for QoiEncodeJob {
             config: self.config,
             limits: self.limits,
             pulse: self.pulse,
-            policy: self.policy,
         })
     }
 
@@ -252,7 +254,9 @@ impl zencodec::encode::EncodeJob for QoiEncodeJob {
         out.extend_from_slice(&width.to_be_bytes());
         out.extend_from_slice(&height.to_be_bytes());
         out.push(channels as u8);
-        out.push(0); // sRGB colour space, as the one-shot path writes
+        out.push(u8::from(
+            declaration.pixel_format.transfer() == Some(zenpixels::Transfer::Linear),
+        ));
         let len = out.len();
 
         let row_enc = QoiRowEncoder {
@@ -297,7 +301,6 @@ pub struct QoiEncoder {
     config: QoiEncoderConfig,
     limits: Option<ResourceLimits>,
     pulse: zencodec::SharedPulse,
-    policy: Option<zencodec::encode::EncodePolicy>,
 }
 
 impl QoiEncoder {
@@ -317,8 +320,7 @@ impl QoiEncoder {
     }
 
     fn encode_inner(self, pixels: PixelView<'_>) -> Result<EncodeOutput, At<zencodec::CodecError>> {
-        super::validate_carrier_free_encode_color(pixels.format(), self.policy, &QOI_ENCODE_CAPS)?;
-        if pixels.format() == &PixelFormat::RGB8_SRGB {
+        if pixels.format() == &PixelFormat::RGB8_SRGB || pixels.format() == &QOI_LINEAR_RGB {
             // RGB8 has no alpha or high bits to compact, and QOI requires RGB.
             return self.encode_native_pixels(pixels);
         }
@@ -368,8 +370,9 @@ impl QoiEncoder {
             }
         };
 
-        let encoded =
-            crate::qoi::encode(&bytes, w, h, layout, stop).map_err(zencodec::CodecError::of)?;
+        let linear = desc.transfer() == Some(zenpixels::Transfer::Linear);
+        let encoded = crate::qoi::encode(&bytes, w, h, layout, linear, stop)
+            .map_err(zencodec::CodecError::of)?;
         Ok(EncodeOutput::new(encoded, ImageFormat::Qoi))
     }
 }

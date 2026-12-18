@@ -513,21 +513,18 @@ pub(crate) fn validate_encode_declaration(
     Ok(())
 }
 
-/// Checked encode-policy admission for carrier-free sRGB bitmap encoders
-/// (formats with no ICC or CICP writers).
+/// Admit the checked color policy independently of unrelated encode settings.
 ///
 /// Admits [`EncodePolicy::none`](zencodec::encode::EncodePolicy::none) and any
 /// [`ColorEmitPolicy`](zencodec::ColorEmitPolicy), rejecting `strict` and any
-/// future `#[non_exhaustive]` field atomically without mutating `slot`.
+/// future `#[non_exhaustive]` field atomically.
 #[cfg(any(feature = "bmp", feature = "qoi"))]
-pub(crate) fn admit_carrier_free_encode_policy(
-    slot: &mut Option<zencodec::encode::EncodePolicy>,
+pub(crate) fn admit_color_encode_policy(
     policy: zencodec::encode::EncodePolicy,
-) -> Result<(), zencodec::UnsupportedOperation> {
+) -> Result<Option<zencodec::encode::EncodePolicy>, zencodec::UnsupportedOperation> {
     use zencodec::encode::EncodePolicy;
     if policy == EncodePolicy::none() {
-        *slot = None;
-        return Ok(());
+        return Ok(None);
     }
     let mut admitted = EncodePolicy::none();
     admitted.color = policy.color;
@@ -535,8 +532,7 @@ pub(crate) fn admit_carrier_free_encode_policy(
     if admitted != policy {
         return Err(zencodec::UnsupportedOperation::EncodePolicy);
     }
-    *slot = Some(policy);
-    Ok(())
+    Ok(Some(policy))
 }
 
 /// Validate output color representability under a checked `EncodePolicy` for
@@ -545,7 +541,7 @@ pub(crate) fn admit_carrier_free_encode_policy(
 /// Unchecked encodes (`policy == None`) are left untouched; checked encodes
 /// delegate to [`zencodec::color::resolve_color_emit`] so non-sRGB pixel
 /// formats fail loudly before output.
-#[cfg(any(feature = "bmp", feature = "qoi"))]
+#[cfg(feature = "bmp")]
 pub(crate) fn validate_carrier_free_encode_color(
     format: &PixelFormat,
     policy: Option<zencodec::encode::EncodePolicy>,

@@ -17,6 +17,7 @@ pub(crate) fn encode_qoi(
     width: u32,
     height: u32,
     layout: PixelLayout,
+    linear: bool,
     stop: &dyn Stop,
 ) -> crate::Result<Vec<u8>> {
     let w = width as usize;
@@ -36,17 +37,15 @@ pub(crate) fn encode_qoi(
     stop.check()
         .map_err(|r| whereat::at!(BitmapError::from(r)))?;
 
-    // Determine QOI color space and prepare pixel data
-    let (qoi_pixels, colors) = match layout {
-        PixelLayout::Rgb8 => (None, rapid_qoi::Colors::Srgb),
-        PixelLayout::Rgba8 => (None, rapid_qoi::Colors::SrgbLinA),
+    let qoi_pixels = match layout {
+        PixelLayout::Rgb8 | PixelLayout::Rgba8 => None,
         PixelLayout::Bgr8 => {
             // Swizzle BGR → RGB
             stop.check()
                 .map_err(|r| whereat::at!(BitmapError::from(r)))?;
             let mut rgb = pixels[..expected].to_vec();
             crate::swizzle::swap_rb_3(&mut rgb);
-            (Some(rgb), rapid_qoi::Colors::Srgb)
+            Some(rgb)
         }
         PixelLayout::Bgra8 => {
             // Swizzle BGRA → RGBA
@@ -54,7 +53,7 @@ pub(crate) fn encode_qoi(
                 .map_err(|r| whereat::at!(BitmapError::from(r)))?;
             let mut rgba = pixels[..expected].to_vec();
             crate::swizzle::swap_rb_4(&mut rgba);
-            (Some(rgba), rapid_qoi::Colors::SrgbLinA)
+            Some(rgba)
         }
         PixelLayout::Bgrx8 => {
             // Swizzle BGRX → RGBA (set alpha=255)
@@ -65,7 +64,7 @@ pub(crate) fn encode_qoi(
             for pixel in rgba.as_chunks_mut::<4>().0.iter_mut() {
                 pixel[3] = 255;
             }
-            (Some(rgba), rapid_qoi::Colors::SrgbLinA)
+            Some(rgba)
         }
         _ => {
             return Err(whereat::at!(BitmapError::UnsupportedVariant(
@@ -77,6 +76,7 @@ pub(crate) fn encode_qoi(
         }
     };
 
+    let colors = rapid_qoi::Colors::from_flags(bpp == 4, linear);
     let qoi = rapid_qoi::Qoi {
         width,
         height,

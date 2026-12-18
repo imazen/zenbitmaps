@@ -201,7 +201,8 @@ impl zencodec::encode::EncodeJob for BmpEncodeJob {
         &mut self,
         policy: zencodec::encode::EncodePolicy,
     ) -> Result<(), zencodec::UnsupportedOperation> {
-        super::admit_carrier_free_encode_policy(&mut self.policy, policy)
+        self.policy = super::admit_color_encode_policy(policy)?;
+        Ok(())
     }
 
     fn try_set_metadata_policy(

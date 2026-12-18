@@ -86,7 +86,8 @@ pub(crate) fn encode(
     width: u32,
     height: u32,
     layout: PixelLayout,
+    linear: bool,
     stop: &dyn Stop,
 ) -> crate::Result<Vec<u8>> {
-    encode::encode_qoi(pixels, width, height, layout, stop)
+    encode::encode_qoi(pixels, width, height, layout, linear, stop)
 }

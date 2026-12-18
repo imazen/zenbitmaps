@@ -145,6 +145,9 @@ match detect_format(&data) {
 
 ## Supported formats
 
+See [format conformance coverage](docs/format-coverage.md) for implementation
+and reference-test status by variant.
+
 **PNM family** (always available):
 - P1 (PBM ASCII), P4 (PBM binary) — 1-bit black/white
 - P2 (PGM ASCII), P5 (PGM binary) — grayscale, 8-bit and 16-bit
@@ -171,7 +174,7 @@ match detect_format(&data) {
 
 **QOI** (`qoi` feature, vendored core from [rapid-qoi](https://github.com/zakarumych/rapid-qoi)):
 - RGB8 and RGBA8, lossless
-- Decode retains linear or sRGB transfer signaling. Raw QOI encode assumes sRGB samples.
+- Decode and zencodec encode retain linear or sRGB transfer signaling. The byte encoder writes the sRGB flag.
 - Row-level streaming decode via `decode_range`
 - Streaming encode via `push_rows`/`finish`
 - Magic: `qoif`
