@@ -5,8 +5,9 @@ use zencodec::encode::{
 };
 use zencodec::output_patch::OutputFinish;
 
+use crate::PnmVariant;
 use crate::alloc_util::AllocPref;
-use crate::pnm;
+use crate::pnm::{self, variants::VariantWriter};
 
 // ══════════════════════════════════════════════════════════════════════
 // PNM capabilities and descriptors
@@ -74,6 +75,7 @@ static PNM_DECODE_FORMATS: &[PixelFormat] = &[
 /// Default output: PPM for RGB, PGM for Gray, PAM for RGBA, PFM for float.
 #[derive(Clone, Debug)]
 pub struct PnmEncoderConfig {
+    variant: Option<PnmVariant>,
     limits: ResourceLimits,
     decode_complexity: Option<zencodec::encode::DecodeComplexity>,
 }
@@ -88,9 +90,30 @@ impl PnmEncoderConfig {
     /// Create a new PNM encoder config with default settings.
     pub fn new() -> Self {
         Self {
+            variant: None,
             limits: ResourceLimits::none(),
             decode_complexity: None,
         }
+    }
+
+    /// Write an explicit plain or packed PNM variant.
+    ///
+    /// PBM requires bilevel grayscale. PGM requires grayscale. PPM requires RGB.
+    pub fn with_variant(mut self, variant: PnmVariant) -> Self {
+        self.variant = Some(variant);
+        self
+    }
+
+    fn variant_writer(
+        &self,
+        format: &PixelFormat,
+    ) -> Result<Option<VariantWriter>, At<zencodec::CodecError>> {
+        self.variant
+            .map(|variant| {
+                VariantWriter::new(variant, format)
+                    .ok_or_else(|| PnmEncoder::reject(zencodec::UnsupportedOperation::PixelFormat))
+            })
+            .transpose()
     }
 }
 
@@ -125,8 +148,12 @@ impl zencodec::encode::EncoderConfig for PnmEncoderConfig {
         image: &zencodec::estimate::ImageCharacteristics,
         compute: &zencodec::estimate::ComputeEnvironment,
     ) -> zencodec::estimate::ResourceEstimate {
-        // Raw binary PNM/PAM/PFM: output ≈ input (no entropy coding).
-        trivial_encode_resources(image, compute, 1.0)
+        let output_ratio = match self.variant {
+            Some(PnmVariant::PlainPgm | PnmVariant::PlainPpm) => 4.0,
+            Some(PnmVariant::PlainPbm) => 2.0,
+            _ => 1.0,
+        };
+        trivial_encode_resources(image, compute, output_ratio)
     }
 
     fn job(self) -> PnmEncodeJob {
@@ -168,7 +195,9 @@ impl PnmEncodeJob {
         super::validate_encode_declaration(decl, limits.as_ref(), &self.pulse)?;
         let desc = &decl.pixel_format;
         super::validate_encode_format(desc, PNM_ENCODE_FORMATS)?;
-        let plan = if super::row_stream::pnm_file(desc).is_some() {
+        let plan = if self.config.variant_writer(desc)?.is_some()
+            || super::row_stream::pnm_file(desc).is_some()
+        {
             EncodePlan::rows(OutputTiming::streaming(0))
                 .with_retention(InputRetention::bounded_strip(0))
         } else if matches!(
@@ -232,7 +261,12 @@ impl zencodec::encode::EncodeJob for PnmEncodeJob {
         let plan = self.build_plan(declaration)?;
         let limits = self.effective_limits();
         let desc = declaration.pixel_format.clone();
-        let stream = match super::row_stream::pnm_file(&desc) {
+        let file = self
+            .config
+            .variant_writer(&desc)?
+            .map(super::row_stream::RowFile::PnmVariant)
+            .or_else(|| super::row_stream::pnm_file(&desc));
+        let stream = match file {
             Some(file) => PnmStream::Rows(super::row_stream::RowStream::start(
                 file,
                 declaration.width,
@@ -296,6 +330,17 @@ impl PnmEncoder {
     }
 
     fn encode_inner(self, pixels: PixelView<'_>) -> Result<EncodeOutput, At<zencodec::CodecError>> {
+        if let Some(writer) = self.config.variant_writer(pixels.format())? {
+            if let Some(limits) = self.effective_limits() {
+                limits
+                    .check(pixels.width(), pixels.height())
+                    .map_err(zencodec::CodecError::of)?;
+            }
+            let encoded = writer
+                .encode(pixels, &self.pulse)
+                .map_err(zencodec::CodecError::of)?;
+            return Ok(EncodeOutput::new(encoded, ImageFormat::Pnm));
+        }
         // Bit-exact load-bearing narrowing (dead alpha / chroma-free /
         // replicated-low-bits) before format mapping — see
         // `super::reduce_for_raw_encode`. PNM encodes grayscale, so every
