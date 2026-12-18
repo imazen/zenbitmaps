@@ -206,10 +206,12 @@ pub(crate) fn convert_limits(limits: &ResourceLimits) -> Limits {
 
 pub(crate) fn header_to_image_info(header: &crate::pnm::PnmHeader) -> ImageInfo {
     use crate::PixelLayout;
-    let has_alpha = matches!(
-        header.layout,
-        PixelLayout::Rgba8 | PixelLayout::Bgra8 | PixelLayout::Rgba16
-    );
+    let has_alpha = header
+        .layout
+        .default_format()
+        .layout()
+        .order()
+        .has_alpha_slot();
     let bit_depth: u8 = match header.layout {
         PixelLayout::GrayF32 | PixelLayout::RgbF32 => 32,
         _ if header.maxval > 255 => 16,

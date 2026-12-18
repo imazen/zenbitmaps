@@ -78,7 +78,7 @@ for floating-point samples.
 | BMP | `Rgb8` (24-bit), `Rgba8` (32-bit), or `Gray8` |
 | PGM (P2/P5) | `Gray8` or `Gray16` |
 | PPM (P3/P6) | `Rgb8` or `Rgb16` |
-| PAM (P7) | per `DEPTH` — `Gray8`/`Gray16`, `Rgb8`/`Rgb16`, or `Rgba8`/`Rgba16` |
+| PAM (P7) | Grayscale or RGB, optionally with alpha, as 8- or 16-bit samples |
 | farbfeld | always `Rgba16` |
 | PFM | `RgbF32` (`PF`) or `GrayF32` (`Pf`) — top-down, native-endian `f32` (see [byte conventions](#byte-conventions-for-float--16-bit-read-before-rendering)) |
 | QOI | `Rgb8` or `Rgba8` |
@@ -152,7 +152,7 @@ and reference-test status by variant.
 - P1 (PBM ASCII), P4 (PBM binary) — 1-bit black/white
 - P2 (PGM ASCII), P5 (PGM binary) — grayscale, 8-bit and 16-bit
 - P3 (PPM ASCII), P6 (PPM binary) — RGB, 8-bit and 16-bit
-- P7 (PAM) — grayscale, RGB, and RGBA tuples, 8-bit and 16-bit
+- P7 (PAM) — black-and-white, grayscale, RGB, and their alpha tuples, 8-bit and 16-bit
 - PFM — floating-point grayscale and RGB (32-bit per channel)
 - Integer PNM uses the sRGB convention. PFM samples are linear.
 - Decode: all 9 variants. Encode: P5/P6/P7/PFM (binary)

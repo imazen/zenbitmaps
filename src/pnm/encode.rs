@@ -430,7 +430,10 @@ fn write_pam_rows(
                 }
             }
         }
-        PixelLayout::Gray16 | PixelLayout::Rgb16 | PixelLayout::Rgba16 => {
+        PixelLayout::Gray16
+        | PixelLayout::GrayAlpha16
+        | PixelLayout::Rgb16
+        | PixelLayout::Rgba16 => {
             write_deep_rows(pixels, w, h, layout.channels(), out, stop)?;
         }
         _ => {
@@ -485,6 +488,8 @@ fn pam_params(layout: PixelLayout) -> crate::Result<(u32, &'static str, u32)> {
     Ok(match layout {
         PixelLayout::Gray8 => (1, "GRAYSCALE", 255),
         PixelLayout::Gray16 => (1, "GRAYSCALE", 65535),
+        PixelLayout::GrayAlpha8 => (2, "GRAYSCALE_ALPHA", 255),
+        PixelLayout::GrayAlpha16 => (2, "GRAYSCALE_ALPHA", 65535),
         PixelLayout::Rgb16 => (3, "RGB", 65535),
         PixelLayout::Rgba16 => (4, "RGB_ALPHA", 65535),
         PixelLayout::Rgb8 => (3, "RGB", 255),
