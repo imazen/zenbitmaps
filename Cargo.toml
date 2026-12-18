@@ -49,7 +49,7 @@ zencodec-testkit = ">=0.2.0, <0.3.0"
 zencodec-io = { version = "0.1.0", features = ["std"] }
 # Real-photo benchmark inputs (benches/qoi_photos.rs): decode the corpus
 # PNGs and resample them to each benchmarked size with our own crates.
-zenpng = { git = "https://github.com/imazen/zenpng", rev = "5abbf4a873c3b1a6c6463e92d35be234e3ce876f" }
+zenpng = "0.2.0"
 zenresize = "0.4.0"
 # Counts allocations in tests/stream_allocations.rs (the unsafe allocator
 # wrapper lives in the dependency, not in this crate's tests).
