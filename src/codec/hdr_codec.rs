@@ -4,7 +4,7 @@ use zencodec::encode::{EncodeDeclaration, EncodePlan, InputRetention, OutputTimi
 use zencodec::output_patch::OutputFinish;
 
 use crate::alloc_util::AllocPref;
-use crate::hdr::encode::HdrSamples;
+use crate::hdr::{decode::HdrHeader, encode::HdrSamples};
 
 // ══════════════════════════════════════════════════════════════════════
 // HDR capabilities and descriptors
@@ -30,9 +30,16 @@ static HDR_DECODE_CAPS: DecodeCapabilities = DecodeCapabilities::new()
     .with_enforces_max_input_bytes(true)
     .with_inventory(cfg!(feature = "inventory"));
 
-static HDR_ENCODE_FORMATS: &[PixelFormat] = &[PixelFormat::RGBF32_LINEAR, PixelFormat::RGB8_SRGB];
+static HDR_ENCODE_FORMATS: &[PixelFormat] = &[
+    PixelFormat::RGBF32_LINEAR,
+    PixelFormat::RGB8_SRGB,
+    crate::PixelLayout::XYZF32_RADIANCE,
+];
 
-static HDR_DECODE_FORMATS: &[PixelFormat] = &[PixelFormat::RGBF32_LINEAR];
+static HDR_DECODE_FORMATS: &[PixelFormat] = &[
+    PixelFormat::RGBF32_LINEAR,
+    crate::PixelLayout::XYZF32_RADIANCE,
+];
 
 // ══════════════════════════════════════════════════════════════════════
 // HDR codec
@@ -40,9 +47,9 @@ static HDR_DECODE_FORMATS: &[PixelFormat] = &[PixelFormat::RGBF32_LINEAR];
 
 // ── HdrEncoderConfig ─────────────────────────────────────────────
 
-/// Encoding configuration for Radiance HDR (RGBE) format.
+/// Encoding configuration for Radiance HDR (RGBE or XYZE).
 ///
-/// Accepts linear RGB F32 or sRGB RGB8, which is linearized during encoding.
+/// Accepts linear RGB F32, photometric XYZ F32, or sRGB RGB8, which is linearized during encoding.
 #[derive(Clone, Debug)]
 pub struct HdrEncoderConfig {
     limits: ResourceLimits,
@@ -261,6 +268,7 @@ fn hdr_file(desc: &PixelFormat) -> Result<super::row_stream::RowFile, At<zencode
 fn hdr_samples(desc: &PixelFormat) -> Result<HdrSamples, At<zencodec::CodecError>> {
     match desc {
         desc if desc == &PixelFormat::RGBF32_LINEAR => Ok(HdrSamples::LinearF32),
+        desc if desc == &crate::PixelLayout::XYZF32_RADIANCE => Ok(HdrSamples::XyzF32),
         desc if desc == &PixelFormat::RGB8_SRGB => Ok(HdrSamples::SrgbU8),
         _ => Err(BitmapError::from(zencodec::UnsupportedOperation::PixelFormat).into()),
     }
@@ -461,15 +469,17 @@ impl<'a> zencodec::decode::DecodeJob<'a> for HdrDecodeJob {
 
     fn probe(&self, data: &[u8]) -> Result<ImageInfo, Self::Error> {
         let header = crate::hdr::decode::parse_header(data).map_err(zencodec::CodecError::of)?;
-        Ok(hdr_info(header.width, header.height))
+        Ok(hdr_info(header))
     }
 
     fn output_info(&self, data: &[u8]) -> Result<OutputInfo, Self::Error> {
         let header = crate::hdr::decode::parse_header(data).map_err(zencodec::CodecError::of)?;
-        Ok(
-            OutputInfo::full_decode(header.width, header.height, PixelFormat::RGBF32_LINEAR)
-                .with_alpha(false),
+        Ok(OutputInfo::full_decode(
+            header.width,
+            header.height,
+            header.layout().default_format(),
         )
+        .with_alpha(false))
     }
 
     #[cfg(feature = "inventory")]
@@ -586,8 +596,9 @@ impl<'a> zencodec::decode::DecodeJob<'a> for HdrDecodeJob {
             HdrStreamSource::Frame(bytes)
         };
 
+        let format = header.layout().default_format();
         let conversion = super::decode_selection::DecodeRowConversion::new(
-            &PixelFormat::RGBF32_LINEAR,
+            &format,
             preferred,
             width,
             1,
@@ -596,7 +607,8 @@ impl<'a> zencodec::decode::DecodeJob<'a> for HdrDecodeJob {
         Ok(HdrStreamingDecoder {
             conversion,
             source,
-            info: hdr_info(width, height),
+            info: hdr_info(header),
+            format,
             width,
             height,
             row_bytes,
@@ -626,17 +638,21 @@ impl<'a> zencodec::decode::DecodeJob<'a> for HdrDecodeJob {
     }
 }
 
-fn hdr_info(width: u32, height: u32) -> ImageInfo {
-    ImageInfo::new(width, height, ImageFormat::Hdr)
+fn hdr_info(header: HdrHeader) -> ImageInfo {
+    let info = ImageInfo::new(header.width, header.height, ImageFormat::Hdr)
         .with_alpha(false)
         .with_bit_depth(32)
-        .with_channel_count(3)
-        .with_cicp(zencodec::Cicp::new(1, 8, 0, true))
+        .with_channel_count(3);
+    if header.xyze {
+        info
+    } else {
+        info.with_cicp(zencodec::Cicp::new(1, 8, 0, true))
+    }
 }
 
 /// Radiance HDR on the strip decoder: scanlines vary in length (RLE), so
 /// each step decodes every guaranteed scanline straight into the sink buffer
-/// (RGBF32_LINEAR, matching `HdrDecoder::decode`) with zero per-strip allocations.
+/// with the same native color space as the one-shot decoder.
 struct HdrStrips {
     limits: Option<Limits>,
     alloc_pref: AllocPref,
@@ -703,8 +719,8 @@ impl super::strips::StripFormat for HdrStrips {
         Ok(Some(super::strips::Geometry {
             width,
             height,
-            format: PixelFormat::RGBF32_LINEAR,
-            info: hdr_info(width, height),
+            format: header.layout().default_format(),
+            info: hdr_info(header),
             body,
         }))
     }
@@ -791,14 +807,11 @@ fn decode_hdr_native(
         bytes,
         header.width,
         header.height,
-        PixelFormat::RGBF32_LINEAR,
+        header.layout().default_format(),
     )
     .map_err(super::buffer_err_to_bitmap)
     .map_err(zencodec::CodecError::of)?;
-    Ok(DecodeOutput::new(
-        pixels,
-        hdr_info(header.width, header.height),
-    ))
+    Ok(DecodeOutput::new(pixels, hdr_info(header)))
 }
 
 // ── HdrStreamingDecoder ──────────────────────────────────────────
@@ -811,6 +824,7 @@ pub struct HdrStreamingDecoder<'a> {
     conversion: Option<super::decode_selection::DecodeRowConversion>,
     source: HdrStreamSource<'a>,
     info: ImageInfo,
+    format: PixelFormat,
     width: u32,
     height: u32,
     row_bytes: usize,
@@ -873,16 +887,10 @@ impl zencodec::decode::StreamingDecode for HdrStreamingDecoder<'_> {
         };
         self.current_row += 1;
 
-        let slice = PixelView::new(
-            row,
-            self.width,
-            1,
-            self.row_bytes,
-            &zenpixels::formats::RGBF32_LINEAR,
-        )
-        .map_err(|inner| {
-            At::<zencodec::CodecError>::from(BitmapError::InvalidData(inner.to_string()))
-        })?;
+        let slice =
+            PixelView::new(row, self.width, 1, self.row_bytes, &self.format).map_err(|inner| {
+                At::<zencodec::CodecError>::from(BitmapError::InvalidData(inner.to_string()))
+            })?;
 
         let slice = match &mut self.conversion {
             Some(conversion) => conversion.pull(slice, &self.pulse)?,

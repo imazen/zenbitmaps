@@ -10,6 +10,7 @@ use crate::pixel::PixelLayout;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum HdrSamples {
     LinearF32,
+    XyzF32,
     LinearU8,
     #[cfg(feature = "zencodec")]
     SrgbU8,
@@ -19,16 +20,21 @@ impl HdrSamples {
     pub(crate) fn from_raw_layout(layout: PixelLayout) -> crate::Result<Self> {
         match layout {
             PixelLayout::RgbF32 => Ok(Self::LinearF32),
+            PixelLayout::XyzF32 => Ok(Self::XyzF32),
             PixelLayout::Rgb8 => Ok(Self::LinearU8),
             _ => Err(at!(BitmapError::UnsupportedVariant(
                 UnsupportedKind::Feature,
-                alloc::format!("cannot encode {layout:?} as HDR (supported: RgbF32, Rgb8)")
+                alloc::format!("cannot encode {layout:?} as HDR (supported: RgbF32, XyzF32, Rgb8)")
             ))),
         }
     }
 
     fn bytes_per_pixel(self) -> usize {
-        if self == Self::LinearF32 { 12 } else { 3 }
+        if matches!(self, Self::LinearF32 | Self::XyzF32) {
+            12
+        } else {
+            3
+        }
     }
 }
 
@@ -36,10 +42,14 @@ impl HdrSamples {
 ///
 /// Accepts `RgbF32` (12 bytes/pixel, 3×f32) or `Rgb8` (converted via /255.0).
 /// The header and resolution line [`encode_hdr`] writes; scanlines follow.
-pub(crate) fn write_header(out: &mut Vec<u8>, width: u32, height: u32) {
+pub(crate) fn write_header(out: &mut Vec<u8>, width: u32, height: u32, samples: HdrSamples) {
     out.extend_from_slice(b"#?RADIANCE\n");
-    out.extend_from_slice(b"FORMAT=32-bit_rle_rgbe\n");
-    out.extend_from_slice(b"PRIMARIES=0.64 0.33 0.30 0.60 0.15 0.06 0.3127 0.3290\n\n");
+    if samples == HdrSamples::XyzF32 {
+        out.extend_from_slice(b"FORMAT=32-bit_rle_xyze\n\n");
+    } else {
+        out.extend_from_slice(b"FORMAT=32-bit_rle_rgbe\n");
+        out.extend_from_slice(b"PRIMARIES=0.64 0.33 0.30 0.60 0.15 0.06 0.3127 0.3290\n\n");
+    }
     let res_line = alloc::format!("-Y {height} +X {width}\n");
     out.extend_from_slice(res_line.as_bytes());
 }
@@ -69,7 +79,7 @@ pub(crate) fn encode_hdr(
     let est_size = 64 + w * h * 4;
     let mut out = Vec::with_capacity(est_size);
 
-    write_header(&mut out, width, height);
+    write_header(&mut out, width, height, samples);
 
     stop.check().map_err(|r| at!(BitmapError::from(r)))?;
 
@@ -89,7 +99,7 @@ impl EncodeScratch {
         // For small images direct conversion takes less time than building a table.
         let rgb8 = if width.saturating_mul(height) >= 128 {
             match samples {
-                HdrSamples::LinearF32 => None,
+                HdrSamples::LinearF32 | HdrSamples::XyzF32 => None,
                 HdrSamples::LinearU8 => Some(rgb8_table(|v| f32::from(v) / 255.0)),
                 #[cfg(feature = "zencodec")]
                 HdrSamples::SrgbU8 => Some(rgb8_table(linear_srgb::default::srgb_u8_to_linear)),
@@ -160,7 +170,7 @@ fn write_hdr_rows_with_scratch(
 
         let output_start = out.len();
         match (samples, &scratch.rgb8) {
-            (HdrSamples::LinearF32, _) => {
+            (HdrSamples::LinearF32 | HdrSamples::XyzF32, _) => {
                 float_row_to_rgbe(row.as_chunks::<12>().0, rgbe_scanline, use_rle);
             }
             (_, Some(table)) => {
@@ -464,7 +474,7 @@ mod tests {
             let samples = HdrSamples::SrgbU8;
             let full = encode_hdr(&pixels, width, 6, samples, &Unstoppable).unwrap();
             let mut rows = Vec::new();
-            write_header(&mut rows, width, 6);
+            write_header(&mut rows, width, 6, HdrSamples::LinearF32);
             let mut scratch = EncodeScratch::new(width as usize, 6, samples);
             for row in pixels.chunks_exact(stride) {
                 append_rows_with_scratch(

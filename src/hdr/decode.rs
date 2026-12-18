@@ -18,6 +18,17 @@ pub(crate) struct HdrHeader {
     pub offset: usize,
     pub exposure: f64,
     pub orientation: Orientation,
+    pub xyze: bool,
+}
+
+impl HdrHeader {
+    pub(crate) fn layout(self) -> crate::PixelLayout {
+        if self.xyze {
+            crate::PixelLayout::XyzF32
+        } else {
+            crate::PixelLayout::RgbF32
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -52,7 +63,8 @@ pub(crate) fn parse_header(data: &[u8]) -> crate::Result<HdrHeader> {
             "HDR header: no newline found".into()
         ))
     })? + 1;
-    let mut format_seen = false;
+    let mut xyze = None;
+    let mut unsupported_primaries = false;
     let mut exposure = 1.0_f64;
     loop {
         let nl = memchr_newline(&data[pos..]).ok_or_else(|| {
@@ -67,17 +79,21 @@ pub(crate) fn parse_header(data: &[u8]) -> crate::Result<HdrHeader> {
             break;
         }
         if let Some(value) = line.strip_prefix(b"FORMAT=") {
-            if core::mem::replace(&mut format_seen, true) {
+            if xyze.is_some() {
                 return Err(at!(BitmapError::InvalidHeader(
                     "duplicate HDR FORMAT".into()
                 )));
             }
-            if value.trim_ascii() != b"32-bit_rle_rgbe" {
-                return Err(at!(BitmapError::UnsupportedVariant(
-                    UnsupportedKind::Feature,
-                    "HDR format must be RGBE".into()
-                )));
-            }
+            xyze = Some(match value.trim_ascii() {
+                b"32-bit_rle_rgbe" => false,
+                b"32-bit_rle_xyze" => true,
+                _ => {
+                    return Err(at!(BitmapError::UnsupportedVariant(
+                        UnsupportedKind::Feature,
+                        "unsupported Radiance FORMAT".into(),
+                    )));
+                }
+            });
         } else if let Some(value) = line.strip_prefix(b"EXPOSURE=") {
             let value = core::str::from_utf8(value)
                 .ok()
@@ -98,10 +114,7 @@ pub(crate) fn parse_header(data: &[u8]) -> crate::Result<HdrHeader> {
                     && matches!(fields.next(), Some(Some(0.3127 | 0.313)))
                     && fields.eq([Some(0.3290)])
             }) {
-                return Err(at!(BitmapError::UnsupportedVariant(
-                    UnsupportedKind::Feature,
-                    "HDR PRIMARIES must describe BT.709 with D65 white".into()
-                )));
+                unsupported_primaries = true;
             }
         } else if let Some(value) = line.strip_prefix(b"COLORCORR=")
             && !core::str::from_utf8(value).ok().is_some_and(|text| {
@@ -115,6 +128,14 @@ pub(crate) fn parse_header(data: &[u8]) -> crate::Result<HdrHeader> {
                 "non-unit HDR COLORCORR is unsupported".into()
             )));
         }
+    }
+
+    let xyze = xyze.unwrap_or(false);
+    if unsupported_primaries && !xyze {
+        return Err(at!(BitmapError::UnsupportedVariant(
+            UnsupportedKind::Feature,
+            "HDR PRIMARIES must describe BT.709 with D65 white".into()
+        )));
     }
 
     // Now parse the resolution line: `-Y <height> +X <width>\n`
@@ -145,6 +166,7 @@ pub(crate) fn parse_header(data: &[u8]) -> crate::Result<HdrHeader> {
         offset: res_offset,
         exposure,
         orientation,
+        xyze,
     })
 }
 
@@ -206,6 +228,7 @@ pub(crate) fn decode_pixels(
         offset,
         exposure,
         orientation,
+        ..
     } = *header;
     let w = width as usize;
     let h = height as usize;

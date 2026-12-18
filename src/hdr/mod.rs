@@ -1,7 +1,7 @@
 //! Radiance HDR (.hdr / RGBE) image format decoder and encoder (internal).
 //!
 //! Radiance HDR stores high dynamic range images using RGBE encoding
-//! (shared exponent). Output is always `RgbF32` (3 channels, 32-bit float).
+//! or XYZE (shared exponent). Output is native-endian linear RGB or CIE XYZ f32.
 
 pub(crate) mod decode;
 pub(crate) mod encode;
@@ -42,7 +42,7 @@ pub(crate) fn decode_with_alloc_pref<'a>(
         pixels,
         header.width,
         header.height,
-        PixelLayout::RgbF32,
+        header.layout(),
     ))
 }
 
