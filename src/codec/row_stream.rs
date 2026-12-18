@@ -29,7 +29,13 @@ pub(crate) enum RowFile {
 }
 
 impl RowFile {
-    fn header(self, width: u32, height: u32, stop: &dyn Stop) -> crate::Result<Vec<u8>> {
+    fn header(
+        self,
+        width: u32,
+        height: u32,
+        #[cfg(feature = "hdr")] format: &PixelFormat,
+        stop: &dyn Stop,
+    ) -> crate::Result<Vec<u8>> {
         match self {
             Self::Pnm(fmt, layout) => {
                 crate::pnm::encode::encode_parts(&[], width, height, 0, layout, fmt, stop)
@@ -50,7 +56,8 @@ impl RowFile {
             #[cfg(feature = "hdr")]
             Self::Hdr(samples) => {
                 let mut v = Vec::new();
-                crate::hdr::encode::write_header(&mut v, width, height, samples);
+                let primaries = crate::hdr::encode::custom_primaries(format);
+                crate::hdr::encode::write_header(&mut v, width, height, samples, primaries);
                 Ok(v)
             }
         }
@@ -123,7 +130,15 @@ impl RowStream {
             l.check(width, height).map_err(CodecError::of)?;
         }
         let mut out = OutputBuffer::new();
-        *out.vec_mut() = file.header(width, height, stop).map_err(CodecError::of)?;
+        *out.vec_mut() = file
+            .header(
+                width,
+                height,
+                #[cfg(feature = "hdr")]
+                &descriptor,
+                stop,
+            )
+            .map_err(CodecError::of)?;
         #[cfg(feature = "hdr")]
         let rgbe_scratch = match file {
             RowFile::Hdr(samples) => {

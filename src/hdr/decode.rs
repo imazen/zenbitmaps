@@ -3,6 +3,9 @@
 use alloc::vec::Vec;
 use enough::Stop;
 use whereat::at;
+use zenpixels::{
+    AlphaMode, ColorSpace, CustomPrimaries, PixelFormat, SampleLayout, SignalRange, Transfer,
+};
 
 use crate::alloc_util::{self, AllocPref};
 use crate::error::{BitmapError, UnsupportedKind};
@@ -16,7 +19,8 @@ pub(crate) struct HdrHeader {
     pub width: u32,
     pub height: u32,
     pub offset: usize,
-    pub exposure: f64,
+    pub correction: Option<[f64; 3]>,
+    pub primaries: Option<CustomPrimaries>,
     pub orientation: Orientation,
     pub xyze: bool,
 }
@@ -27,6 +31,24 @@ impl HdrHeader {
             crate::PixelLayout::XyzF32
         } else {
             crate::PixelLayout::RgbF32
+        }
+    }
+
+    pub(crate) fn pixel_format(self) -> PixelFormat {
+        if let Some(primaries) = self.primaries {
+            PixelFormat::new(
+                SampleLayout::RGBF32,
+                ColorSpace::rgb_custom(
+                    primaries,
+                    Transfer::Linear,
+                    SignalRange::Full,
+                    AlphaMode::None,
+                    None,
+                ),
+            )
+            .expect("validated RGB primaries fit a linear RGB raster")
+        } else {
+            self.layout().default_format()
         }
     }
 }
@@ -64,8 +86,9 @@ pub(crate) fn parse_header(data: &[u8]) -> crate::Result<HdrHeader> {
         ))
     })? + 1;
     let mut xyze = None;
-    let mut unsupported_primaries = false;
+    let mut primaries = None;
     let mut exposure = 1.0_f64;
+    let mut color_correction = [1.0_f64; 3];
     loop {
         let nl = memchr_newline(&data[pos..]).ok_or_else(|| {
             at!(BitmapError::InvalidHeader(
@@ -107,34 +130,40 @@ pub(crate) fn parse_header(data: &[u8]) -> crate::Result<HdrHeader> {
                 )));
             }
         } else if let Some(value) = line.strip_prefix(b"PRIMARIES=") {
-            if !core::str::from_utf8(value).ok().is_some_and(|text| {
-                let mut fields = text.split_ascii_whitespace().map(|v| v.parse::<f32>().ok());
-                let srgb = [0.64, 0.33, 0.30, 0.60, 0.15, 0.06];
-                fields.by_ref().take(6).eq(srgb.map(Some))
-                    && matches!(fields.next(), Some(Some(0.3127 | 0.313)))
-                    && fields.eq([Some(0.3290)])
-            }) {
-                unsupported_primaries = true;
+            primaries = Some(value);
+        } else if let Some(value) = line.strip_prefix(b"COLORCORR=") {
+            let factors: [f64; 3] = float_fields(value)
+                .ok_or_else(|| at!(BitmapError::InvalidHeader("invalid HDR COLORCORR".into())))?;
+            for (total, factor) in color_correction.iter_mut().zip(factors) {
+                *total *= factor;
+                if !total.is_finite() || *total <= 0.0 || factor <= 0.0 {
+                    return Err(at!(BitmapError::InvalidHeader(
+                        "HDR COLORCORR out of range".into()
+                    )));
+                }
             }
-        } else if let Some(value) = line.strip_prefix(b"COLORCORR=")
-            && !core::str::from_utf8(value).ok().is_some_and(|text| {
-                text.split_ascii_whitespace()
-                    .map(|v| v.parse::<f32>().ok())
-                    .eq([Some(1.0); 3])
-            })
-        {
-            return Err(at!(BitmapError::UnsupportedVariant(
-                UnsupportedKind::Feature,
-                "non-unit HDR COLORCORR is unsupported".into()
-            )));
         }
     }
 
     let xyze = xyze.unwrap_or(false);
-    if unsupported_primaries && !xyze {
+    if xyze && color_correction != [1.0; 3] {
         return Err(at!(BitmapError::UnsupportedVariant(
             UnsupportedKind::Feature,
-            "HDR PRIMARIES must describe BT.709 with D65 white".into()
+            "XYZE with RGB COLORCORR is unsupported".into()
+        )));
+    }
+    let primaries = if xyze {
+        None
+    } else {
+        primaries.map(parse_primaries).transpose()?.flatten()
+    };
+    let correction = color_correction.map(|component| component * exposure);
+    if correction
+        .iter()
+        .any(|&value| !value.is_finite() || value <= 0.0)
+    {
+        return Err(at!(BitmapError::InvalidHeader(
+            "HDR cumulative correction out of range".into()
         )));
     }
 
@@ -164,10 +193,36 @@ pub(crate) fn parse_header(data: &[u8]) -> crate::Result<HdrHeader> {
         width,
         height,
         offset: res_offset,
-        exposure,
+        correction: (correction != [1.0; 3]).then_some(correction),
+        primaries,
         orientation,
         xyze,
     })
+}
+
+fn float_fields<T: core::str::FromStr + Default + Copy, const N: usize>(
+    value: &[u8],
+) -> Option<[T; N]> {
+    let mut fields = core::str::from_utf8(value).ok()?.split_ascii_whitespace();
+    let mut values = [T::default(); N];
+    for dst in &mut values {
+        *dst = fields.next()?.parse().ok()?;
+    }
+    fields.next().is_none().then_some(values)
+}
+
+fn parse_primaries(value: &[u8]) -> crate::Result<Option<CustomPrimaries>> {
+    let invalid = || at!(BitmapError::InvalidHeader("invalid HDR PRIMARIES".into()));
+    let [rx, ry, gx, gy, bx, by, wx, wy] = float_fields(value).ok_or_else(invalid)?;
+    if [rx, ry, gx, gy, bx, by] == [0.64, 0.33, 0.30, 0.60, 0.15, 0.06]
+        && matches!(wx, 0.3127 | 0.313)
+        && wy == 0.329
+    {
+        return Ok(None);
+    }
+    CustomPrimaries::new((rx, ry), (gx, gy), (bx, by), (wx, wy))
+        .map(Some)
+        .ok_or_else(invalid)
 }
 
 /// Resolve the file's major/minor axes into display dimensions and direction.
@@ -226,7 +281,7 @@ pub(crate) fn decode_pixels(
         width,
         height,
         offset,
-        exposure,
+        correction,
         orientation,
         ..
     } = *header;
@@ -253,7 +308,7 @@ pub(crate) fn decode_pixels(
                 line_len,
                 &mut scanline_buf,
                 &mut column,
-                exposure,
+                correction.as_ref(),
             )?;
             let x = orient(x, w, orientation.reverse_x);
             for (y, sample) in column.as_chunks::<12>().0.iter().enumerate() {
@@ -272,7 +327,14 @@ pub(crate) fn decode_pixels(
             }
             let start = orient(row, h, orientation.reverse_y) * w * 12;
             let row_out = &mut out[start..start + w * 12];
-            pos = decode_scanline(data, pos, w, &mut scanline_buf, row_out, exposure)?;
+            pos = decode_scanline(
+                data,
+                pos,
+                w,
+                &mut scanline_buf,
+                row_out,
+                correction.as_ref(),
+            )?;
             if orientation.reverse_x {
                 row_out.as_chunks_mut::<12>().0.reverse();
             }
@@ -297,18 +359,20 @@ pub(crate) fn decode_scanline(
     w: usize,
     scanline_buf: &mut [u8],
     row_out: &mut [u8],
-    exposure: f64,
+    correction: Option<&[f64; 3]>,
 ) -> crate::Result<usize> {
     let pos = decode_scanline_samples(data, pos, w, scanline_buf, row_out)?;
-    if exposure != 1.0 {
-        for bytes in row_out.as_chunks_mut::<4>().0 {
-            let value = (f64::from(f32::from_ne_bytes(*bytes)) / exposure) as f32;
-            if !value.is_finite() {
-                return Err(at!(BitmapError::InvalidData(
-                    "HDR sample exceeds f32 after exposure correction".into()
-                )));
+    if let Some(correction) = correction {
+        for pixel in row_out.as_chunks_mut::<12>().0 {
+            for (sample, factor) in pixel.as_chunks_mut::<4>().0.iter_mut().zip(correction) {
+                let value = (f64::from(f32::from_ne_bytes(*sample)) / factor) as f32;
+                if !value.is_finite() {
+                    return Err(at!(BitmapError::InvalidData(
+                        "HDR sample exceeds f32 after color or exposure correction".into()
+                    )));
+                }
+                *sample = value.to_ne_bytes();
             }
-            *bytes = value.to_ne_bytes();
         }
     }
     Ok(pos)
