@@ -3,6 +3,7 @@ use whereat::At;
 use zencodec::encode::{EncodeDeclaration, EncodePlan, Fidelity, InputRetention, OutputTiming};
 use zencodec::output_patch::OutputFinish;
 
+use crate::TgaCompression;
 use crate::alloc_util::AllocPref;
 
 // ══════════════════════════════════════════════════════════════════════
@@ -31,6 +32,7 @@ static TGA_DECODE_CAPS: DecodeCapabilities = DecodeCapabilities::new()
 
 static TGA_ENCODE_DESCRIPTORS: &[PixelFormat] = &[
     PixelFormat::RGB8_SRGB,
+    PixelFormat::BGR8_SRGB,
     PixelFormat::RGBA8_SRGB,
     PixelFormat::GRAY8_SRGB,
     PixelFormat::GRAYA8_SRGB,
@@ -53,6 +55,7 @@ static TGA_DECODE_DESCRIPTORS: &[PixelFormat] = &[
 /// Encoding configuration for TGA format.
 #[derive(Clone, Debug)]
 pub struct TgaEncoderConfig {
+    compression: TgaCompression,
     limits: ResourceLimits,
     decode_complexity: Option<zencodec::encode::DecodeComplexity>,
 }
@@ -67,9 +70,16 @@ impl TgaEncoderConfig {
     /// Create a new TGA encoder config with default settings.
     pub fn new() -> Self {
         Self {
+            compression: TgaCompression::Uncompressed,
             limits: ResourceLimits::none(),
             decode_complexity: None,
         }
+    }
+
+    /// Select uncompressed storage or run-length encoded packets.
+    pub fn with_compression(mut self, compression: TgaCompression) -> Self {
+        self.compression = compression;
+        self
     }
 }
 
@@ -97,15 +107,73 @@ impl zencodec::encode::EncoderConfig for TgaEncoderConfig {
         Some(Fidelity::Lossless)
     }
 
-    super::operating_point::fixed_bitmap_operating_point!(b"tga:raw ", "Uncompressed TGA", 0.2);
+    fn try_with_decode_complexity(
+        mut self,
+        tier: zencodec::encode::DecodeComplexity,
+    ) -> Result<Self, zencodec::encode::DecodeComplexityError> {
+        if !self.supported_decode_complexities()[0].matches(tier) {
+            return Err(zencodec::encode::DecodeComplexityError::Unsupported);
+        }
+        self.decode_complexity = Some(tier);
+        Ok(self)
+    }
+
+    fn decode_complexity(&self) -> Option<zencodec::encode::DecodeComplexity> {
+        self.decode_complexity
+    }
+
+    fn supported_decode_complexities(
+        &self,
+    ) -> Cow<'static, [zencodec::encode::DecodeComplexityOption]> {
+        use zencodec::encode::{DecodeComplexity, DecodeComplexityOption, DecodeComplexitySet};
+        static RAW: [DecodeComplexityOption; 1] =
+            [
+                DecodeComplexityOption::new(DecodeComplexity::Fastest, "Uncompressed TGA")
+                    .with_aliases(DecodeComplexitySet::ALL)
+                    .with_decode_cost(0.2),
+            ];
+        static RLE: [DecodeComplexityOption; 1] =
+            [
+                DecodeComplexityOption::new(DecodeComplexity::Fastest, "Run-length TGA")
+                    .with_aliases(DecodeComplexitySet::ALL)
+                    .with_decode_cost(0.3),
+            ];
+        Cow::Borrowed(match self.compression {
+            TgaCompression::Uncompressed => &RAW,
+            TgaCompression::RunLength => &RLE,
+        })
+    }
+
+    fn try_resolve_operating_point(
+        &self,
+        _image: &zencodec::estimate::ImageCharacteristics,
+    ) -> Result<zencodec::encode::OperatingPoint, zencodec::encode::EncodeParamsError> {
+        let (fingerprint, decode_cost) = match self.compression {
+            TgaCompression::Uncompressed => (*b"tga:raw ", 0.2),
+            TgaCompression::RunLength => (*b"tga:rle ", 0.3),
+        };
+        let mut point =
+            zencodec::encode::OperatingPoint::new(zencodec::encode::DecodeComplexity::Fastest)
+                .with_resolved_fingerprint(u64::from_be_bytes(fingerprint))
+                .with_decode_cost(decode_cost)
+                .with_relative_file_size(1.0)
+                .with_effective_fidelity(Fidelity::Lossless);
+        if let Some(tier) = self.decode_complexity {
+            point = point.with_requested_decode_complexity(tier);
+        }
+        Ok(point)
+    }
 
     fn estimate_encode_resources(
         &self,
         image: &zencodec::estimate::ImageCharacteristics,
         compute: &zencodec::estimate::ComputeEnvironment,
     ) -> zencodec::estimate::ResourceEstimate {
-        // Uncompressed TGA (type 2/3): output ≈ input (plus a small fixed header).
-        trivial_encode_resources(image, compute, 1.0)
+        let output_ratio = match self.compression {
+            TgaCompression::Uncompressed => 1.0,
+            TgaCompression::RunLength => 2.0,
+        };
+        trivial_encode_resources(image, compute, output_ratio)
     }
 
     fn job(self) -> TgaEncodeJob {
@@ -257,14 +325,8 @@ fn pixel_slice_to_tga_layout(
     desc: &PixelFormat,
 ) -> Result<crate::PixelLayout, At<zencodec::CodecError>> {
     super::validate_encode_format(desc, TGA_ENCODE_DESCRIPTORS)?;
-    match (desc.layout().sample(), desc.layout().order()) {
-        (SampleType::U8, ChannelOrder::Rgb) => Ok(crate::PixelLayout::Rgb8),
-        (SampleType::U8, ChannelOrder::Rgba) => Ok(crate::PixelLayout::Rgba8),
-        (SampleType::U8, ChannelOrder::Gray) => Ok(crate::PixelLayout::Gray8),
-        (SampleType::U8, ChannelOrder::GrayAlpha) => Ok(crate::PixelLayout::GrayAlpha8),
-        (SampleType::U8, ChannelOrder::Bgra) => Ok(crate::PixelLayout::Bgra8),
-        _ => Err(BitmapError::from(zencodec::UnsupportedOperation::PixelFormat).into()),
-    }
+    crate::tga::native_layout(desc)
+        .ok_or_else(|| BitmapError::from(zencodec::UnsupportedOperation::PixelFormat).into())
 }
 
 impl zencodec::encode::Encoder for TgaEncoder {
@@ -304,8 +366,8 @@ impl TgaEncoder {
 
         let layout = pixel_slice_to_tga_layout(pixels.format())?;
         let bytes = super::contiguous_bytes(&pixels)?;
-        let encoded =
-            crate::tga::encode(&bytes, w, h, layout, stop).map_err(zencodec::CodecError::of)?;
+        let encoded = crate::tga::encode(&bytes, w, h, layout, self.config.compression, stop)
+            .map_err(zencodec::CodecError::of)?;
         super::check_output_total(self.limits.as_ref(), encoded.len() as u64)?;
         Ok(EncodeOutput::new(encoded, ImageFormat::Tga))
     }
@@ -406,8 +468,15 @@ impl zencodec::encode::RowEncoder for TgaRowEncoder {
         if self.total_rows != decl_h {
             return Err(BitmapError::InvalidData("incomplete declared canvas".into()).into());
         }
-        let encoded = crate::tga::encode(&self.data, decl_w, decl_h, self.layout, &self.pulse)
-            .map_err(zencodec::CodecError::of)?;
+        let encoded = crate::tga::encode(
+            &self.data,
+            decl_w,
+            decl_h,
+            self.layout,
+            self.config.compression,
+            &self.pulse,
+        )
+        .map_err(zencodec::CodecError::of)?;
         super::check_output_total(self.limits.as_ref(), encoded.len() as u64)?;
         Ok(OutputFinish::forward(EncodeOutput::new(
             encoded,

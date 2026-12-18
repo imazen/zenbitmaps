@@ -6,6 +6,7 @@
 
 pub(crate) mod decode;
 mod encode;
+pub use encode::TgaCompression;
 
 use crate::alloc_util::AllocPref;
 use crate::decode::DecodeOutput;
@@ -66,7 +67,21 @@ pub(crate) fn encode(
     width: u32,
     height: u32,
     layout: PixelLayout,
+    compression: TgaCompression,
     stop: &dyn Stop,
 ) -> crate::Result<Vec<u8>> {
-    encode::encode_tga(pixels, width, height, layout, stop)
+    encode::encode_tga(pixels, width, height, layout, compression, stop)
+}
+
+pub(crate) fn native_layout(format: &zenpixels::PixelFormat) -> Option<PixelLayout> {
+    use zenpixels::{ChannelOrder, SampleType};
+    Some(match (format.sample(), format.layout().order()) {
+        (SampleType::U8, ChannelOrder::Gray) => PixelLayout::Gray8,
+        (SampleType::U8, ChannelOrder::GrayAlpha) => PixelLayout::GrayAlpha8,
+        (SampleType::U8, ChannelOrder::Rgb) => PixelLayout::Rgb8,
+        (SampleType::U8, ChannelOrder::Bgr) => PixelLayout::Bgr8,
+        (SampleType::U8, ChannelOrder::Rgba) => PixelLayout::Rgba8,
+        (SampleType::U8, ChannelOrder::Bgra) => PixelLayout::Bgra8,
+        _ => return None,
+    })
 }

@@ -566,6 +566,47 @@ pub fn decode_tga_with_limits<'a>(
     tga::decode(data, Some(limits), &stop)
 }
 
+#[cfg(feature = "tga")]
+pub use tga::TgaCompression;
+
+/// Encode a zenpixels view as uncompressed or run-length encoded TGA.
+///
+/// Accepts Gray8, GrayAlpha8, RGB8, BGR8, RGBA8 and BGRA8 sRGB views.
+/// View rows are supplied in display order. Alpha, when present, is straight.
+#[cfg(feature = "tga")]
+pub fn encode_tga_view(
+    pixels: zenpixels::PixelView<'_>,
+    compression: TgaCompression,
+    stop: impl Stop,
+) -> Result<alloc::vec::Vec<u8>> {
+    let format = pixels.format();
+    let layout = tga::native_layout(format)
+        .filter(|layout| &layout.default_format() == format)
+        .ok_or_else(|| {
+            at!(BitmapError::UnsupportedVariant(
+                UnsupportedKind::Feature,
+                "TGA requires a native sRGB pixel format".into()
+            ))
+        })?;
+    stop.check()
+        .map_err(|reason| at!(BitmapError::from(reason)))?;
+    let bytes = pixels.to_contiguous_bytes().map_err(|error| {
+        let message = alloc::string::ToString::to_string(&error);
+        match error.error() {
+            zenpixels::BufferError::AllocationFailed => at!(BitmapError::OutOfMemory(message)),
+            _ => at!(BitmapError::InvalidData(message)),
+        }
+    })?;
+    tga::encode(
+        &bytes,
+        pixels.width(),
+        pixels.height(),
+        layout,
+        compression,
+        &stop,
+    )
+}
+
 /// Encode pixels as TGA.
 ///
 /// Accepts `Gray8`, `Rgb8`, `Rgba8`, `Bgr8`, `Bgra8` input layouts.
@@ -578,7 +619,14 @@ pub fn encode_tga(
     layout: PixelLayout,
     stop: impl Stop,
 ) -> Result<alloc::vec::Vec<u8>> {
-    tga::encode(pixels, width, height, layout, &stop)
+    tga::encode(
+        pixels,
+        width,
+        height,
+        layout,
+        TgaCompression::Uncompressed,
+        &stop,
+    )
 }
 
 // ── HDR encode/decode ────────────────────────────────────────────────
