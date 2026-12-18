@@ -320,7 +320,6 @@ pub fn detect_format(data: &[u8]) -> Option<ImageFormat> {
     }
 
     // TGA: no reliable magic bytes, so this MUST be last.
-    // False positive rate ~1 in 5.6M on random data (header heuristic).
     // TGA v2 footer ("TRUEVISION-XFILE.\0" at EOF-26) is checked first
     // as a definitive signal when the full file is available.
     if data.len() >= 18 {
@@ -353,15 +352,21 @@ pub fn detect_format(data: &[u8]) -> Option<ImageFormat> {
         {
             // Validate pixel_depth per image type
             let depth_ok = match image_type {
-                1 | 9 => pixel_depth == 8 && color_map_type == 1,
+                1 | 9 => matches!(pixel_depth, 8 | 16) && color_map_type == 1,
                 2 | 10 => matches!(pixel_depth, 15 | 16 | 24 | 32),
-                3 | 11 => pixel_depth == 8,
+                3 | 11 => pixel_depth == 8 || (pixel_depth, alpha_bits) == (16, 8),
                 _ => false,
             };
-            // Alpha bits should not exceed pixel depth
-            let alpha_ok = match pixel_depth {
-                32 => alpha_bits <= 8,
-                16 => alpha_bits <= 1,
+            // A mapped pixel carries the palette entry's attributes.
+            let attr_depth = if matches!(image_type, 1 | 9) {
+                data[7]
+            } else {
+                pixel_depth
+            };
+            let alpha_ok = match (image_type, attr_depth) {
+                (3 | 11, 16) => alpha_bits == 8,
+                (_, 32) => alpha_bits <= 8,
+                (_, 16) => alpha_bits <= 1,
                 _ => alpha_bits == 0,
             };
             // For color-mapped images, validate color map depth

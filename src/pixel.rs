@@ -22,6 +22,8 @@ pub enum ImageFormat {
 pub enum PixelLayout {
     /// Single channel, 8-bit grayscale.
     Gray8,
+    /// Two 8-bit channels, grayscale and straight alpha.
+    GrayAlpha8,
     /// Single channel, 16-bit grayscale (native endian).
     Gray16,
     /// 3 channels, 8-bit RGB.
@@ -49,6 +51,7 @@ impl PixelLayout {
         use zenpixels::PixelFormat as Format;
         match self {
             Self::Gray8 => Format::GRAY8_SRGB,
+            Self::GrayAlpha8 => Format::GRAYA8_SRGB,
             Self::Gray16 => Format::GRAY16_SRGB,
             Self::Rgb8 => Format::RGB8_SRGB,
             Self::Rgb16 => Format::RGB16_SRGB,

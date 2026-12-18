@@ -42,17 +42,7 @@ pub(crate) fn decode_with_alloc_pref<'a>(
 
     limits::check_dimensions(width, height, limits)?;
 
-    // Estimate output size for memory limit check
-    let out_channels: usize = if matches!(header.image_type, 3 | 11) {
-        1
-    } else if header.pixel_depth == 32
-        || (matches!(header.image_type, 1 | 9) && header.color_map_depth == 32)
-        || (header.descriptor & 0x0F) > 0
-    {
-        4
-    } else {
-        3
-    };
+    let (_, out_channels) = header.output_layout();
     let out_bytes = (width as usize)
         .checked_mul(height as usize)
         .and_then(|px| px.checked_mul(out_channels))

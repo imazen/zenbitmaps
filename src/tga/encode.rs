@@ -11,8 +11,8 @@ use crate::pixel::PixelLayout;
 
 /// Encode pixels to uncompressed TGA format.
 ///
-/// Accepts `Gray8`, `Rgb8`, `Rgba8`, `Bgr8`, `Bgra8` input layouts.
-/// Gray8 encodes as type 3 (grayscale), all others as type 2 (truecolor).
+/// Accepts `Gray8`, `GrayAlpha8`, `Rgb8`, `Rgba8`, `Bgr8`, `Bgra8` input layouts.
+/// Both grayscale layouts encode as type 3. RGB layouts encode as type 2.
 /// Output uses bottom-left origin (TGA default convention).
 pub(crate) fn encode_tga(
     pixels: &[u8],
@@ -47,13 +47,14 @@ pub(crate) fn encode_tga(
     // Determine output pixel depth and image type
     let (image_type, out_depth, out_bpp): (u8, u8, usize) = match layout {
         PixelLayout::Gray8 => (3, 8, 1),
+        PixelLayout::GrayAlpha8 => (3, 16, 2),
         PixelLayout::Rgb8 | PixelLayout::Bgr8 => (2, 24, 3),
         PixelLayout::Rgba8 | PixelLayout::Bgra8 => (2, 32, 4),
         _ => {
             return Err(whereat::at!(BitmapError::UnsupportedVariant(
                 UnsupportedKind::Feature,
                 alloc::format!(
-                    "cannot encode {:?} as TGA (supported: Gray8, Rgb8, Rgba8, Bgr8, Bgra8)",
+                    "cannot encode {:?} as TGA (supported: Gray8, GrayAlpha8, Rgb8, Rgba8, Bgr8, Bgra8)",
                     layout
                 )
             )));
@@ -83,7 +84,11 @@ pub(crate) fn encode_tga(
     out.extend_from_slice(&(width as u16).to_le_bytes());
     out.extend_from_slice(&(height as u16).to_le_bytes());
     out.push(out_depth); // pixel_depth
-    let alpha_bits: u8 = if out_depth == 32 { 8 } else { 0 };
+    let alpha_bits = if layout.default_format().layout().order().has_alpha_slot() {
+        8
+    } else {
+        0
+    };
     out.push(alpha_bits); // descriptor: alpha bits, origin=bottom-left (bit 5=0)
 
     stop.check()
@@ -99,9 +104,11 @@ pub(crate) fn encode_tga(
         let row_start = y * w * bpp;
 
         match layout {
-            PixelLayout::Gray8 => {
-                // Direct copy
-                out.extend_from_slice(&pixels[row_start..row_start + w]);
+            PixelLayout::Gray8
+            | PixelLayout::GrayAlpha8
+            | PixelLayout::Bgr8
+            | PixelLayout::Bgra8 => {
+                out.extend_from_slice(&pixels[row_start..row_start + w * bpp]);
             }
             PixelLayout::Rgb8 => {
                 // RGB → BGR
@@ -114,14 +121,6 @@ pub(crate) fn encode_tga(
                 let start = out.len();
                 out.extend_from_slice(&pixels[row_start..row_start + w * 4]);
                 crate::swizzle::swap_rb_4(&mut out[start..]);
-            }
-            PixelLayout::Bgr8 => {
-                // Already in BGR order — direct copy
-                out.extend_from_slice(&pixels[row_start..row_start + w * 3]);
-            }
-            PixelLayout::Bgra8 => {
-                // Already in BGRA order — direct copy
-                out.extend_from_slice(&pixels[row_start..row_start + w * 4]);
             }
             _ => unreachable!(), // validated above
         }

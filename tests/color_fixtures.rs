@@ -144,3 +144,22 @@ fn hdr_preserves_linear_midpoints_after_exposure_correction() {
         expected.map(f32::to_ne_bytes).as_flattened()
     );
 }
+
+#[test]
+fn tga_detection_accepts_grayscale_alpha_and_wide_palette_indices() {
+    use zenbitmaps::{ImageFormat, detect_format};
+    let mut header = [0u8; 18];
+    header[2] = 3;
+    header[12] = 1;
+    header[14] = 1;
+    header[16] = 16;
+    header[17] = 0x28;
+    assert_eq!(detect_format(&header), Some(ImageFormat::Tga));
+
+    header[1] = 1;
+    header[2] = 1;
+    header[3..5].copy_from_slice(&258u16.to_le_bytes());
+    header[5] = 1;
+    header[7] = 32;
+    assert_eq!(detect_format(&header), Some(ImageFormat::Tga));
+}

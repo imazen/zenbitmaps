@@ -51,7 +51,6 @@ impl TgaHeader {
     }
 
     /// Bytes per source pixel in the TGA file.
-    #[cfg(feature = "zencodec")]
     pub(crate) fn src_bpp(&self) -> usize {
         match self.pixel_depth {
             8 => 1,
@@ -63,10 +62,13 @@ impl TgaHeader {
     }
 
     /// Decoded output layout and channel count.
-    #[cfg(feature = "zencodec")]
     pub(crate) fn output_layout(&self) -> (PixelLayout, usize) {
         if self.is_grayscale() {
-            (PixelLayout::Gray8, 1)
+            if self.pixel_depth == 16 {
+                (PixelLayout::GrayAlpha8, 2)
+            } else {
+                (PixelLayout::Gray8, 1)
+            }
         } else if self.pixel_depth == 32
             || (self.is_color_mapped() && self.color_map_depth == 32)
             || self.alpha_bits() > 0
@@ -181,12 +183,11 @@ pub(crate) fn parse_header(data: &[u8]) -> crate::Result<TgaHeader> {
     // Validate pixel depth
     match header.image_type {
         1 | 9 => {
-            // Color-mapped: index depth must be 8 (we only support 8-bit indices)
-            if header.pixel_depth != 8 {
+            if !matches!(header.pixel_depth, 8 | 16) {
                 return Err(whereat::at!(BitmapError::UnsupportedVariant(
                     UnsupportedKind::Feature,
                     alloc::format!(
-                        "TGA color-mapped pixel_depth {} not supported (only 8-bit indices)",
+                        "TGA color-mapped pixel_depth {} not supported (expected 8 or 16)",
                         header.pixel_depth
                     )
                 )));
@@ -215,12 +216,11 @@ pub(crate) fn parse_header(data: &[u8]) -> crate::Result<TgaHeader> {
             }
         }
         3 | 11 => {
-            // Grayscale
-            if header.pixel_depth != 8 {
+            if header.pixel_depth != 8 && (header.pixel_depth, header.alpha_bits()) != (16, 8) {
                 return Err(whereat::at!(BitmapError::UnsupportedVariant(
                     UnsupportedKind::Feature,
                     alloc::format!(
-                        "TGA grayscale pixel_depth {} not supported (only 8-bit)",
+                        "TGA grayscale pixel_depth {} not supported (expected 8-bit gray or gray plus 8-bit alpha)",
                         header.pixel_depth
                     )
                 )));
@@ -282,17 +282,7 @@ pub(crate) fn decode_pixels(
         .get(color_map_end..)
         .ok_or_else(|| whereat::at!(BitmapError::UnexpectedEof))?;
 
-    // Determine output layout
-    let (layout, out_channels) = if header.is_grayscale() {
-        (PixelLayout::Gray8, 1)
-    } else if header.pixel_depth == 32
-        || (header.is_color_mapped() && header.color_map_depth == 32)
-        || header.alpha_bits() > 0
-    {
-        (PixelLayout::Rgba8, 4)
-    } else {
-        (PixelLayout::Rgb8, 3)
-    };
+    let (layout, out_channels) = header.output_layout();
 
     let pixel_count = w.checked_mul(h).ok_or_else(|| {
         whereat::at!(BitmapError::DimensionsTooLarge {
@@ -311,14 +301,7 @@ pub(crate) fn decode_pixels(
     // fallible.
     let mut out = alloc_util::alloc_zeroed(alloc_pref, true, out_size)?;
 
-    // Bytes per pixel in the source data
-    let src_bpp: usize = match header.pixel_depth {
-        8 => 1,
-        15 | 16 => 2,
-        24 => 3,
-        32 => 4,
-        _ => unreachable!(), // validated in parse_header
-    };
+    let src_bpp = header.src_bpp();
 
     if header.is_rle() {
         decode_rle(
@@ -498,8 +481,10 @@ fn convert_pixel(
     color_map: Option<&[u8]>,
 ) -> crate::Result<()> {
     if header.is_color_mapped() {
-        // Color-mapped: src is a single-byte index
-        let index = src[0] as usize;
+        let index = match src {
+            [lo, hi] => usize::from(u16::from_le_bytes([*lo, *hi])),
+            _ => usize::from(src[0]),
+        };
         let map = color_map.ok_or_else(|| {
             whereat::at!(BitmapError::InvalidData(
                 "color-mapped image has no color map".into()
@@ -534,7 +519,7 @@ fn convert_pixel(
         let entry = &map[entry_offset..entry_offset + entry_bytes];
         convert_color(entry, dst, header.color_map_depth);
     } else if header.is_grayscale() {
-        dst[0] = src[0];
+        dst.copy_from_slice(src);
     } else {
         convert_color(src, dst, header.pixel_depth);
     }
@@ -619,7 +604,8 @@ pub(crate) fn decode_raw_row_into(
 ) -> crate::Result<()> {
     let w = header.width as usize;
     if header.is_grayscale() {
-        dst_row[..w].copy_from_slice(&src_row[..w]);
+        let bytes = w * out_channels;
+        dst_row[..bytes].copy_from_slice(&src_row[..bytes]);
     } else if !header.is_color_mapped()
         && src_bpp == out_channels
         && matches!(header.pixel_depth, 24 | 32)

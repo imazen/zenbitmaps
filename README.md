@@ -181,7 +181,7 @@ and reference-test status by variant.
 
 **TGA** (`tga` feature):
 - Uncompressed and RLE-compressed (types 1-3, 9-11)
-- True color (15/16/24/32-bit), grayscale, color-mapped
+- Truecolor (15/16/24/32-bit), Gray8 and GrayAlpha8, and 8- or 16-bit palette indices
 - All image origins (top/bottom, left/right)
 - Decodes stored samples. TGA 2.0 extension gamma, color correction, and alpha-use metadata are not applied.
 - Uncompressed scanlines decode directly into display order, with fused BGR/BGRA swizzling
