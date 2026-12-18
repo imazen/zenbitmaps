@@ -35,6 +35,8 @@ zenpixels = { version = ">=0.6.0, <0.7.0", default-features = false }
 # formats pay full price for dead lanes, so the reduction wins more here
 # than for any entropy-coded codec.
 zenpixels-convert = { version = ">=0.6.1, <0.7.0", default-features = false, optional = true }
+zenpng = { version = "0.2.0", default-features = false, optional = true }
+zenjpeg = { version = "0.9.1", default-features = false, features = ["extended-jpeg", "metadata"], optional = true }
 # SIMD acceleration
 archmage = { version = "0.9.33", default-features = false, optional = true }
 garb = { version = "0.3.0", default-features = false, optional = true }
@@ -67,6 +69,9 @@ std = ["enough/std", "whereat/std", "zenpixels/std"]
 
 # Format groups
 bmp = []   # Full BMP support (all bit depths, RLE, bitfields, palettes)
+ico = ["bmp", "dep:zenpng", "dep:zencodec"]
+dib-png = ["bmp", "dep:zenpng"]
+dib-jpeg = ["bmp", "dep:zenjpeg"]
 hdr = []   # Radiance HDR/RGBE format support
 tga = []   # TGA (Targa) format support
 qoi = []  # QOI codec (vendored core in src/qoi/rapid_qoi)
@@ -83,7 +88,7 @@ zencodec = ["dep:zencodec", "dep:zenpixels-convert", "dep:linear-srgb", "imgref"
 # Disabled until zennode is published to crates.io
 # zennode = ["dep:zennode"]
 
-# All optional features
+# Built-in bitmap codecs and typed pixel APIs
 all = ["bmp", "qoi", "tga", "hdr", "simd", "rgb", "imgref"]
 
 [[test]]

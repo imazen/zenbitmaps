@@ -17,7 +17,7 @@ grayscale variant.
 - [ ] Read and write calibrated V4/V5 RGB endpoints, gamma, and intent. Preserve
   linked ICC names and support caller-provided profile resolution.
 - [ ] Check the valid OS/2 header and bitmap-array variants, Huffman 1D and
-  RLE24, and Windows embedded JPEG/PNG via codec delegation.
+  RLE24.
 - [ ] Write indexed files with explicit palettes, RLE4/RLE8 and OS/2 RLE24,
   selectable bit depths and masks, and top-down DIBs. Check density and other
   supported header values on read and write.
@@ -25,6 +25,16 @@ grayscale variant.
 References: [Windows bitmap headers](https://learn.microsoft.com/en-us/windows/win32/gdi/bitmap-header-types),
 [bitmap storage](https://learn.microsoft.com/en-us/windows/win32/gdi/bitmap-storage),
 and [V5 header fields](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-bitmapv5header).
+
+## Windows icons and compressed DIBs
+
+Present: multi-image ICO with PNG and bitmap decode, AND-mask transparency,
+and RGBA8 PNG encode. Windows BI_PNG and 8-bit grayscale/RGB BI_JPEG payloads
+decode to typed zenpixels with payload ICC profiles and can be wrapped as
+separate GDI DIB headers or BMP files.
+
+- [ ] Write classic ICO bitmap entries. Extend fixtures for indexed and
+  wide-bitfield ICO entries and BMP V5 outer color on compressed DIBs.
 
 ## Netpbm and PFM
 

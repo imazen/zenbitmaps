@@ -10,7 +10,7 @@ pub(crate) const CS_LINKED: u32 = 0x4C49_4E4B;
 const CS_SRGB: u32 = 0x7352_4742;
 const CS_WINDOWS: u32 = 0x5769_6E20;
 // Use the same default budget as zencodec's metadata rewrite API.
-const MAX_ICC_BYTES: usize = 16 << 20;
+pub(crate) const MAX_ICC_BYTES: usize = 16 << 20;
 
 fn field(data: &[u8], offset: usize) -> Option<u32> {
     Some(u32::from_le_bytes(
@@ -95,13 +95,7 @@ impl BmpColor {
                 } else {
                     3
                 };
-                let intent =
-                    intent.unwrap_or_else(|| match field(bytes, 64).map(u32::swap_bytes) {
-                        Some(1) => RenderingIntent::RelativeColorimetric,
-                        Some(2) => RenderingIntent::Saturation,
-                        Some(3) => RenderingIntent::AbsoluteColorimetric,
-                        _ => RenderingIntent::Perceptual,
-                    });
+                let intent = intent.unwrap_or_else(|| icc_intent(bytes));
                 ColorSpace::icc(Arc::from(bytes), channels, alpha, intent)
             }
             _ => ColorSpace::untagged(sample_layout.channels() as u8, alpha),
@@ -110,7 +104,16 @@ impl BmpColor {
     }
 }
 
-fn validated_profile<'a>(bytes: &'a [u8], signature: &[u8; 4]) -> Option<&'a [u8]> {
+pub(crate) fn icc_intent(bytes: &[u8]) -> RenderingIntent {
+    match field(bytes, 64).map(u32::swap_bytes) {
+        Some(1) => RenderingIntent::RelativeColorimetric,
+        Some(2) => RenderingIntent::Saturation,
+        Some(3) => RenderingIntent::AbsoluteColorimetric,
+        _ => RenderingIntent::Perceptual,
+    }
+}
+
+pub(crate) fn validated_profile<'a>(bytes: &'a [u8], signature: &[u8; 4]) -> Option<&'a [u8]> {
     if bytes.get(16..20)? != signature
         || !matches!(bytes.get(20..24), Some(b"XYZ " | b"Lab "))
         || zenpixels::validate_icc_structure(bytes).is_err()

@@ -9,6 +9,15 @@ use whereat::at;
 
 use crate::pixel::PixelLayout;
 
+#[cfg(feature = "bmp")]
+pub(crate) fn buffer_error(error: whereat::At<BufferError>) -> crate::At<crate::BitmapError> {
+    let detail = alloc::format!("{error}");
+    whereat::at!(match error.error() {
+        BufferError::AllocationFailed => crate::BitmapError::OutOfMemory(detail),
+        _ => crate::BitmapError::InvalidData(detail),
+    })
+}
+
 /// Decoded image output. Pixels may be borrowed (zero-copy) or owned.
 #[derive(Clone, Debug)]
 pub struct DecodeOutput<'a> {

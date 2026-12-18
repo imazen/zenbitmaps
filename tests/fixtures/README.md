@@ -8,6 +8,8 @@ under zero alpha.
 | Files | Source and independent check |
 | --- | --- |
 | `bmp-v5-display-p3.bmp` | A 2×2 BMP with a LittleCMS 2 RGB profile generated from Display P3 primaries, D65 white, and the sRGB transfer curve. ExifTool extracts the exact embedded ICC bytes. ImageMagick emits the original RGB values and LittleCMS yields different values when it converts the image to sRGB. |
+| `dib-pillow-display-p3.png`, `dib-pillow-display-p3.jpg` | Pillow 12.3 generated PNG and RGB JPEG with the same Display P3 ICC as the BMP fixture. The JPEG has EXIF orientation 6. Tests require the 8×16 stored dimensions and Pillow's exact decoded samples. |
+| `ico-pillow-bitmap.ico` | Pillow 12.3 generated a 16×16 classic bitmap icon from the PNG fixture's samples. The file includes colored pixels under transparent alpha. |
 | `p7-rgba-max1023.pam`, `p7-deep-rgba.pam` | A 3×2 RGBA raster with a 1023 maximum value and the result of running Netpbm `pamdepth 65535` on it. The test checks the exact normalized U16 words for both files. |
 | `pfm-asymmetric.pfm` | Netpbm `pamtopfm` output. FFmpeg decoded the stored linear floats, which the test compares in RGB display order. |
 | `rgba8-odd.qoi`, `rgba8-right-origin.tga` | ImageMagick encoded both from the same RGBA samples. The TGA rows were reversed in the file and the right-origin flag was set. FFmpeg reproduced the original RGBA exactly for both. |

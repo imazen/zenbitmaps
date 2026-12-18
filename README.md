@@ -23,6 +23,7 @@ Pure-Rust decoder and encoder for lossless bitmap image formats: PNM (PBM, PGM, 
 | **PNM** (PBM/PGM/PPM/PAM/PFM) | *(default)* | all 9 variants | P5/P6/P7/PFM | `P1`-`P7`/`Pf`/`PF` magic |
 | **Farbfeld** | *(default)* | ✓ | ✓ | `farbfeld` magic |
 | **BMP** | `bmp` | 1/2/4/8/16/24/32-bit, RLE, BITFIELDS | 24-bit / 32-bit | `BM` magic |
+| **ICO** | `ico` | PNG and classic DIB entries | RGBA8 PNG entries | ICO directory |
 | **QOI** | `qoi` | ✓ | ✓ | `qoif` magic |
 | **TGA** | `tga` | ✓ | ✓ | header heuristic + v2 footer |
 | **Radiance HDR** | `hdr` | ✓ | ✓ | `#?RADIANCE` / `#?RGBE` |
@@ -193,6 +194,23 @@ and reference-test status by variant.
 - RGBE↔f32 via IEEE 754 bit manipulation (no libm, no unsafe)
 - Encodes from `RgbF32` or `Rgb8`
 - Magic: `#?RADIANCE` / `#?RGBE`
+
+## Windows icons and compressed DIBs
+
+With `ico`, use `ico::Ico::parse` to select a resolution by directory index
+and decode it to a zenpixels buffer. `ico::encode` writes one or more
+straight-alpha RGBA8 rasters as PNG icon entries.
+
+Enable `dib-png` or `dib-jpeg` for Windows GDI compressed payloads.
+`dib::decode_dib` reads a separate information header and payload.
+`decode_bmp_raster` reads BMP files, including enabled compressed payloads.
+`dib::compressed_dib_header` and `dib::wrap_bmp` reuse the encoded payload.
+The compressed image supplies the active color description. Compressed DIBs
+with a custom outer color description are rejected. JPEG payloads support
+8-bit grayscale and RGB.
+
+These features use the optional AGPL-3.0-only-or-commercial zenpng and zenjpeg
+dependencies. Select each feature as needed.
 
 ## Zero-copy decoding
 
@@ -375,6 +393,9 @@ directly (`tracing::error!("{e}")`) records where it came from.
 |---------|-------------|
 | *(default)* | PNM (P1-P7/PFM) + farbfeld decode/encode |
 | `bmp` | BMP decode/encode (all bit depths, RLE, bitfields, palettes) |
+| `ico` | Windows icons, with PNG entries via zenpng |
+| `dib-png` | GDI BI_PNG DIB decode and wrapping via zenpng |
+| `dib-jpeg` | GDI BI_JPEG DIB decode and wrapping via zenjpeg |
 | `qoi` | QOI decode/encode (vendored rapid-qoi core, streaming, lossless) |
 | `tga` | TGA decode/encode (truecolor, grayscale, color-mapped, RLE) |
 | `hdr` | Radiance HDR decode/encode (RGBE, RLE, f32 output) |
@@ -383,7 +404,7 @@ directly (`tracing::error!("{e}")`) records where it came from.
 | `imgref` | 2D buffer API (`ImgVec`/`ImgRef`, `as_imgref()`, `decode_into()`) — implies `rgb` |
 | `zencodec` | zencodec trait integration: streaming decode/encode, sans-I/O incremental decode and streaming encode output (see below), probe, CICP (implies `rgb` + `imgref`) |
 | `std` | Enable `std` support (not required — `no_std` + `alloc` by default) |
-| `all` | All format + pixel API features |
+| `all` | Built-in BMP, QOI, TGA, HDR, SIMD and typed pixel APIs |
 
 The `zencodec` feature uses zencodec 0.2 and zenpixels 0.6. Pass an
 empty preference list for native output. Whole-image, push, incremental,
