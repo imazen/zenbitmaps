@@ -1,6 +1,6 @@
 //! TGA (Targa) encoder.
 //!
-//! Writes uncompressed TGA (type 2 for RGB/RGBA, type 3 for grayscale).
+//! Writes raw or run-length encoded grayscale and truecolor TGA.
 //! Output uses bottom-left origin (TGA default).
 
 use alloc::vec::Vec;
@@ -9,7 +9,18 @@ use enough::Stop;
 use crate::error::{BitmapError, UnsupportedKind};
 use crate::pixel::PixelLayout;
 
-/// Encode pixels to uncompressed TGA format.
+/// Select how TGA stores its scanlines.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum TgaCompression {
+    /// Store each file-order pixel directly.
+    #[default]
+    Uncompressed,
+    /// Write raw and repeated-pixel packets of at most 128 pixels.
+    RunLength,
+}
+
+/// Encode pixels to TGA format.
 ///
 /// Accepts `Gray8`, `GrayAlpha8`, `Rgb8`, `Rgba8`, `Bgr8`, `Bgra8` input layouts.
 /// Both grayscale layouts encode as type 3. RGB layouts encode as type 2.
@@ -19,6 +30,7 @@ pub(crate) fn encode_tga(
     width: u32,
     height: u32,
     layout: PixelLayout,
+    compression: TgaCompression,
     stop: &dyn Stop,
 ) -> crate::Result<Vec<u8>> {
     let w = width as usize;
@@ -70,12 +82,16 @@ pub(crate) fn encode_tga(
         .checked_add(18)
         .ok_or_else(|| whereat::at!(BitmapError::DimensionsTooLarge { width, height }))?;
 
-    let mut out = Vec::with_capacity(total);
+    let rle = compression == TgaCompression::RunLength;
+    let mut out = Vec::new();
+    let initial = if rle { total.min(64 * 1024) } else { total };
+    out.try_reserve_exact(initial)
+        .map_err(|_| whereat::at!(BitmapError::OutOfMemory("TGA output allocation".into())))?;
 
     // Write 18-byte TGA header
     out.push(0); // id_length
     out.push(0); // color_map_type
-    out.push(image_type);
+    out.push(if rle { image_type + 8 } else { image_type });
     out.extend_from_slice(&[0, 0]); // color_map_start
     out.extend_from_slice(&[0, 0]); // color_map_length
     out.push(0); // color_map_depth
@@ -94,37 +110,77 @@ pub(crate) fn encode_tga(
     stop.check()
         .map_err(|r| whereat::at!(BitmapError::from(r)))?;
 
-    // Write pixel data bottom-to-top (TGA default origin is bottom-left)
-    for y_inv in 0..h {
-        let y = h - 1 - y_inv;
-        if y_inv % 16 == 0 {
+    let mut scratch = Vec::new();
+    let swizzle = matches!(layout, PixelLayout::Rgb8 | PixelLayout::Rgba8);
+    if rle && swizzle {
+        scratch.try_reserve_exact(w * bpp).map_err(|_| {
+            whereat::at!(BitmapError::OutOfMemory("TGA scanline allocation".into()))
+        })?;
+    }
+    for (row_index, y) in (0..h).rev().enumerate() {
+        if row_index % 16 == 0 {
             stop.check()
                 .map_err(|r| whereat::at!(BitmapError::from(r)))?;
         }
-        let row_start = y * w * bpp;
-
-        match layout {
-            PixelLayout::Gray8
-            | PixelLayout::GrayAlpha8
-            | PixelLayout::Bgr8
-            | PixelLayout::Bgra8 => {
-                out.extend_from_slice(&pixels[row_start..row_start + w * bpp]);
+        let start = y * w * bpp;
+        let row = &pixels[start..start + w * bpp];
+        if rle {
+            let native = if swizzle {
+                scratch.clear();
+                scratch.extend_from_slice(row);
+                swap_color_channels(&mut scratch, bpp);
+                scratch.as_slice()
+            } else {
+                row
+            };
+            out.try_reserve(native.len() + w)
+                .map_err(|_| whereat::at!(BitmapError::OutOfMemory("TGA RLE allocation".into())))?;
+            write_rle_row(native, bpp, &mut out);
+        } else {
+            let start = out.len();
+            out.extend_from_slice(row);
+            if swizzle {
+                swap_color_channels(&mut out[start..], bpp);
             }
-            PixelLayout::Rgb8 => {
-                // RGB → BGR
-                let start = out.len();
-                out.extend_from_slice(&pixels[row_start..row_start + w * 3]);
-                crate::swizzle::swap_rb_3(&mut out[start..]);
-            }
-            PixelLayout::Rgba8 => {
-                // RGBA → BGRA
-                let start = out.len();
-                out.extend_from_slice(&pixels[row_start..row_start + w * 4]);
-                crate::swizzle::swap_rb_4(&mut out[start..]);
-            }
-            _ => unreachable!(), // validated above
         }
     }
 
     Ok(out)
+}
+
+fn swap_color_channels(row: &mut [u8], bpp: usize) {
+    if bpp == 3 {
+        crate::swizzle::swap_rb_3(row);
+    } else {
+        crate::swizzle::swap_rb_4(row);
+    }
+}
+
+fn write_rle_row(mut row: &[u8], bpp: usize, output: &mut Vec<u8>) {
+    while !row.is_empty() {
+        let limit = row.len().min(128 * bpp);
+        let pixel = &row[..bpp];
+        let repeat = row[..limit]
+            .chunks_exact(bpp)
+            .take_while(|p| *p == pixel)
+            .count();
+        let consumed = if repeat > 1 {
+            output.push(0x80 | (repeat - 1) as u8);
+            output.extend_from_slice(pixel);
+            repeat * bpp
+        } else {
+            let mut end = bpp;
+            while end < limit {
+                let pair_end = end + 2 * bpp;
+                if pair_end <= row.len() && row[end..end + bpp] == row[end + bpp..pair_end] {
+                    break;
+                }
+                end += bpp;
+            }
+            output.push((end / bpp - 1) as u8);
+            output.extend_from_slice(&row[..end]);
+            end
+        };
+        row = &row[consumed..];
+    }
 }

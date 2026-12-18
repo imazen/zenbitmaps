@@ -9,25 +9,28 @@
 
 ## summary
 #
-#   pub types (struct/enum/trait/alias)        50
-#   free functions                             40
-#   inherent methods                           18
+#   pub types (struct/enum/trait/alias)        51
+#   free functions                             41
+#   inherent methods                           19
 #   struct fields                               7
-#   enum variants                               4
-#   trait roster entries (type × trait)        99
-#   auto-trait-complete types                  14
+#   enum variants                               6
+#   trait roster entries (type × trait)       105
+#   auto-trait-complete types                  15
 #   auto-trait exceptions                      30
 #
 # per-module pub lines:
-#   (root)                          119
+#   (root)                          124
 
-## items (119 lines)
+## items (124 lines)
 
 pub BitmapError::UnsupportedOperation(zencodec::capabilities::UnsupportedOperation)
 pub enum BmpPermissiveness
 pub BmpPermissiveness::Permissive
 pub BmpPermissiveness::Standard
 pub BmpPermissiveness::Strict
+#[non_exhaustive] pub enum TgaCompression
+pub TgaCompression::RunLength
+pub TgaCompression::Uncompressed
 pub struct BmpDecodeJob
 pub struct BmpDecoder<'a>
 pub struct BmpDecoderConfig
@@ -93,6 +96,7 @@ pub struct TgaEncodeJob
 pub struct TgaEncoder
 pub struct TgaEncoderConfig
 pub fn TgaEncoderConfig::new() -> Self
+pub fn TgaEncoderConfig::with_compression(self, TgaCompression) -> Self
 pub struct TgaRowEncoder
 pub trait DecodePixel: core::marker::Copy + 'static + pixel_traits::private::Sealed
 pub fn DecodePixel::layout() -> PixelLayout
@@ -137,13 +141,14 @@ pub fn encode_ppm_img<P: EncodePixel>(imgref::ImgRef<'_, P>, impl enough::Stop) 
 pub fn encode_ppm_pixels<P: EncodePixel>(&[P], u32, u32, impl enough::Stop) -> Result<alloc::vec::Vec<u8>> where [P]: rgb::legacy::internal::pixel::ComponentBytes<u8>
 pub fn encode_qoi(&[u8], u32, u32, PixelLayout, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
 pub fn encode_tga(&[u8], u32, u32, PixelLayout, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
+pub fn encode_tga_view(zenpixels::pixel::view::PixelView<'_>, TgaCompression, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
 pub fn probe_bmp(&[u8]) -> Result<BmpMetadata>
 pub type BGR8 = rgb::formats::bgr::Bgr<u8>
 pub type BGRA8 = rgb::formats::bgra::Bgra<u8>
 pub type RGB8 = rgb::formats::rgb::Rgb<u8>
 pub type RGBA8 = rgb::formats::rgba::Rgba<u8>
 
-## trait impls (51 types)
+## trait impls (52 types)
 
 BitmapError: From<zencodec::capabilities::UnsupportedOperation>, zencodec::error::CategorizedError
 BmpDecodeJob: zencodec::traits::decoding::DecodeJob<'a>
@@ -183,6 +188,7 @@ QoiEncodeJob: zencodec::traits::encoding::EncodeJob
 QoiEncoder: zencodec::traits::encoder::Encoder
 QoiEncoderConfig: Clone, Debug, Default, zencodec::traits::encoding::EncoderConfig
 QoiRowEncoder: zencodec::traits::encoder::RowEncoder
+TgaCompression: Clone, Copy, Debug, Default, Eq, PartialEq
 TgaDecodeJob: zencodec::traits::decoding::DecodeJob<'a>
 TgaDecoder<'_>: zencodec::traits::decoder::Decode
 TgaDecoderConfig: Clone, Debug, Default, zencodec::traits::decoding::DecoderConfig
@@ -199,7 +205,7 @@ whereat::at::At<zencodec::error::CodecError>: From<BitmapError>
 
 ## auto traits
 
-14 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+15 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
 BmpDecodeJob: !RefUnwindSafe !UnwindSafe
 BmpDecoder<'a>: !RefUnwindSafe !UnwindSafe
 BmpEncodeJob: !RefUnwindSafe !UnwindSafe
