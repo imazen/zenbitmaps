@@ -1196,3 +1196,169 @@ fn output_limit_enforced_on_both_paths() {
         "one-shot too"
     );
 }
+
+fn assert_preferred_decode<C: DecoderConfig + 'static>(
+    cfg: C,
+    data: &[u8],
+    preferred: PixelFormat,
+) {
+    use zencodec::decode::StreamingDecode;
+    let preference = [preferred.clone()];
+    let whole = cfg
+        .clone()
+        .job()
+        .decoder(Cow::Borrowed(data), &preference)
+        .unwrap()
+        .decode()
+        .unwrap();
+    let view = whole.pixels();
+    assert_eq!(view.format().layout(), preferred.layout());
+    let active: Vec<_> = (0..view.height())
+        .flat_map(|y| view.row(y).to_vec())
+        .collect();
+
+    let erased = &cfg as &dyn zencodec::decode::DynDecoderConfig;
+    let decoded = erased
+        .dyn_job()
+        .into_decoder(Cow::Borrowed(data), &preference)
+        .unwrap()
+        .decode()
+        .unwrap();
+    assert_eq!(decoded.pixel_format(), whole.pixel_format());
+    for y in 0..view.height() {
+        assert_eq!(decoded.pixels().row(y), view.row(y));
+    }
+
+    let mut pushed = CollectSink::new();
+    let info = cfg
+        .clone()
+        .job()
+        .push_decoder(Cow::Borrowed(data), &mut pushed, &preference)
+        .unwrap();
+    assert_eq!(info.native_format, *view.format());
+    assert_eq!(pushed.bytes(), active);
+
+    let mut inc = cfg
+        .clone()
+        .job()
+        .dyn_incremental_decoder(&preference)
+        .unwrap();
+    let mut sink = CollectSink::new();
+    let (info, _) = drive_from_slice(&mut *inc, data, &mut sink, None, 1).unwrap();
+    assert_eq!(info.native_format, *view.format());
+    assert_eq!(inc.output_pixel_format().as_ref(), Some(view.format()));
+    assert_eq!(of_sink(&sink), of_sink(&pushed));
+
+    if C::capabilities().streaming() {
+        let mut pull = cfg
+            .job()
+            .streaming_decoder(Cow::Borrowed(data), &preference)
+            .unwrap();
+        let mut y = 0;
+        while let Some((first, rows)) = pull.next_batch().unwrap() {
+            assert_eq!(first, y);
+            assert_eq!(rows.format(), view.format());
+            for r in 0..rows.height() {
+                assert_eq!(rows.row(r), view.row(y));
+                y += 1;
+            }
+        }
+        assert_eq!(y, view.height());
+    }
+}
+
+#[test]
+fn preferred_decode_is_lossless_and_agrees_across_delivery_paths() {
+    let p6 = b"P6\n2 1\n255\n\x14\x50\x8c\xb4\x28\x64";
+    let c = zenbitmaps::PnmDecoderConfig::new;
+    assert_preferred_decode(c(), p6, PixelFormat::BGRA8_SRGB);
+    assert_preferred_decode(
+        c(),
+        b"P3\n2 1\n255\n20 80 140 180 40 100",
+        PixelFormat::BGRA8_SRGB,
+    );
+    let deep = b"P6\n1 1\n65535\n\x12\x34\x56\x78\x9a\xbc";
+    let prefer = [PixelFormat::RGB8_SRGB];
+    let native = c().decode(deep).unwrap();
+    let whole = c()
+        .job()
+        .decoder(Cow::Borrowed(deep), &prefer)
+        .unwrap()
+        .decode()
+        .unwrap();
+    assert_eq!(whole.pixel_format(), &PixelFormat::RGB16_SRGB);
+    assert_eq!(whole.pixels().row(0), native.pixels().row(0));
+    assert_eq!(
+        c().job().probe(p6).unwrap().source_color.cicp,
+        c().decode(p6).unwrap().info().source_color.cicp
+    );
+
+    let capped = c()
+        .job()
+        .with_limits(zencodec::ResourceLimits::none().with_max_memory(6));
+    let prefer = [PixelFormat::BGRA8_SRGB];
+    let error = capped
+        .decoder(Cow::Borrowed(p6), &prefer)
+        .unwrap()
+        .decode()
+        .unwrap_err();
+    assert!(matches!(
+        error.error().category(),
+        zencodec::ErrorCategory::Resource(_)
+    ));
+    let mut sink = CollectSink::new();
+    let error = c()
+        .job()
+        .with_limits(zencodec::ResourceLimits::none().with_max_memory(6))
+        .push_decoder(Cow::Borrowed(p6), &mut sink, &prefer)
+        .unwrap_err();
+    assert!(matches!(
+        error.error().category(),
+        zencodec::ErrorCategory::Resource(_)
+    ));
+    assert!(sink.pixel_format().is_none());
+
+    assert_preferred_decode(
+        zenbitmaps::FarbfeldDecoderConfig::new(),
+        &fixture("rgba16.ff"),
+        PixelFormat::RGBAF32_LINEAR,
+    );
+    #[cfg(feature = "bmp")]
+    assert_preferred_decode(
+        zenbitmaps::BmpDecoderConfig::new(),
+        &fixture("rgb24.bmp"),
+        PixelFormat::BGRA8_SRGB,
+    );
+    #[cfg(feature = "qoi")]
+    {
+        let mut data = fixture("rgb8.qoi");
+        data[13] = 1;
+        assert_preferred_decode(
+            zenbitmaps::QoiDecoderConfig::new(),
+            &data,
+            PixelFormat::BGRA8_SRGB,
+        );
+        let out = zenbitmaps::QoiDecoderConfig::new()
+            .job()
+            .decoder(Cow::Borrowed(&data), &prefer)
+            .unwrap()
+            .decode()
+            .unwrap();
+        assert_eq!(
+            out.pixel_format().transfer(),
+            Some(zenpixels::Transfer::Linear)
+        );
+    }
+    #[cfg(feature = "tga")]
+    assert_preferred_decode(
+        zenbitmaps::TgaDecoderConfig::new(),
+        &fixture("rgb24.tga"),
+        PixelFormat::BGRA8_SRGB,
+    );
+    #[cfg(feature = "hdr")]
+    assert_preferred_decode(
+        zenbitmaps::HdrDecoderConfig::new(),
+        &fixture("float.hdr"),
+        PixelFormat::RGBAF32_LINEAR,
+    );
+}

@@ -218,3 +218,31 @@ fn every_format_polls_the_retained_and_borrowed_pulse() {
         );
     }
 }
+
+#[test]
+fn negotiated_decode_polls_within_a_wide_row() {
+    let data = zenbitmaps::encode_ppm(
+        &vec![42; 12_000 * 3],
+        12_000,
+        1,
+        zenbitmaps::PixelLayout::Rgb8,
+        enough::Unstoppable,
+    )
+    .unwrap();
+    let polls = Arc::new(AtomicUsize::new(0));
+    let run = |formats: &[zenpixels::PixelFormat], fail_at| {
+        zenbitmaps::PnmDecoderConfig::new()
+            .job()
+            .with_pulse(SharedPulse::new(deadline(&polls, fail_at)))
+            .decoder(Cow::Borrowed(&data), formats)?
+            .decode()
+    };
+    run(&[], usize::MAX).unwrap();
+    let native_polls = polls.load(Ordering::Relaxed);
+    let formats = [zenpixels::PixelFormat::BGRA8_SRGB];
+    run(&formats, usize::MAX).unwrap();
+    let negotiated_polls = polls.load(Ordering::Relaxed);
+    assert!(negotiated_polls >= native_polls + 4);
+    let error = run(&formats, negotiated_polls - 1).unwrap_err();
+    assert_timed_out(&error, "wide negotiated row");
+}

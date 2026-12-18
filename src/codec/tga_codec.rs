@@ -483,12 +483,15 @@ fn tga_image_info(header: &crate::tga::decode::TgaHeader) -> ImageInfo {
 }
 
 impl TgaDecodeJob {
-    fn into_strip_decoder(self) -> super::strips::StripDecoder<TgaStrips> {
+    fn into_strip_decoder(
+        self,
+        preferred: &[PixelFormat],
+    ) -> super::strips::StripDecoder<TgaStrips> {
         let limits = self.limits.clone().or_else(|| self.config.limits.clone());
         let (pulse, max_input_bytes) = (self.pulse.clone(), self.max_input_bytes);
         super::strips::StripDecoder::new(
             TgaStrips {
-                limits,
+                limits: limits.clone(),
                 header: None,
                 color_map: None,
                 src_bpp: 0,
@@ -498,6 +501,8 @@ impl TgaDecodeJob {
             },
             pulse,
             max_input_bytes,
+            preferred,
+            limits,
         )
     }
 }
@@ -596,15 +601,15 @@ impl<'a> zencodec::decode::DecodeJob<'a> for TgaDecodeJob {
         self,
         data: Cow<'a, [u8]>,
         sink: &mut dyn zencodec::decode::DecodeRowSink,
-        _preferred: &[PixelFormat],
+        preferred: &[PixelFormat],
     ) -> Result<OutputInfo, Self::Error> {
-        super::strips::drive_incremental_to_sink(self.into_strip_decoder(), &data, sink)
+        super::strips::drive_incremental_to_sink(self.into_strip_decoder(preferred), &data, sink)
     }
 
     fn streaming_decoder(
         self,
         data: Cow<'a, [u8]>,
-        _preferred: &[PixelFormat],
+        preferred: &[PixelFormat],
     ) -> Result<TgaStreamingDecoder<'a>, Self::Error> {
         if let Some(max) = self.max_input_bytes
             && data.len() as u64 > max
@@ -642,12 +647,14 @@ impl<'a> zencodec::decode::DecodeJob<'a> for TgaDecodeJob {
 
         let src_bpp = header.src_bpp();
         let descriptor = layout_to_pixel_format(layout);
-        let info = ImageInfo::new(width, height, ImageFormat::Tga)
-            .with_alpha(matches!(layout, crate::PixelLayout::Rgba8))
-            .with_bit_depth(8)
-            .with_channel_count(out_channels as u8)
-            .with_cicp(zencodec::Cicp::SRGB)
-            .with_source_encoding_details(BitmapSourceEncoding);
+        let info = tga_image_info(&header);
+        let conversion = super::decode_selection::DecodeRowConversion::new(
+            &descriptor,
+            preferred,
+            width,
+            1,
+            limits.as_ref(),
+        )?;
 
         let mode = if !header.is_rle() {
             let src_row_bytes = width as usize * src_bpp;
@@ -695,6 +702,7 @@ impl<'a> zencodec::decode::DecodeJob<'a> for TgaDecodeJob {
         };
 
         Ok(TgaStreamingDecoder {
+            conversion,
             data,
             header,
             color_map_range,
@@ -722,13 +730,13 @@ impl<'a> zencodec::decode::DecodeJob<'a> for TgaDecodeJob {
 
     fn dyn_incremental_decoder(
         self,
-        _preferred: &[PixelFormat],
+        preferred: &[PixelFormat],
     ) -> Result<
         alloc::boxed::Box<zencodec::decode::DynIncrementalDecoder>,
         zencodec::decode::BoxedError,
     > {
         Ok(zencodec::decode::erase_incremental(
-            self.into_strip_decoder(),
+            self.into_strip_decoder(preferred),
         ))
     }
 }
@@ -925,9 +933,11 @@ impl zencodec::decode::Decode for TgaDecoder<'_> {
         let stop: &dyn Stop = &self.pulse;
         let decoded = crate::tga::decode_with_alloc_pref(&self.data, limits, self.alloc_pref, stop)
             .map_err(zencodec::CodecError::of)?;
-        let output = decode_output_from_internal(&decoded, ImageFormat::Tga)
+        let header =
+            crate::tga::decode::parse_header(&self.data).map_err(zencodec::CodecError::of)?;
+        let output = decode_output_from_internal(&decoded, tga_image_info(&header))
             .map_err(zencodec::CodecError::of)?;
-        Ok(super::negotiate_bitmap_output(output, &self.preferred))
+        super::negotiate_bitmap_output(output, &self.preferred, limits, stop)
     }
 }
 
@@ -952,6 +962,7 @@ enum TgaStreamMode {
 /// uncompressed (top-down and bottom-up) and top-down RLE TGA files; only
 /// bottom-up RLE materializes the frame.
 pub struct TgaStreamingDecoder<'a> {
+    conversion: Option<super::decode_selection::DecodeRowConversion>,
     data: Cow<'a, [u8]>,
     header: crate::tga::decode::TgaHeader,
     color_map_range: Option<core::ops::Range<usize>>,
@@ -1033,6 +1044,10 @@ impl zencodec::decode::StreamingDecode for TgaStreamingDecoder<'_> {
             })?;
 
         self.current_row += 1;
+        let slice = match &mut self.conversion {
+            Some(conversion) => conversion.pull(slice, &self.pulse)?,
+            None => slice,
+        };
         Ok(Some((y, slice)))
     }
 

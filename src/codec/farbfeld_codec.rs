@@ -435,12 +435,20 @@ pub struct FarbfeldDecodeJob {
 }
 
 impl FarbfeldDecodeJob {
-    fn into_strip_decoder(self) -> super::strips::StripDecoder<FarbfeldStrips> {
+    fn into_strip_decoder(
+        self,
+        preferred: &[PixelFormat],
+    ) -> super::strips::StripDecoder<FarbfeldStrips> {
         let limits = self.limits.clone().or_else(|| self.config.limits.clone());
         super::strips::StripDecoder::new(
-            FarbfeldStrips { limits, width: 0 },
+            FarbfeldStrips {
+                limits: limits.clone(),
+                width: 0,
+            },
             self.pulse,
             self.max_input_bytes,
+            preferred,
+            limits,
         )
     }
 }
@@ -525,9 +533,9 @@ impl<'a> zencodec::decode::DecodeJob<'a> for FarbfeldDecodeJob {
         self,
         data: Cow<'a, [u8]>,
         sink: &mut dyn zencodec::decode::DecodeRowSink,
-        _preferred: &[PixelFormat],
+        preferred: &[PixelFormat],
     ) -> Result<OutputInfo, Self::Error> {
-        super::strips::drive_incremental_to_sink(self.into_strip_decoder(), &data, sink)
+        super::strips::drive_incremental_to_sink(self.into_strip_decoder(preferred), &data, sink)
     }
 
     fn streaming_decoder(
@@ -548,13 +556,13 @@ impl<'a> zencodec::decode::DecodeJob<'a> for FarbfeldDecodeJob {
 
     fn dyn_incremental_decoder(
         self,
-        _preferred: &[PixelFormat],
+        preferred: &[PixelFormat],
     ) -> Result<
         alloc::boxed::Box<zencodec::decode::DynIncrementalDecoder>,
         zencodec::decode::BoxedError,
     > {
         Ok(zencodec::decode::erase_incremental(
-            self.into_strip_decoder(),
+            self.into_strip_decoder(preferred),
         ))
     }
 }
@@ -664,8 +672,9 @@ impl zencodec::decode::Decode for FarbfeldDecoder<'_> {
         let decoded =
             crate::farbfeld::decode_with_alloc_pref(&self.data, limits, self.alloc_pref, stop)
                 .map_err(zencodec::CodecError::of)?;
-        let output = decode_output_from_internal(&decoded, ImageFormat::Farbfeld)
-            .map_err(zencodec::CodecError::of)?;
-        Ok(super::negotiate_bitmap_output(output, &self.preferred))
+        let output =
+            decode_output_from_internal(&decoded, farbfeld_info(decoded.width, decoded.height))
+                .map_err(zencodec::CodecError::of)?;
+        super::negotiate_bitmap_output(output, &self.preferred, limits, stop)
     }
 }

@@ -257,7 +257,8 @@ pub(crate) struct BmpHeader {
     pub has_alpha: bool,
     /// Bits per pixel as declared in the BMP header.
     #[cfg_attr(not(feature = "zencodec"), allow(dead_code))]
-    pub bpp: u16,
+    #[cfg(feature = "zencodec")]
+    pub bit_depth: u8,
     pub x_pels_per_meter: u32,
     pub y_pels_per_meter: u32,
     /// Color table entries (BGRA order, up to 256 entries).
@@ -486,9 +487,24 @@ impl<'a> BmpDecoderState<'a> {
         };
 
         let has_alpha = match self.pix_fmt {
+            BmpPixelFormat::Rgba | BmpPixelFormat::Rgba16
+                if self.comp == BmpCompression::Bitfields =>
+            {
+                self.rgb_bitfields[3] != 0
+            }
             BmpPixelFormat::Rgba => true,
-            BmpPixelFormat::Rgba16 => self.rgb_bitfields[3] != 0,
             _ => false,
+        };
+        #[cfg(feature = "zencodec")]
+        let bit_depth = match self.comp {
+            BmpCompression::Bitfields => self.rgb_bitfields[..3]
+                .iter()
+                .map(|mask| mask.count_ones() as u8)
+                .max()
+                .filter(|&bits| bits > 0)
+                .unwrap_or(8),
+            BmpCompression::Rgb if self.depth == 16 => 5,
+            _ => 8,
         };
 
         Ok(BmpHeader {
@@ -496,7 +512,8 @@ impl<'a> BmpDecoderState<'a> {
             height: self.height as u32,
             layout,
             has_alpha,
-            bpp: self.depth,
+            #[cfg(feature = "zencodec")]
+            bit_depth,
             x_pels_per_meter: self.x_pels_per_meter,
             y_pels_per_meter: self.y_pels_per_meter,
             color_table,
@@ -553,6 +570,7 @@ impl<'a> BmpDecoderState<'a> {
 
         let (width, height, planes, bpp, compression);
         let mut color_used: u32 = 0;
+        let mut external_alpha = false;
         match ihsize {
             12 => {
                 // OS/2 BMPv1
@@ -569,6 +587,12 @@ impl<'a> BmpDecoderState<'a> {
                 bpp = self.bytes.get_u16_le_err()?;
                 compression = if ihsize >= 40 {
                     let code = self.bytes.get_u32_le_err()?;
+                    external_alpha = ihsize == 40 && code == 6;
+                    if external_alpha && hsize < 70 {
+                        return Err(at!(BitmapError::InvalidHeader(
+                            "BMP pixel offset overlaps external alpha mask".into()
+                        )));
+                    }
                     // OS/2 uses 3 for Huffman and 4 for RLE24, not Windows bitfields.
                     let compression = if ihsize == 64 && code > 2 {
                         None
@@ -648,7 +672,7 @@ impl<'a> BmpDecoderState<'a> {
                         self.rgb_bitfields[2] = self.bytes.get_u32_le_err()?;
                     }
 
-                    if matches!(ihsize, 56 | 108 | 124) {
+                    if external_alpha || matches!(ihsize, 56 | 108 | 124) {
                         self.rgb_bitfields[3] = self.bytes.get_u32_le_err()?;
                     }
 

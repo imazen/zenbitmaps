@@ -531,14 +531,17 @@ pub struct BmpDecodeJob {
 }
 
 impl BmpDecodeJob {
-    fn into_strip_decoder(self) -> super::strips::StripDecoder<BmpStrips> {
+    fn into_strip_decoder(
+        self,
+        preferred: &[PixelFormat],
+    ) -> super::strips::StripDecoder<BmpStrips> {
         let limits = self.limits.clone().or_else(|| self.config.limits.clone());
         let permissiveness = policy_to_bmp_permissiveness(self.policy.as_ref());
         let (pulse, max_input_bytes, alloc_pref) =
             (self.pulse.clone(), self.max_input_bytes, self.alloc_pref);
         super::strips::StripDecoder::new(
             BmpStrips {
-                limits,
+                limits: limits.clone(),
                 permissiveness,
                 alloc_pref,
                 plan: None,
@@ -546,6 +549,8 @@ impl BmpDecodeJob {
             },
             pulse,
             max_input_bytes,
+            preferred,
+            limits,
         )
     }
 }
@@ -601,7 +606,7 @@ impl<'a> zencodec::decode::DecodeJob<'a> for BmpDecodeJob {
         let header = crate::bmp::decode::parse_bmp_header(data, u64::MAX)
             .map_err(zencodec::CodecError::of)?;
         let has_alpha = header.has_alpha;
-        let native_format = layout_to_pixel_format(header.layout);
+        let native_format = super::decoded_pixel_format(header.layout, has_alpha);
         Ok(
             OutputInfo::full_decode(header.width, header.height, native_format)
                 .with_alpha(has_alpha),
@@ -661,9 +666,9 @@ impl<'a> zencodec::decode::DecodeJob<'a> for BmpDecodeJob {
         self,
         data: Cow<'a, [u8]>,
         sink: &mut dyn zencodec::decode::DecodeRowSink,
-        _preferred: &[PixelFormat],
+        preferred: &[PixelFormat],
     ) -> Result<OutputInfo, Self::Error> {
-        super::strips::drive_incremental_to_sink(self.into_strip_decoder(), &data, sink)
+        super::strips::drive_incremental_to_sink(self.into_strip_decoder(preferred), &data, sink)
     }
 
     fn streaming_decoder(
@@ -684,13 +689,13 @@ impl<'a> zencodec::decode::DecodeJob<'a> for BmpDecodeJob {
 
     fn dyn_incremental_decoder(
         self,
-        _preferred: &[PixelFormat],
+        preferred: &[PixelFormat],
     ) -> Result<
         alloc::boxed::Box<zencodec::decode::DynIncrementalDecoder>,
         zencodec::decode::BoxedError,
     > {
         Ok(zencodec::decode::erase_incremental(
-            self.into_strip_decoder(),
+            self.into_strip_decoder(preferred),
         ))
     }
 }
@@ -818,13 +823,16 @@ fn bmp_header_to_image_info(header: &crate::bmp::decode::BmpHeader) -> ImageInfo
     let channel_count: u8 = match header.layout {
         crate::PixelLayout::Gray8 => 1,
         crate::PixelLayout::Rgb8 => 3,
-        crate::PixelLayout::Rgba8 | crate::PixelLayout::Bgra8 => 4,
-        crate::PixelLayout::Rgba16 if has_alpha => 4,
+        crate::PixelLayout::Rgba8 | crate::PixelLayout::Bgra8 | crate::PixelLayout::Rgba16
+            if has_alpha =>
+        {
+            4
+        }
         _ => 3,
     };
     let mut info = ImageInfo::new(header.width, header.height, ImageFormat::Bmp)
         .with_alpha(has_alpha)
-        .with_bit_depth(header.bpp as u8)
+        .with_bit_depth(header.bit_depth)
         .with_channel_count(channel_count)
         .with_cicp(zencodec::Cicp::SRGB)
         .with_source_encoding_details(BitmapSourceEncoding);
@@ -853,10 +861,10 @@ impl zencodec::decode::Decode for BmpDecoder<'_> {
         )
         .map_err(zencodec::CodecError::of)?;
         let info = bmp_header_to_image_info(&header);
-        let descriptor = layout_to_pixel_format(decoded.layout);
+        let descriptor = super::decoded_pixel_format(decoded.layout, header.has_alpha);
         let output = decode_output_with_info_and_descriptor(&decoded, info, descriptor)
             .map_err(zencodec::CodecError::of)?;
-        Ok(super::negotiate_bitmap_output(output, &self.preferred))
+        super::negotiate_bitmap_output(output, &self.preferred, limits, stop)
     }
 }
 

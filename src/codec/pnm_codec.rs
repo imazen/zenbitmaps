@@ -674,19 +674,24 @@ pub struct PnmDecodeJob {
 }
 
 impl PnmDecodeJob {
-    fn into_strip_decoder(self) -> super::strips::StripDecoder<PnmStrips> {
+    fn into_strip_decoder(
+        self,
+        preferred: &[PixelFormat],
+    ) -> super::strips::StripDecoder<PnmStrips> {
         let limits = self.limits.clone().or_else(|| self.config.limits.clone());
         let (pulse, max_input_bytes, alloc_pref) =
             (self.pulse.clone(), self.max_input_bytes, self.alloc_pref);
         super::strips::StripDecoder::new(
             PnmStrips {
-                limits,
+                limits: limits.clone(),
                 alloc_pref,
                 header: None,
                 job: Some(self),
             },
             pulse,
             max_input_bytes,
+            preferred,
+            limits,
         )
     }
 }
@@ -790,9 +795,9 @@ impl<'a> zencodec::decode::DecodeJob<'a> for PnmDecodeJob {
         self,
         data: Cow<'a, [u8]>,
         sink: &mut dyn zencodec::decode::DecodeRowSink,
-        _preferred: &[PixelFormat],
+        preferred: &[PixelFormat],
     ) -> Result<OutputInfo, Self::Error> {
-        super::strips::drive_incremental_to_sink(self.into_strip_decoder(), &data, sink)
+        super::strips::drive_incremental_to_sink(self.into_strip_decoder(preferred), &data, sink)
     }
 
     fn streaming_decoder(
@@ -813,13 +818,13 @@ impl<'a> zencodec::decode::DecodeJob<'a> for PnmDecodeJob {
 
     fn dyn_incremental_decoder(
         self,
-        _preferred: &[PixelFormat],
+        preferred: &[PixelFormat],
     ) -> Result<
         alloc::boxed::Box<zencodec::decode::DynIncrementalDecoder>,
         zencodec::decode::BoxedError,
     > {
         Ok(zencodec::decode::erase_incremental(
-            self.into_strip_decoder(),
+            self.into_strip_decoder(preferred),
         ))
     }
 }
@@ -1044,12 +1049,13 @@ impl zencodec::decode::Decode for PnmDecoder<'_> {
     fn decode(self) -> Result<DecodeOutput, Self::Error> {
         let limits = self.effective_limits();
         let stop: &dyn Stop = &self.pulse;
-        let decoded = crate::pnm::decode_with_alloc_pref(&self.data, limits, self.alloc_pref, stop)
+        let header = pnm::decode::parse_header(&self.data).map_err(zencodec::CodecError::of)?;
+        let decoded = pnm::decode_with_header(&self.data, &header, limits, self.alloc_pref, stop)
             .map_err(zencodec::CodecError::of)?;
-        let output = decode_output_from_internal(&decoded, ImageFormat::Pnm)
+        let output = decode_output_from_internal(&decoded, header_to_image_info(&header))
             .map_err(zencodec::CodecError::of)?;
         stop.check()
             .map_err(|r| At::<zencodec::CodecError>::from(BitmapError::from(r)))?;
-        Ok(super::negotiate_bitmap_output(output, &self.preferred))
+        super::negotiate_bitmap_output(output, &self.preferred, limits, stop)
     }
 }

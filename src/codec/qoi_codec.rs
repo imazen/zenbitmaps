@@ -874,7 +874,7 @@ impl<'a> zencodec::decode::DecodeJob<'a> for QoiDecodeJob {
     fn streaming_decoder(
         self,
         data: Cow<'a, [u8]>,
-        _preferred: &[PixelFormat],
+        preferred: &[PixelFormat],
     ) -> Result<QoiStreamingDecoder<'a>, Self::Error> {
         if let Some(max) = self.max_input_bytes
             && data.len() as u64 > max
@@ -907,8 +907,15 @@ impl<'a> zencodec::decode::DecodeJob<'a> for QoiDecodeJob {
         let descriptor = qoi_descriptor(has_alpha, hdr_info.is_linear);
         let info = qoi_image_info(&hdr_info);
 
+        let conversion = super::decode_selection::DecodeRowConversion::new(
+            &descriptor,
+            preferred,
+            width,
+            1,
+            limits.as_ref(),
+        )?;
         QoiStreamingDecoder::create(
-            data, info, descriptor, width, height, has_alpha, row_bytes, self.pulse,
+            data, info, descriptor, width, height, has_alpha, row_bytes, self.pulse, conversion,
         )
     }
 
@@ -938,13 +945,15 @@ impl QoiDecodeJob {
     /// Create an incremental (sans-I/O) decoder.
     pub fn into_incremental_decoder(
         self,
-        _preferred: &[PixelFormat],
+        preferred: &[PixelFormat],
     ) -> Result<QoiIncrementalDecoder, At<zencodec::CodecError>> {
         let limits = self.limits.or(self.config.limits);
         Ok(QoiIncrementalDecoder {
             pos: 0,
             info: None,
             descriptor: None,
+            preferred: preferred.to_vec(),
+            conversion: None,
             width: 0,
             height: 0,
             has_alpha: false,
@@ -980,6 +989,8 @@ pub struct QoiIncrementalDecoder {
     pos: u64,
     info: Option<ImageInfo>,
     descriptor: Option<PixelFormat>,
+    preferred: Vec<PixelFormat>,
+    conversion: Option<super::decode_selection::DecodeRowConversion>,
     width: u32,
     height: u32,
     has_alpha: bool,
@@ -1043,7 +1054,16 @@ impl QoiIncrementalDecoder {
         self.has_alpha = has_alpha;
         self.row_bytes = row_bytes;
         self.descriptor = Some(descriptor.clone());
-        sink.begin(width, height, descriptor)
+        self.conversion = super::decode_selection::DecodeRowConversion::new(
+            &descriptor,
+            &self.preferred,
+            width,
+            height,
+            self.limits.as_ref(),
+        )
+        .map_err(zencodec::decode::StepError::Codec)?;
+        let output = self.conversion.as_ref().map_or(&descriptor, |c| c.format());
+        sink.begin(width, height, output.clone())
             .map_err(zencodec::decode::StepError::Sink)
     }
 
@@ -1104,7 +1124,8 @@ impl QoiIncrementalDecoder {
 
         if self.next_row >= height {
             sink.finish().map_err(zencodec::decode::StepError::Sink)?;
-            let info = zencodec::decode::OutputInfo::full_decode(width, height, desc.clone())
+            let output = self.conversion.as_ref().map_or(desc, |c| c.format());
+            let info = zencodec::decode::OutputInfo::full_decode(width, height, output.clone())
                 .with_alpha(self.has_alpha);
             self.done = Some(info.clone());
             return Ok(Progress::new(0, Event::Done(info)));
@@ -1127,24 +1148,26 @@ impl QoiIncrementalDecoder {
         }
 
         let y = self.next_row;
-        let mut used = 0usize;
-        {
-            let mut dst = sink
-                .provide_next_buffer(zencodec::decode::RowStrip::new(y, width, rows), desc)
-                .map_err(zencodec::decode::StepError::Sink)?;
-            for r in 0..rows {
-                let out = &mut dst.row_mut(r)[..row_bytes];
-                let decoded = if self.has_alpha {
-                    self.state_rgba.decode_into(&here[used..], out)
-                } else {
-                    self.state_rgb.decode_into(&here[used..], out)
-                };
-                match decoded {
-                    Ok(c) => used += c,
-                    Err(()) => return Err(codec(BitmapError::UnexpectedEof)),
+        let used = super::decode_selection::decode_rows(
+            self.conversion.as_mut(),
+            sink,
+            zencodec::decode::RowStrip::new(y, width, rows),
+            desc,
+            (&self.pulse, pulse),
+            |dst| {
+                let mut used = 0;
+                for r in 0..rows {
+                    let out = &mut dst.row_mut(r)[..row_bytes];
+                    let decoded = if self.has_alpha {
+                        self.state_rgba.decode_into(&here[used..], out)
+                    } else {
+                        self.state_rgb.decode_into(&here[used..], out)
+                    };
+                    used += decoded.map_err(|()| codec(BitmapError::UnexpectedEof))?;
                 }
-            }
-        }
+                Ok(used)
+            },
+        )?;
         self.advance(used)?;
         self.next_row += rows;
         Ok(Progress::new(
@@ -1189,7 +1212,10 @@ impl zencodec::decode::IncrementalDecode for QoiIncrementalDecoder {
     }
 
     fn output_pixel_format(&self) -> Option<PixelFormat> {
-        self.descriptor.clone()
+        self.conversion
+            .as_ref()
+            .map(|c| c.format().clone())
+            .or_else(|| self.descriptor.clone())
     }
 
     fn access_pattern(&self) -> zencodec::source::AccessPattern {
@@ -1236,7 +1262,7 @@ impl zencodec::decode::Decode for QoiDecoder<'_> {
         let descriptor = qoi_descriptor(hdr.has_alpha, hdr.is_linear);
         let output = decode_output_with_info_and_descriptor(&decoded, info, descriptor)
             .map_err(zencodec::CodecError::of)?;
-        Ok(super::negotiate_bitmap_output(output, &self.preferred))
+        super::negotiate_bitmap_output(output, &self.preferred, limits, stop)
     }
 }
 
@@ -1244,6 +1270,7 @@ impl zencodec::decode::Decode for QoiDecoder<'_> {
 
 /// Streaming scanline-batch QOI decoder.
 pub struct QoiStreamingDecoder<'a> {
+    conversion: Option<super::decode_selection::DecodeRowConversion>,
     data: Cow<'a, [u8]>,
     info: ImageInfo,
     descriptor: PixelFormat,
@@ -1269,8 +1296,10 @@ impl<'a> QoiStreamingDecoder<'a> {
         has_alpha: bool,
         row_bytes: usize,
         pulse: zencodec::SharedPulse,
+        conversion: Option<super::decode_selection::DecodeRowConversion>,
     ) -> Result<Self, At<zencodec::CodecError>> {
         Ok(Self {
+            conversion,
             data,
             info,
             descriptor,
@@ -1326,6 +1355,10 @@ impl zencodec::decode::StreamingDecode for QoiStreamingDecoder<'_> {
                 At::<zencodec::CodecError>::from(BitmapError::InvalidData(inner.to_string()))
             })?;
 
+        let slice = match &mut self.conversion {
+            Some(conversion) => conversion.pull(slice, &self.pulse)?,
+            None => slice,
+        };
         Ok(Some((y, slice)))
     }
 

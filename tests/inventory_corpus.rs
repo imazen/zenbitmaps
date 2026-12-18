@@ -194,6 +194,11 @@ fn bmp_corpus() {
             // so necessity is only checked for a whole missing row's worth.
             let data = std::fs::read(&f).unwrap();
             let slack = bmp_row_stride(&data);
+            match f.file_name().and_then(std::ffi::OsStr::to_str) {
+                Some("rgb32h52.bmp") => check_short_dib_pixels(&data, 66, false),
+                Some("rgba32h56.bmp") => check_short_dib_pixels(&data, 70, true),
+                _ => {}
+            }
             accepted += usize::from(check_file(BmpDecoderConfig::new(), &f, slack));
         }
     }
@@ -203,6 +208,37 @@ fn bmp_corpus() {
     eprintln!("decoded despite a truncated pixel array: {t:?}");
     assert!(t.is_empty(), "unexpected truncated BMP pixel arrays: {t:?}");
     assert!(accepted >= 80, "decodable bmp files: {accepted}");
+}
+
+/// These corpus files contain tightly packed B/G/A/R bytes in bottom-up order.
+fn check_short_dib_pixels(file: &[u8], start: usize, has_alpha: bool) {
+    let actual = zenbitmaps::decode_bmp(file, enough::Unstoppable).unwrap();
+    assert_eq!((actual.width, actual.height), (127, 64));
+    assert_eq!(actual.layout, zenbitmaps::PixelLayout::Rgba8);
+    let stride = 127 * 4;
+    assert_eq!(actual.pixels().len(), 64 * stride);
+    assert_eq!(file.len(), start + 64 * stride);
+    for (y, (raw, decoded)) in file[start..]
+        .chunks_exact(stride)
+        .rev()
+        .zip(actual.pixels().chunks_exact(stride))
+        .enumerate()
+    {
+        for (x, (raw, decoded)) in raw
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(decoded.as_chunks::<4>().0)
+            .enumerate()
+        {
+            let [b, g, a, r] = *raw;
+            assert_eq!(
+                *decoded,
+                [r, g, b, if has_alpha { a } else { 255 }],
+                "pixel ({x}, {y})"
+            );
+        }
+    }
 }
 
 /// One row of an uncompressed BMP in bytes; 0 for RLE or anything unreadable.

@@ -381,6 +381,22 @@ pub(crate) fn walk(
                 .with_detail(masks_detail().unwrap_or_else(|| "external bitfield masks".into())),
             )?;
         }
+        if comp_raw == 6
+            && let Some(alpha) = clip(r.end, 4, len)
+        {
+            cursor_after_header = alpha.end;
+            if trace.palette_entries.is_none() && claimed.try_claim(&alpha) {
+                inv.push(
+                    None,
+                    Part::new(
+                        PartKind::Field,
+                        PartTag::Name("alpha-mask".into()),
+                        alpha,
+                        masks_disposition,
+                    ),
+                )?;
+            }
+        }
     }
 
     // ── colour table (as the decoder counted it) ─────────────────────

@@ -402,11 +402,14 @@ pub struct HdrDecodeJob {
 }
 
 impl HdrDecodeJob {
-    fn into_strip_decoder(self) -> super::strips::StripDecoder<HdrStrips> {
+    fn into_strip_decoder(
+        self,
+        preferred: &[PixelFormat],
+    ) -> super::strips::StripDecoder<HdrStrips> {
         let limits = self.limits.clone().or_else(|| self.config.limits.clone());
         super::strips::StripDecoder::new(
             HdrStrips {
-                limits,
+                limits: limits.clone(),
                 alloc_pref: self.alloc_pref,
                 width: 0,
                 exposure: 1.0,
@@ -414,6 +417,8 @@ impl HdrDecodeJob {
             },
             self.pulse,
             self.max_input_bytes,
+            preferred,
+            limits,
         )
     }
 }
@@ -499,15 +504,15 @@ impl<'a> zencodec::decode::DecodeJob<'a> for HdrDecodeJob {
         self,
         data: Cow<'a, [u8]>,
         sink: &mut dyn zencodec::decode::DecodeRowSink,
-        _preferred: &[PixelFormat],
+        preferred: &[PixelFormat],
     ) -> Result<OutputInfo, Self::Error> {
-        super::strips::drive_incremental_to_sink(self.into_strip_decoder(), &data, sink)
+        super::strips::drive_incremental_to_sink(self.into_strip_decoder(preferred), &data, sink)
     }
 
     fn streaming_decoder(
         self,
         data: Cow<'a, [u8]>,
-        _preferred: &[PixelFormat],
+        preferred: &[PixelFormat],
     ) -> Result<HdrStreamingDecoder<'a>, Self::Error> {
         if let Some(max) = self.max_input_bytes
             && data.len() as u64 > max
@@ -543,7 +548,15 @@ impl<'a> zencodec::decode::DecodeJob<'a> for HdrDecodeJob {
         let row_buf = crate::alloc_util::alloc_zeroed(self.alloc_pref, false, row_bytes)
             .map_err(zencodec::CodecError::of)?;
 
+        let conversion = super::decode_selection::DecodeRowConversion::new(
+            &PixelFormat::RGBF32_LINEAR,
+            preferred,
+            width,
+            1,
+            limits.as_ref(),
+        )?;
         Ok(HdrStreamingDecoder {
+            conversion,
             data,
             pos: header.offset,
             exposure: header.exposure,
@@ -568,13 +581,13 @@ impl<'a> zencodec::decode::DecodeJob<'a> for HdrDecodeJob {
 
     fn dyn_incremental_decoder(
         self,
-        _preferred: &[PixelFormat],
+        preferred: &[PixelFormat],
     ) -> Result<
         alloc::boxed::Box<zencodec::decode::DynIncrementalDecoder>,
         zencodec::decode::BoxedError,
     > {
         Ok(zencodec::decode::erase_incremental(
-            self.into_strip_decoder(),
+            self.into_strip_decoder(preferred),
         ))
     }
 }
@@ -720,7 +733,7 @@ impl zencodec::decode::Decode for HdrDecoder<'_> {
         .map_err(super::buffer_err_to_bitmap)
         .map_err(zencodec::CodecError::of)?;
         let output = DecodeOutput::new(pixels, hdr_info(header.width, header.height));
-        Ok(super::negotiate_bitmap_output(output, &self.preferred))
+        super::negotiate_bitmap_output(output, &self.preferred, limits, stop)
     }
 }
 
@@ -728,6 +741,7 @@ impl zencodec::decode::Decode for HdrDecoder<'_> {
 
 /// True row-by-row streaming scanline-batch HDR decoder (O(width) memory).
 pub struct HdrStreamingDecoder<'a> {
+    conversion: Option<super::decode_selection::DecodeRowConversion>,
     data: Cow<'a, [u8]>,
     pos: usize,
     exposure: f64,
@@ -777,6 +791,10 @@ impl zencodec::decode::StreamingDecode for HdrStreamingDecoder<'_> {
             At::<zencodec::CodecError>::from(BitmapError::InvalidData(inner.to_string()))
         })?;
 
+        let slice = match &mut self.conversion {
+            Some(conversion) => conversion.pull(slice, &self.pulse)?,
+            None => slice,
+        };
         Ok(Some((y, slice)))
     }
 

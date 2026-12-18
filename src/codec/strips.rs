@@ -28,8 +28,9 @@ use zencodec::decode::{
 use zencodec::{CodecError, ImageInfo};
 use zenpixels::{PixelBuf, PixelFormat, PixelView, PixelViewMut};
 
-use crate::PixelLayout;
+use super::decode_selection::{DecodeRowConversion, decode_rows};
 use crate::error::BitmapError;
+use crate::{Limits, PixelLayout};
 
 /// Output bytes per strip handed to the sink, at most (a single row is
 /// always allowed).
@@ -132,8 +133,11 @@ fn bitmap(e: At<BitmapError>) -> StepError<At<CodecError>> {
 pub(crate) struct StripDecoder<F> {
     format: F,
     geometry: Option<Geometry>,
-    /// Pixel format rows are emitted in, once known.
+    /// Native row format, before applying any requested layout.
     descriptor: Option<PixelFormat>,
+    preferred: alloc::vec::Vec<PixelFormat>,
+    limits: Option<Limits>,
+    conversion: Option<DecodeRowConversion>,
     began: bool,
     next_row: u32,
     /// Absolute offset of the next byte (sequential bodies).
@@ -154,11 +158,16 @@ impl<F: StripFormat> StripDecoder<F> {
         format: F,
         pulse: zencodec::SharedPulse,
         max_input_bytes: Option<u64>,
+        preferred: &[PixelFormat],
+        limits: Option<Limits>,
     ) -> Self {
         Self {
             format,
             geometry: None,
             descriptor: None,
+            preferred: preferred.to_vec(),
+            conversion: None,
+            limits,
             began: false,
             next_row: 0,
             pos: 0,
@@ -196,10 +205,20 @@ impl<F: StripFormat> StripDecoder<F> {
         height: u32,
         desc: PixelFormat,
     ) -> Result<(), StepError<At<CodecError>>> {
-        sink.begin(width, height, desc.clone())
+        self.conversion =
+            DecodeRowConversion::new(&desc, &self.preferred, width, height, self.limits.as_ref())
+                .map_err(StepError::Codec)?;
+        let output = self
+            .conversion
+            .as_ref()
+            .map_or(&desc, DecodeRowConversion::format);
+        sink.begin(width, height, output.clone())
             .map_err(StepError::Sink)?;
         let sink_cap = sink.max_buffer_rows().get();
-        self.rows_per_strip = rows_per_strip(width, height, &desc).min(sink_cap).max(1);
+        self.rows_per_strip = rows_per_strip(width, height, &desc)
+            .min(rows_per_strip(width, height, output))
+            .min(sink_cap)
+            .max(1);
         self.descriptor = Some(desc);
         self.began = true;
         Ok(())
@@ -208,7 +227,7 @@ impl<F: StripFormat> StripDecoder<F> {
     fn finish(&mut self, sink: &mut dyn DecodeRowSink) -> StepResult {
         sink.finish().map_err(StepError::Sink)?;
         let g = self.geometry.as_ref().expect("header parsed");
-        let desc = self.descriptor.clone().expect("began");
+        let desc = self.output_pixel_format().expect("began");
         let info = OutputInfo::full_decode(g.width, g.height, desc).with_alpha(g.info.has_alpha);
         self.done = Some(info.clone());
         Ok(Progress::new(0, Event::Done(info)))
@@ -231,7 +250,7 @@ impl<F: StripFormat> StripDecoder<F> {
         };
         let consumed = match g.body {
             Body::Rows { data_offset, .. } | Body::VarRows { data_offset, .. } => {
-                let layout_desc = emitted_descriptor(g.layout);
+                let layout_desc = super::decoded_pixel_format(g.layout, g.info.has_alpha);
                 self.begin(sink, g.width, g.height, layout_desc)?;
                 self.pos = data_offset;
                 data_offset as usize
@@ -272,9 +291,12 @@ impl<F: StripFormat> StripDecoder<F> {
                     alloc::string::ToString::to_string(&e),
                 ))
             })?;
-            let pushed = sink
-                .push_rows(BatchMeta::final_rows(y), sub)
-                .map_err(StepError::Sink);
+            let pushed = match &mut self.conversion {
+                Some(conversion) => conversion.push(sink, y, sub, (&self.pulse, pulse)),
+                None => sink
+                    .push_rows(BatchMeta::final_rows(y), sub)
+                    .map_err(StepError::Sink),
+            };
             self.whole = Some(buf);
             pushed?;
             self.next_row += n;
@@ -333,15 +355,25 @@ impl<F: StripFormat> StripDecoder<F> {
                                 alloc::string::ToString::to_string(&e),
                             ))
                         })?;
-                    sink.push_rows(BatchMeta::final_rows(y), view)
-                        .map_err(StepError::Sink)?;
+                    if let Some(conversion) = &mut self.conversion {
+                        conversion.push(sink, y, view, (&self.pulse, pulse))?;
+                    } else {
+                        sink.push_rows(BatchMeta::final_rows(y), view)
+                            .map_err(StepError::Sink)?;
+                    }
                 } else {
-                    let mut dst = sink
-                        .provide_next_buffer(RowStrip::new(y, width, n), desc)
-                        .map_err(StepError::Sink)?;
-                    self.format
-                        .decode_rows_into(&here[..used], n, &mut dst, pulse)
-                        .map_err(bitmap)?;
+                    decode_rows(
+                        self.conversion.as_mut(),
+                        sink,
+                        RowStrip::new(y, width, n),
+                        desc,
+                        (&self.pulse, pulse),
+                        |dst| {
+                            self.format
+                                .decode_rows_into(&here[..used], n, dst, pulse)
+                                .map_err(bitmap)
+                        },
+                    )?;
                 }
                 self.next_row += n;
                 Ok(Progress::new(
@@ -374,12 +406,18 @@ impl<F: StripFormat> StripDecoder<F> {
                 let y = self.next_row;
                 let desc = self.descriptor.as_ref().expect("set with geometry");
                 {
-                    let mut dst = sink
-                        .provide_next_buffer(RowStrip::new(y, width, n), desc)
-                        .map_err(StepError::Sink)?;
-                    self.format
-                        .decode_rows_into(&input.bytes[..len], n, &mut dst, pulse)
-                        .map_err(bitmap)?;
+                    decode_rows(
+                        self.conversion.as_mut(),
+                        sink,
+                        RowStrip::new(y, width, n),
+                        desc,
+                        (&self.pulse, pulse),
+                        |dst| {
+                            self.format
+                                .decode_rows_into(&input.bytes[..len], n, dst, pulse)
+                                .map_err(bitmap)
+                        },
+                    )?;
                 }
                 self.next_row += n;
                 Ok(Progress::new(
@@ -414,12 +452,18 @@ impl<F: StripFormat> StripDecoder<F> {
                 let y = self.next_row;
                 let desc = self.descriptor.as_ref().expect("set with geometry");
                 let used = {
-                    let mut dst = sink
-                        .provide_next_buffer(RowStrip::new(y, width, n), desc)
-                        .map_err(StepError::Sink)?;
-                    self.format
-                        .decode_rows_into(here, n, &mut dst, pulse)
-                        .map_err(bitmap)?
+                    decode_rows(
+                        self.conversion.as_mut(),
+                        sink,
+                        RowStrip::new(y, width, n),
+                        desc,
+                        (&self.pulse, pulse),
+                        |dst| {
+                            self.format
+                                .decode_rows_into(here, n, dst, pulse)
+                                .map_err(bitmap)
+                        },
+                    )?
                 };
                 self.check_input_limit(Some(off + used as u64))?;
                 self.next_row += n;
@@ -505,7 +549,10 @@ impl<F: StripFormat> IncrementalDecode for StripDecoder<F> {
     }
 
     fn output_pixel_format(&self) -> Option<PixelFormat> {
-        self.descriptor.clone()
+        self.conversion
+            .as_ref()
+            .map(|c| c.format().clone())
+            .or_else(|| self.descriptor.clone())
     }
 
     fn access_pattern(&self) -> zencodec::source::AccessPattern {
@@ -589,9 +636,4 @@ fn rows_per_strip(width: u32, height: u32, desc: &PixelFormat) -> u32 {
         .saturating_mul(desc.layout().bytes_per_pixel())
         .max(1);
     ((STRIP_TARGET_BYTES / row).max(1) as u32).min(height.max(1))
-}
-
-/// The format the one-shot path labels a layout with (zero-allocation direct mapping).
-pub(crate) fn emitted_descriptor(layout: PixelLayout) -> PixelFormat {
-    super::layout_to_pixel_format(layout)
 }
