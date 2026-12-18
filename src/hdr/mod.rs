@@ -36,7 +36,24 @@ pub(crate) fn decode_with_alloc_pref<'a>(
     alloc_pref: AllocPref,
     stop: &dyn Stop,
 ) -> crate::Result<DecodeOutput<'a>> {
-    let (width, height, offset) = decode::parse_header(data)?;
+    let header = decode::parse_header(data)?;
+    let pixels = decode_with_header(data, &header, limits, alloc_pref, stop)?;
+    Ok(DecodeOutput::owned(
+        pixels,
+        header.width,
+        header.height,
+        PixelLayout::RgbF32,
+    ))
+}
+
+pub(crate) fn decode_with_header(
+    data: &[u8],
+    header: &decode::HdrHeader,
+    limits: Option<&Limits>,
+    alloc_pref: AllocPref,
+    stop: &dyn Stop,
+) -> crate::Result<Vec<u8>> {
+    let (width, height) = (header.width, header.height);
     limits::check_dimensions(width, height, limits)?;
     let out_bytes = (width as usize)
         .checked_mul(height as usize)
@@ -48,13 +65,7 @@ pub(crate) fn decode_with_alloc_pref<'a>(
         })?;
     limits::check_output_size(out_bytes, limits)?;
     stop.check().map_err(|r| at!(BitmapError::from(r)))?;
-    let pixels = decode::decode_pixels(data, offset, width, height, alloc_pref, stop)?;
-    Ok(DecodeOutput::owned(
-        pixels,
-        width,
-        height,
-        PixelLayout::RgbF32,
-    ))
+    decode::decode_pixels(data, header, alloc_pref, stop)
 }
 
 /// Encode pixels as Radiance HDR (RGBE with new-style RLE).
@@ -65,5 +76,11 @@ pub(crate) fn encode(
     layout: PixelLayout,
     stop: &dyn Stop,
 ) -> crate::Result<Vec<u8>> {
-    encode::encode_hdr(pixels, width, height, layout, stop)
+    encode::encode_hdr(
+        pixels,
+        width,
+        height,
+        encode::HdrSamples::from_raw_layout(layout)?,
+        stop,
+    )
 }

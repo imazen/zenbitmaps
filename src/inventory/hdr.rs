@@ -2,8 +2,7 @@
 //!
 //! Header: the `#?RADIANCE`/`#?RGBE` line, any number of `KEY=value` or `#`
 //! lines, an empty line, then the resolution line. The decoder keeps only the
-//! resolution line (`crate::hdr::decode::parse_header`); every other header
-//! line is skipped, including `FORMAT=`, `EXPOSURE=` and `PRIMARIES=`. Pixels
+//! resolution and the RGBE interpretation fields. Other header lines are skipped. Pixels
 //! follow as flat RGBE quads or new-style RLE scanlines.
 
 use alloc::format;
@@ -92,15 +91,16 @@ pub(crate) fn walk(data: &[u8], control: &super::WalkControl<'_>) -> Res<Invento
                 _ if text.first() == Some(&b'#') => "comment".into(),
                 _ => "line".into(),
             };
+            let disposition = match key {
+                Some(b"FORMAT" | b"PRIMARIES" | b"COLORCORR" | b"EXPOSURE") => {
+                    Disposition::Structure
+                }
+                _ => Disposition::Skipped,
+            };
             inv.push(
                 None,
-                Part::new(
-                    PartKind::Attribute,
-                    PartTag::Name(name),
-                    range,
-                    Disposition::Skipped,
-                )
-                .with_label(label(text)),
+                Part::new(PartKind::Attribute, PartTag::Name(name), range, disposition)
+                    .with_label(label(text)),
             )?;
         }
         pos = line_end + 1;
@@ -134,7 +134,7 @@ pub(crate) fn walk(data: &[u8], control: &super::WalkControl<'_>) -> Res<Invento
         return Ok(inv);
     }
     let (w, h, offset) = match parse_header(data) {
-        Ok(v) => v,
+        Ok(v) => (v.width, v.height, v.offset),
         Err(e) => {
             // The resolution line (if present) and everything after it.
             let rest = &data[res_start..];

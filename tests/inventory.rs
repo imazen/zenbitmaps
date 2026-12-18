@@ -369,8 +369,8 @@ SOFTWARE=pfilt 5.1 by someone
         &inv,
         &[
             "header - 0..11 structure \"#?RADIANCE\"",
-            "attribute FORMAT 11..34 skipped \"FORMAT=32-bit_rle_rgbe\"",
-            "attribute EXPOSURE 34..47 skipped \"EXPOSURE=1.0\"",
+            "attribute FORMAT 11..34 structure \"FORMAT=32-bit_rle_rgbe\"",
+            "attribute EXPOSURE 34..47 structure \"EXPOSURE=1.0\"",
             "attribute SOFTWARE 47..77 skipped \"SOFTWARE=pfilt 5.1 by someone\"",
             "attribute comment 77..89 skipped \"# a comment\"",
             "header end-of-header 89..90 structure",

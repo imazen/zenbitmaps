@@ -24,7 +24,7 @@ pub(crate) enum RowFile {
     Pnm(crate::pnm::PnmFormat, PixelLayout),
     Farbfeld(PixelLayout),
     #[cfg(feature = "hdr")]
-    Hdr(PixelLayout),
+    Hdr(crate::hdr::encode::HdrSamples),
 }
 
 impl RowFile {

@@ -570,6 +570,47 @@ fn hdr_flat_and_rle() {
     check_file_with_streaming("float.hdr", cfg, &fixture("float.hdr"), Some(true));
 }
 
+#[cfg(feature = "hdr")]
+#[test]
+fn hdr_color_and_exposure_agree_across_decode_paths() {
+    use zencodec::decode::StreamingDecode;
+    let file = b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\nEXPOSURE=2\nEXPOSURE=4\n\n-Y 1 +X 1\n\x80\x40\x20\x81";
+    let cfg = zenbitmaps::HdrDecoderConfig::new();
+    check_file_with_streaming("HDR cumulative exposure", cfg.clone(), file, Some(true));
+    let whole = cfg.clone().decode(file).unwrap();
+    let preflight = cfg.clone().job().output_info(file).unwrap();
+    assert_eq!(preflight.native_format, PixelFormat::RGBF32_LINEAR);
+    assert_eq!(whole.pixel_format(), &preflight.native_format);
+    assert_eq!(
+        whole.info().source_color.cicp,
+        cfg.clone().job().probe(file).unwrap().source_color.cicp
+    );
+    let mut rows = cfg
+        .job()
+        .streaming_decoder(Cow::Borrowed(file), &[])
+        .unwrap();
+    let (_, row) = rows.next_batch().unwrap().unwrap();
+    assert_eq!(row.format(), whole.pixel_format());
+    assert_eq!(row.row(0), whole.pixels().row(0));
+    let r = f32::from_ne_bytes(row.row(0)[..4].try_into().unwrap());
+    assert_eq!(r, 128.5 / 1024.0);
+}
+
+#[cfg(feature = "hdr")]
+#[test]
+fn hdr_srgb_encoder_linearizes_one_shot_and_rows() {
+    let cfg = zenbitmaps::HdrEncoderConfig::new();
+    let decl = EncodeDeclaration::new(1, 1, PixelFormat::RGB8_SRGB);
+    let pixels = || PixelView::new(&[128; 3], 1, 1, 3, &formats::RGB8_SRGB).unwrap();
+    let whole = cfg.clone().encode(pixels()).unwrap();
+    let mut rows = cfg.job().row_encoder(&decl).unwrap();
+    rows.push_rows(pixels()).unwrap();
+    assert_eq!(whole.data(), rows.finish().unwrap().data());
+    let raw = zenbitmaps::decode_hdr(whole.data(), Unstoppable).unwrap();
+    let r = f32::from_ne_bytes(raw.pixels()[..4].try_into().unwrap());
+    assert!(r > 0.215 && r < 0.217, "linear red = {r}");
+}
+
 #[cfg(feature = "bmp")]
 #[test]
 fn bmp_files() {
@@ -789,7 +830,7 @@ fn still_stream_pump_transcodes_match_one_shot() {
         );
     }
 
-    // 4. HDR -> PNM (PFM/RGBAF32) round-trip
+    // 4. HDR -> PNM (PFM/RGBF32) round-trip
     #[cfg(feature = "hdr")]
     {
         let (w, h) = (40u32, 24u32);

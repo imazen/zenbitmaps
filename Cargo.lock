@@ -1178,6 +1178,7 @@ dependencies = [
  "enough",
  "garb",
  "imgref",
+ "linear-srgb",
  "rgb",
  "stats_alloc",
  "thiserror 2.0.21",

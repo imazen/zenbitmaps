@@ -11,44 +11,86 @@ use crate::error::{BitmapError, UnsupportedKind};
 ///
 /// Validates the magic (`#?RADIANCE` or `#?RGBE`), skips key=value lines,
 /// and parses the resolution line (`-Y <height> +X <width>`).
-pub(crate) fn parse_header(data: &[u8]) -> crate::Result<(u32, u32, usize)> {
-    if data.len() < 10 {
-        return Err(at!(BitmapError::UnexpectedEof));
-    }
+pub(crate) struct HdrHeader {
+    pub width: u32,
+    pub height: u32,
+    pub offset: usize,
+    pub exposure: f64,
+}
+
+pub(crate) fn parse_header(data: &[u8]) -> crate::Result<HdrHeader> {
     if !data.starts_with(b"#?RADIANCE") && !data.starts_with(b"#?RGBE") {
         return Err(at!(BitmapError::UnrecognizedFormat));
     }
 
-    // Find end of header: look for the empty line separating header from resolution.
-    // Header lines are terminated by \n. The empty line is \n\n.
-    let mut pos = 0;
-    let mut found_empty_line = false;
-    while pos < data.len() {
-        if let Some(nl) = memchr_newline(&data[pos..]) {
-            let line_end = pos + nl;
-            pos = line_end + 1; // skip past \n
-            // Check if the next byte is also \n (empty line)
-            if pos < data.len() && data[pos] == b'\n' {
-                pos += 1;
-                found_empty_line = true;
-                break;
+    let mut pos = memchr_newline(data).ok_or_else(|| {
+        at!(BitmapError::InvalidHeader(
+            "HDR header: no newline found".into()
+        ))
+    })? + 1;
+    let mut format_seen = false;
+    let mut exposure = 1.0_f64;
+    loop {
+        let nl = memchr_newline(&data[pos..]).ok_or_else(|| {
+            at!(BitmapError::InvalidHeader(
+                "HDR header: missing empty line separator".into()
+            ))
+        })?;
+        let line = &data[pos..pos + nl];
+        pos += nl + 1;
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        if line.is_empty() {
+            break;
+        }
+        if let Some(value) = line.strip_prefix(b"FORMAT=") {
+            if core::mem::replace(&mut format_seen, true) {
+                return Err(at!(BitmapError::InvalidHeader(
+                    "duplicate HDR FORMAT".into()
+                )));
             }
-            // Also handle the case where the line itself is empty
-            if nl == 0 {
-                found_empty_line = true;
-                break;
+            if value.trim_ascii() != b"32-bit_rle_rgbe" {
+                return Err(at!(BitmapError::UnsupportedVariant(
+                    UnsupportedKind::Feature,
+                    "HDR format must be RGBE".into()
+                )));
             }
-        } else {
-            return Err(at!(BitmapError::InvalidHeader(
-                "HDR header: no newline found".into(),
+        } else if let Some(value) = line.strip_prefix(b"EXPOSURE=") {
+            let value = core::str::from_utf8(value)
+                .ok()
+                .and_then(|text| text.trim().parse::<f64>().ok())
+                .filter(|value| *value > 0.0 && value.is_finite());
+            exposure *= value
+                .ok_or_else(|| at!(BitmapError::InvalidHeader("invalid HDR EXPOSURE".into())))?;
+            if exposure <= 0.0 || !exposure.is_finite() {
+                return Err(at!(BitmapError::InvalidHeader(
+                    "cumulative HDR EXPOSURE out of range".into()
+                )));
+            }
+        } else if let Some(value) = line.strip_prefix(b"PRIMARIES=") {
+            if !core::str::from_utf8(value).ok().is_some_and(|text| {
+                let mut fields = text.split_ascii_whitespace().map(|v| v.parse::<f32>().ok());
+                let srgb = [0.64, 0.33, 0.30, 0.60, 0.15, 0.06];
+                fields.by_ref().take(6).eq(srgb.map(Some))
+                    && matches!(fields.next(), Some(Some(0.3127 | 0.313)))
+                    && fields.eq([Some(0.3290)])
+            }) {
+                return Err(at!(BitmapError::UnsupportedVariant(
+                    UnsupportedKind::Feature,
+                    "HDR PRIMARIES must describe BT.709 with D65 white".into()
+                )));
+            }
+        } else if let Some(value) = line.strip_prefix(b"COLORCORR=")
+            && !core::str::from_utf8(value).ok().is_some_and(|text| {
+                text.split_ascii_whitespace()
+                    .map(|v| v.parse::<f32>().ok())
+                    .eq([Some(1.0); 3])
+            })
+        {
+            return Err(at!(BitmapError::UnsupportedVariant(
+                UnsupportedKind::Feature,
+                "non-unit HDR COLORCORR is unsupported".into()
             )));
         }
-    }
-
-    if !found_empty_line {
-        return Err(at!(BitmapError::InvalidHeader(
-            "HDR header: missing empty line separator".into(),
-        )));
     }
 
     // Now parse the resolution line: `-Y <height> +X <width>\n`
@@ -73,7 +115,12 @@ pub(crate) fn parse_header(data: &[u8]) -> crate::Result<(u32, u32, usize)> {
         )));
     }
 
-    Ok((width, height, res_offset))
+    Ok(HdrHeader {
+        width,
+        height,
+        offset: res_offset,
+        exposure,
+    })
 }
 
 /// Parse a resolution string like `-Y 600 +X 800`.
@@ -113,12 +160,16 @@ fn parse_resolution(s: &str) -> crate::Result<(u32, u32)> {
 /// Returns a `Vec<u8>` containing `width * height * 12` bytes (3 f32 per pixel).
 pub(crate) fn decode_pixels(
     data: &[u8],
-    offset: usize,
-    width: u32,
-    height: u32,
+    header: &HdrHeader,
     alloc_pref: AllocPref,
     stop: &dyn Stop,
 ) -> crate::Result<Vec<u8>> {
+    let HdrHeader {
+        width,
+        height,
+        offset,
+        exposure,
+    } = *header;
     let w = width as usize;
     let h = height as usize;
     let out_bytes = w
@@ -141,7 +192,7 @@ pub(crate) fn decode_pixels(
             stop.check().map_err(|r| at!(BitmapError::from(r)))?;
         }
         let row_out = &mut out[out_pos..out_pos + w * 12];
-        pos = decode_scanline(data, pos, w, &mut scanline_buf, row_out)?;
+        pos = decode_scanline(data, pos, w, &mut scanline_buf, row_out, exposure)?;
         out_pos += w * 12;
     }
 
@@ -154,6 +205,29 @@ pub(crate) fn decode_pixels(
 ///
 /// The worst case is [`worst_scanline_bytes`]`(w)` input bytes.
 pub(crate) fn decode_scanline(
+    data: &[u8],
+    pos: usize,
+    w: usize,
+    scanline_buf: &mut [u8],
+    row_out: &mut [u8],
+    exposure: f64,
+) -> crate::Result<usize> {
+    let pos = decode_scanline_samples(data, pos, w, scanline_buf, row_out)?;
+    if exposure != 1.0 {
+        for bytes in row_out.as_chunks_mut::<4>().0 {
+            let value = (f64::from(f32::from_ne_bytes(*bytes)) / exposure) as f32;
+            if !value.is_finite() {
+                return Err(at!(BitmapError::InvalidData(
+                    "HDR sample exceeds f32 after exposure correction".into()
+                )));
+            }
+            *bytes = value.to_ne_bytes();
+        }
+    }
+    Ok(pos)
+}
+
+fn decode_scanline_samples(
     data: &[u8],
     mut pos: usize,
     w: usize,
@@ -242,108 +316,6 @@ pub(crate) fn decode_scanline(
 }
 
 #[cfg(feature = "zencodec")]
-/// Decode one RGBE scanline starting at `data[pos]` directly into `row_out`
-/// (`w * 16` bytes of native-endian RGBA f32 with `a = 1.0`), returning the
-/// byte position after the scanline.
-pub(crate) fn decode_scanline_rgba_f32(
-    data: &[u8],
-    mut pos: usize,
-    w: usize,
-    scanline_buf: &mut [u8],
-    row_out: &mut [u8],
-) -> crate::Result<usize> {
-    if pos + 4 > data.len() {
-        return Err(at!(BitmapError::UnexpectedEof));
-    }
-
-    if (8..=0x7FFF).contains(&w) && data[pos] == 2 && data[pos + 1] == 2 && data[pos + 2] < 128 {
-        let encoded_width = ((data[pos + 2] as usize) << 8) | (data[pos + 3] as usize);
-        if encoded_width != w {
-            return Err(at!(BitmapError::InvalidData(alloc::format!(
-                "HDR RLE: scanline width mismatch (expected {w}, got {encoded_width})"
-            ))));
-        }
-        pos += 4;
-
-        for ch in 0..4 {
-            let mut col = 0;
-            while col < w {
-                if pos >= data.len() {
-                    return Err(at!(BitmapError::UnexpectedEof));
-                }
-                let code = data[pos];
-                pos += 1;
-
-                if code > 128 {
-                    let count = (code - 128) as usize;
-                    if col + count > w {
-                        return Err(at!(BitmapError::InvalidData(
-                            "HDR RLE: run overflows scanline".into(),
-                        )));
-                    }
-                    if pos >= data.len() {
-                        return Err(at!(BitmapError::UnexpectedEof));
-                    }
-                    let val = data[pos];
-                    pos += 1;
-                    for i in 0..count {
-                        scanline_buf[(col + i) * 4 + ch] = val;
-                    }
-                    col += count;
-                } else {
-                    let count = code as usize;
-                    if count == 0 {
-                        return Err(at!(BitmapError::InvalidData(
-                            "HDR RLE: zero-length literal run".into(),
-                        )));
-                    }
-                    if col + count > w {
-                        return Err(at!(BitmapError::InvalidData(
-                            "HDR RLE: literal overflows scanline".into(),
-                        )));
-                    }
-                    if pos + count > data.len() {
-                        return Err(at!(BitmapError::UnexpectedEof));
-                    }
-                    for i in 0..count {
-                        scanline_buf[(col + i) * 4 + ch] = data[pos + i];
-                    }
-                    pos += count;
-                    col += count;
-                }
-            }
-        }
-
-        rgbe_scanline_to_rgba_f32(&scanline_buf[..w * 4], row_out);
-    } else {
-        let needed = w * 4;
-        if pos + needed > data.len() {
-            return Err(at!(BitmapError::UnexpectedEof));
-        }
-        rgbe_scanline_to_rgba_f32(&data[pos..pos + needed], row_out);
-        pos += needed;
-    }
-    Ok(pos)
-}
-
-#[cfg(feature = "zencodec")]
-#[inline]
-fn rgbe_scanline_to_rgba_f32(rgbe: &[u8], out: &mut [u8]) {
-    debug_assert_eq!(rgbe.len() % 4, 0);
-    debug_assert_eq!(out.len(), (rgbe.len() / 4) * 16);
-    let one = 1.0f32.to_ne_bytes();
-    let mut out_pos = 0;
-    for px in rgbe.as_chunks::<4>().0.iter() {
-        let (rf, gf, bf) = rgbe_to_f32(px[0], px[1], px[2], px[3]);
-        out[out_pos..out_pos + 4].copy_from_slice(&rf.to_ne_bytes());
-        out[out_pos + 4..out_pos + 8].copy_from_slice(&gf.to_ne_bytes());
-        out[out_pos + 8..out_pos + 12].copy_from_slice(&bf.to_ne_bytes());
-        out[out_pos + 12..out_pos + 16].copy_from_slice(&one);
-        out_pos += 16;
-    }
-}
-
-#[cfg(feature = "zencodec")]
 /// The most input bytes one scanline of width `w` can take: a new-style RLE
 /// marker plus four channels of single-pixel runs (2 bytes per pixel each),
 /// which exceeds a flat RGBE scanline (`4 * w`).
@@ -384,9 +356,9 @@ pub(crate) fn rgbe_scanline_to_f32(rgbe: &[u8], out: &mut [u8]) {
     let mut out_pos = 0;
     for px in rgbe.as_chunks::<4>().0.iter() {
         let (rf, gf, bf) = rgbe_to_f32(px[0], px[1], px[2], px[3]);
-        out[out_pos..out_pos + 4].copy_from_slice(&rf.to_le_bytes());
-        out[out_pos + 4..out_pos + 8].copy_from_slice(&gf.to_le_bytes());
-        out[out_pos + 8..out_pos + 12].copy_from_slice(&bf.to_le_bytes());
+        out[out_pos..out_pos + 4].copy_from_slice(&rf.to_ne_bytes());
+        out[out_pos + 4..out_pos + 8].copy_from_slice(&gf.to_ne_bytes());
+        out[out_pos + 8..out_pos + 12].copy_from_slice(&bf.to_ne_bytes());
         out_pos += 12;
     }
 }
@@ -409,9 +381,9 @@ pub(crate) fn rgbe_deinterleaved_to_f32(scanline_buf: &[u8], width: usize, out: 
             scanline_buf[base + 2],
             scanline_buf[base + 3],
         );
-        out[out_pos..out_pos + 4].copy_from_slice(&rf.to_le_bytes());
-        out[out_pos + 4..out_pos + 8].copy_from_slice(&gf.to_le_bytes());
-        out[out_pos + 8..out_pos + 12].copy_from_slice(&bf.to_le_bytes());
+        out[out_pos..out_pos + 4].copy_from_slice(&rf.to_ne_bytes());
+        out[out_pos + 4..out_pos + 8].copy_from_slice(&gf.to_ne_bytes());
+        out[out_pos + 8..out_pos + 12].copy_from_slice(&bf.to_ne_bytes());
         out_pos += 12;
     }
 }
@@ -470,7 +442,12 @@ mod tests {
         hdr.extend_from_slice(b"FORMAT=32-bit_rle_rgbe\n");
         hdr.extend_from_slice(b"\n");
         hdr.extend_from_slice(b"-Y 2 +X 3\n");
-        let (w, h, offset) = parse_header(&hdr).unwrap();
+        let HdrHeader {
+            width: w,
+            height: h,
+            offset,
+            ..
+        } = parse_header(&hdr).unwrap();
         assert_eq!(w, 3);
         assert_eq!(h, 2);
         assert_eq!(offset, hdr.len());
@@ -482,7 +459,11 @@ mod tests {
         hdr.extend_from_slice(b"#?RGBE\n");
         hdr.extend_from_slice(b"\n");
         hdr.extend_from_slice(b"-Y 1 +X 1\n");
-        let (w, h, _) = parse_header(&hdr).unwrap();
+        let HdrHeader {
+            width: w,
+            height: h,
+            ..
+        } = parse_header(&hdr).unwrap();
         assert_eq!(w, 1);
         assert_eq!(h, 1);
     }

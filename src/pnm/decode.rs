@@ -712,46 +712,22 @@ pub(crate) fn decode_integer_row_into(src_row: &[u8], maxval: u32, dst: &mut [u8
     }
 }
 
-/// Decode one PFM float row directly into `dst`.
-///
-/// For `depth == 1` (`GrayF32`), writes `w * 4` bytes (1×f32/px).
-/// For `depth == 3` (`RgbF32`), promotes directly to `RGBAF32_LINEAR` (`w * 16` bytes, `a = 1.0`).
+/// Decode a packed PFM row into native-endian F32 samples.
 #[cfg(feature = "zencodec")]
-pub(crate) fn decode_pfm_row_into(
-    src_row: &[u8],
-    w: usize,
-    depth: usize,
-    pfm_scale: f32,
-    dst: &mut [u8],
-) {
-    let is_little_endian = pfm_scale < 0.0;
-    let scale = pfm_scale.abs();
-    let read_f32 = |bytes: &[u8]| -> f32 {
-        let raw = if is_little_endian {
-            f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
-        } else {
-            f32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
-        };
-        raw * scale
-    };
-    if depth == 1 {
-        for i in 0..w {
-            let val = read_f32(&src_row[i * 4..i * 4 + 4]);
-            dst[i * 4..i * 4 + 4].copy_from_slice(&val.to_ne_bytes());
-        }
+pub(crate) fn decode_pfm_row_into(src_row: &[u8], pfm_scale: f32, dst: &mut [u8]) {
+    let read = if pfm_scale < 0.0 {
+        f32::from_le_bytes
     } else {
-        let one = 1.0f32.to_ne_bytes();
-        for i in 0..w {
-            let s = i * 12;
-            let d = i * 16;
-            let r = read_f32(&src_row[s..s + 4]);
-            let g = read_f32(&src_row[s + 4..s + 8]);
-            let b = read_f32(&src_row[s + 8..s + 12]);
-            dst[d..d + 4].copy_from_slice(&r.to_ne_bytes());
-            dst[d + 4..d + 8].copy_from_slice(&g.to_ne_bytes());
-            dst[d + 8..d + 12].copy_from_slice(&b.to_ne_bytes());
-            dst[d + 12..d + 16].copy_from_slice(&one);
-        }
+        f32::from_be_bytes
+    };
+    let scale = pfm_scale.abs();
+    for (src, dst) in src_row
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(dst.as_chunks_mut::<4>().0)
+    {
+        *dst = (read(*src) * scale).to_ne_bytes();
     }
 }
 

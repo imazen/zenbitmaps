@@ -282,7 +282,7 @@ pub(crate) fn header_to_image_info(header: &crate::pnm::PnmHeader) -> ImageInfo 
         _ if header.maxval > 255 => 16,
         _ => 8,
     };
-    // PFM is linear float; all other PNM variants are sRGB
+    // PFM is linear. For integer PNM, keep the common sRGB convention.
     let cicp = match header.layout {
         PixelLayout::GrayF32 | PixelLayout::RgbF32 => {
             zencodec::Cicp::new(1, 8, 0, true) // BT.709 primaries, Linear transfer
@@ -306,7 +306,7 @@ pub(crate) fn layout_to_pixel_format(layout: crate::PixelLayout) -> PixelFormat 
         PixelLayout::Rgb16 => PixelFormat::RGB16_SRGB,
         PixelLayout::Rgba8 => PixelFormat::RGBA8_SRGB,
         PixelLayout::GrayF32 => PixelFormat::GRAYF32_LINEAR,
-        PixelLayout::RgbF32 => PixelFormat::RGBAF32_LINEAR,
+        PixelLayout::RgbF32 => PixelFormat::RGBF32_LINEAR,
         PixelLayout::Bgr8 | PixelLayout::Bgrx8 => PixelFormat::RGB8_SRGB,
         PixelLayout::Bgra8 => PixelFormat::BGRA8_SRGB,
         PixelLayout::Rgba16 => PixelFormat::RGBA16_SRGB,
@@ -374,25 +374,13 @@ pub(crate) fn layout_to_pixel_buffer(
             PixelBuf::from_imgvec(imgref::ImgVec::new(pixels, w, h), ColorSpace::GRAY_LINEAR)
                 .map_err(buffer_err_to_bitmap)
         }
-        PixelLayout::RgbF32 => {
-            // RgbF32 → promote to RgbaF32 (PFM has no alpha concept)
-            let pixels: Vec<rgb::Rgba<f32>> = bytes
-                .as_chunks::<12>()
-                .0
-                .iter()
-                .map(|c| {
-                    let r = f32::from_ne_bytes([c[0], c[1], c[2], c[3]]);
-                    let g = f32::from_ne_bytes([c[4], c[5], c[6], c[7]]);
-                    let b = f32::from_ne_bytes([c[8], c[9], c[10], c[11]]);
-                    rgb::Rgba { r, g, b, a: 1.0 }
-                })
-                .collect();
-            PixelBuf::from_imgvec(
-                imgref::ImgVec::new(pixels, w, h),
-                ColorSpace::LINEAR_SRGB_ALPHA,
-            )
-            .map_err(buffer_err_to_bitmap)
-        }
+        PixelLayout::RgbF32 => PixelBuf::from_bytes(
+            bytes.to_vec(),
+            decoded.width,
+            decoded.height,
+            PixelFormat::RGBF32_LINEAR,
+        )
+        .map_err(buffer_err_to_bitmap),
         PixelLayout::Bgr8 => {
             // BGR → convert to RGB
             let pixels: Vec<rgb::Rgb<u8>> = bytes
@@ -2339,10 +2327,10 @@ mod tests {
         assert_eq!(decoded.width(), 2);
         assert_eq!(decoded.height(), 2);
 
-        // HDR decodes to RgbaF32 (promoted from RgbF32)
+        assert!(!decoded.has_alpha());
         let buf = decoded.into_buffer();
-        let rgba_img = buf.as_view().as_imgref::<rgb::Rgba<f32>>().unwrap();
-        let result = rgba_img.buf();
+        let rgb_img = buf.as_view().as_imgref::<rgb::Rgb<f32>>().unwrap();
+        let result = rgb_img.buf();
 
         // RGBE is lossy — verify within epsilon
         let eps = 0.02;
@@ -2365,11 +2353,6 @@ mod tests {
                 "pixel {i} b: expected {}, got {}",
                 orig.b,
                 got.b
-            );
-            assert!(
-                (got.a - 1.0).abs() < f32::EPSILON,
-                "pixel {i} a: expected 1.0, got {}",
-                got.a
             );
         }
     }
@@ -2532,8 +2515,8 @@ mod tests {
         assert_eq!(decoded.height(), 2);
 
         let buf = decoded.into_buffer();
-        let rgba_img = buf.as_view().as_imgref::<rgb::Rgba<f32>>().unwrap();
-        let result = rgba_img.buf();
+        let rgb_img = buf.as_view().as_imgref::<rgb::Rgb<f32>>().unwrap();
+        let result = rgb_img.buf();
         let all_pixels: Vec<rgb::Rgb<f32>> = row0.into_iter().chain(row1).collect();
 
         let eps = 0.02;

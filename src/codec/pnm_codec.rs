@@ -51,7 +51,6 @@ static PNM_ENCODE_FORMATS: &[PixelFormat] = &[
     PixelFormat::GRAYF32_LINEAR,
 ];
 
-// Note: RgbF32 is promoted to RgbaF32 in decode, so RGBF32_LINEAR is absent.
 static PNM_DECODE_FORMATS: &[PixelFormat] = &[
     PixelFormat::RGB8_SRGB,
     PixelFormat::RGBA8_SRGB,
@@ -60,7 +59,7 @@ static PNM_DECODE_FORMATS: &[PixelFormat] = &[
     PixelFormat::RGB16_SRGB,
     PixelFormat::RGBA16_SRGB,
     PixelFormat::BGRA8_SRGB,
-    PixelFormat::RGBAF32_LINEAR,
+    PixelFormat::RGBF32_LINEAR,
     PixelFormat::GRAYF32_LINEAR,
 ];
 
@@ -972,7 +971,6 @@ impl super::strips::StripFormat for PnmStrips {
             }
             pnm::PnmFormat::Pfm => {
                 let src_row_bytes = w * depth * 4;
-                let dst_row_bytes = if depth == 1 { w * 4 } else { w * 16 };
                 // Bottom-up strip: file row `n - 1 - r` is display row `r`.
                 for r in 0..n as usize {
                     if r % 16 == 0 {
@@ -983,10 +981,8 @@ impl super::strips::StripFormat for PnmStrips {
                     let src_row = &src[file_r * src_row_bytes..(file_r + 1) * src_row_bytes];
                     pnm::decode::decode_pfm_row_into(
                         src_row,
-                        w,
-                        depth,
                         header.pfm_scale,
-                        &mut dst.row_mut(r as u32)[..dst_row_bytes],
+                        &mut dst.row_mut(r as u32)[..src_row_bytes],
                     );
                 }
             }

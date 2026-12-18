@@ -7,6 +7,31 @@ use whereat::at;
 use crate::error::{BitmapError, UnsupportedKind};
 use crate::pixel::PixelLayout;
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum HdrSamples {
+    LinearF32,
+    LinearU8,
+    #[cfg(feature = "zencodec")]
+    SrgbU8,
+}
+
+impl HdrSamples {
+    pub(crate) fn from_raw_layout(layout: PixelLayout) -> crate::Result<Self> {
+        match layout {
+            PixelLayout::RgbF32 => Ok(Self::LinearF32),
+            PixelLayout::Rgb8 => Ok(Self::LinearU8),
+            _ => Err(at!(BitmapError::UnsupportedVariant(
+                UnsupportedKind::Feature,
+                alloc::format!("cannot encode {layout:?} as HDR (supported: RgbF32, Rgb8)")
+            ))),
+        }
+    }
+
+    fn bytes_per_pixel(self) -> usize {
+        if self == Self::LinearF32 { 12 } else { 3 }
+    }
+}
+
 /// Encode pixel data as Radiance HDR (RGBE with new-style RLE).
 ///
 /// Accepts `RgbF32` (12 bytes/pixel, 3×f32) or `Rgb8` (converted via /255.0).
@@ -14,7 +39,7 @@ use crate::pixel::PixelLayout;
 pub(crate) fn write_header(out: &mut Vec<u8>, width: u32, height: u32) {
     out.extend_from_slice(b"#?RADIANCE\n");
     out.extend_from_slice(b"FORMAT=32-bit_rle_rgbe\n");
-    out.extend_from_slice(b"\n");
+    out.extend_from_slice(b"PRIMARIES=0.64 0.33 0.30 0.60 0.15 0.06 0.3127 0.3290\n\n");
     let res_line = alloc::format!("-Y {height} +X {width}\n");
     out.extend_from_slice(res_line.as_bytes());
 }
@@ -23,12 +48,12 @@ pub(crate) fn encode_hdr(
     pixels: &[u8],
     width: u32,
     height: u32,
-    layout: PixelLayout,
+    samples: HdrSamples,
     stop: &dyn Stop,
 ) -> crate::Result<Vec<u8>> {
     let w = width as usize;
     let h = height as usize;
-    let bpp = layout.bytes_per_pixel();
+    let bpp = samples.bytes_per_pixel();
     let expected = w
         .checked_mul(h)
         .and_then(|wh| wh.checked_mul(bpp))
@@ -49,7 +74,7 @@ pub(crate) fn encode_hdr(
     stop.check().map_err(|r| at!(BitmapError::from(r)))?;
 
     let mut rgbe_scanline = alloc::vec![[0u8; 4]; w];
-    write_hdr_rows_with_scratch(pixels, w, h, layout, &mut rgbe_scanline, &mut out, stop)?;
+    write_hdr_rows_with_scratch(pixels, w, h, samples, &mut rgbe_scanline, &mut out, stop)?;
     Ok(out)
 }
 
@@ -59,7 +84,7 @@ fn write_hdr_rows_with_scratch(
     pixels: &[u8],
     w: usize,
     h: usize,
-    layout: PixelLayout,
+    samples: HdrSamples,
     rgbe_scanline: &mut Vec<[u8; 4]>,
     out: &mut Vec<u8>,
     stop: &dyn Stop,
@@ -75,24 +100,24 @@ fn write_hdr_rows_with_scratch(
         }
 
         // Convert this row's pixels to RGBE
-        match layout {
-            PixelLayout::RgbF32 => {
+        match samples {
+            HdrSamples::LinearF32 => {
                 let row_start = row * w * 12;
                 for (col, rgbe) in rgbe_scanline.iter_mut().enumerate().take(w) {
                     let base = row_start + col * 12;
-                    let r = f32::from_le_bytes([
+                    let r = f32::from_ne_bytes([
                         pixels[base],
                         pixels[base + 1],
                         pixels[base + 2],
                         pixels[base + 3],
                     ]);
-                    let g = f32::from_le_bytes([
+                    let g = f32::from_ne_bytes([
                         pixels[base + 4],
                         pixels[base + 5],
                         pixels[base + 6],
                         pixels[base + 7],
                     ]);
-                    let b = f32::from_le_bytes([
+                    let b = f32::from_ne_bytes([
                         pixels[base + 8],
                         pixels[base + 9],
                         pixels[base + 10],
@@ -101,21 +126,20 @@ fn write_hdr_rows_with_scratch(
                     *rgbe = f32_to_rgbe(r, g, b);
                 }
             }
-            PixelLayout::Rgb8 => {
-                let row_start = row * w * 3;
-                for (col, rgbe) in rgbe_scanline.iter_mut().enumerate().take(w) {
-                    let base = row_start + col * 3;
-                    let r = pixels[base] as f32 / 255.0;
-                    let g = pixels[base + 1] as f32 / 255.0;
-                    let b = pixels[base + 2] as f32 / 255.0;
-                    *rgbe = f32_to_rgbe(r, g, b);
-                }
-            }
             _ => {
-                return Err(at!(BitmapError::UnsupportedVariant(
-                    UnsupportedKind::Feature,
-                    alloc::format!("cannot encode {layout:?} as HDR (supported: RgbF32, Rgb8)")
-                )));
+                let linearize: fn(u8) -> f32 = match samples {
+                    HdrSamples::LinearU8 => |value| f32::from(value) / 255.0,
+                    #[cfg(feature = "zencodec")]
+                    HdrSamples::SrgbU8 => linear_srgb::default::srgb_u8_to_linear,
+                    HdrSamples::LinearF32 => unreachable!("handled above"),
+                };
+                let row_start = row * w * 3;
+                for (rgbe, &[r, g, b]) in rgbe_scanline
+                    .iter_mut()
+                    .zip(pixels[row_start..row_start + w * 3].as_chunks::<3>().0)
+                {
+                    *rgbe = f32_to_rgbe(linearize(r), linearize(g), linearize(b));
+                }
             }
         }
 
@@ -150,7 +174,7 @@ pub(crate) fn append_rows_with_scratch(
     pixels: &[u8],
     width: u32,
     rows: u32,
-    layout: PixelLayout,
+    samples: HdrSamples,
     rgbe_scanline: &mut Vec<[u8; 4]>,
     out: &mut Vec<u8>,
     stop: &dyn Stop,
@@ -158,7 +182,7 @@ pub(crate) fn append_rows_with_scratch(
     let (w, h) = (width as usize, rows as usize);
     let expected = w
         .checked_mul(h)
-        .and_then(|wh| wh.checked_mul(layout.bytes_per_pixel()))
+        .and_then(|wh| wh.checked_mul(samples.bytes_per_pixel()))
         .ok_or_else(|| {
             at!(BitmapError::DimensionsTooLarge {
                 width,
@@ -171,7 +195,7 @@ pub(crate) fn append_rows_with_scratch(
             actual: pixels.len(),
         }));
     }
-    write_hdr_rows_with_scratch(pixels, w, h, layout, rgbe_scanline, out, stop)
+    write_hdr_rows_with_scratch(pixels, w, h, samples, rgbe_scanline, out, stop)
 }
 
 /// Convert 3×f32 linear RGB to RGBE (4 bytes).

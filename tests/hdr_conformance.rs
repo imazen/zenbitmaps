@@ -676,3 +676,13 @@ fn encode_buffer_too_small() {
         Err(BitmapError::BufferTooSmall { .. })
     ));
 }
+
+#[test]
+fn xyz_samples_are_not_decoded_as_rgb() {
+    let bytes = b"#?RADIANCE\nFORMAT=32-bit_rle_xyze\n\n-Y 1 +X 1\n\x80\x40\x20\x81";
+    let error = decode_hdr(bytes, Unstoppable).unwrap_err();
+    assert!(matches!(
+        error.error(),
+        zenbitmaps::BitmapError::UnsupportedVariant(..)
+    ));
+}
