@@ -46,6 +46,8 @@ static PNM_ENCODE_FORMATS: &[PixelFormat] = &[
     PixelFormat::RGB8_SRGB,
     PixelFormat::RGBA8_SRGB,
     PixelFormat::GRAY8_SRGB,
+    PixelFormat::GRAYA8_SRGB,
+    crate::PixelLayout::GRAYA16_SRGB,
     PixelFormat::BGRA8_SRGB,
     PixelFormat::RGBF32_LINEAR,
     PixelFormat::GRAYF32_LINEAR,
@@ -55,6 +57,8 @@ static PNM_DECODE_FORMATS: &[PixelFormat] = &[
     PixelFormat::RGB8_SRGB,
     PixelFormat::RGBA8_SRGB,
     PixelFormat::GRAY8_SRGB,
+    PixelFormat::GRAYA8_SRGB,
+    crate::PixelLayout::GRAYA16_SRGB,
     PixelFormat::GRAY16_SRGB,
     PixelFormat::RGB16_SRGB,
     PixelFormat::RGBA16_SRGB,
@@ -684,10 +688,12 @@ impl<'a> zencodec::decode::DecodeJob<'a> for PnmDecodeJob {
 
     fn output_info(&self, data: &[u8]) -> Result<OutputInfo, Self::Error> {
         let header = pnm::decode::parse_header(data).map_err(zencodec::CodecError::of)?;
-        let has_alpha = matches!(
-            header.layout,
-            crate::PixelLayout::Rgba8 | crate::PixelLayout::Bgra8 | crate::PixelLayout::Rgba16
-        );
+        let has_alpha = header
+            .layout
+            .default_format()
+            .layout()
+            .order()
+            .has_alpha_slot();
         let native_format = layout_to_pixel_format(header.layout);
         Ok(
             OutputInfo::full_decode(header.width, header.height, native_format)

@@ -26,6 +26,8 @@ pub enum PixelLayout {
     GrayAlpha8,
     /// Single channel, 16-bit grayscale (native endian).
     Gray16,
+    /// Two native-endian 16-bit channels, grayscale and straight alpha.
+    GrayAlpha16,
     /// 3 channels, 8-bit RGB.
     Rgb8,
     /// 3 channels, 16-bit RGB (native endian).
@@ -58,12 +60,23 @@ impl PixelLayout {
         ),
     );
 
+    pub(crate) const GRAYA16_SRGB: zenpixels::PixelFormat = zenpixels::PixelFormat::new_const(
+        zenpixels::SampleLayout::GRAYA16,
+        zenpixels::ColorSpace::gray(
+            zenpixels::Transfer::Srgb,
+            zenpixels::SignalRange::Full,
+            zenpixels::AlphaMode::Straight,
+            None,
+        ),
+    );
+
     pub(crate) fn default_format(self) -> zenpixels::PixelFormat {
         use zenpixels::PixelFormat as Format;
         match self {
             Self::Gray8 => Format::GRAY8_SRGB,
             Self::GrayAlpha8 => Format::GRAYA8_SRGB,
             Self::Gray16 => Format::GRAY16_SRGB,
+            Self::GrayAlpha16 => Self::GRAYA16_SRGB,
             Self::Rgb8 => Format::RGB8_SRGB,
             Self::Rgb16 => Format::RGB16_SRGB,
             Self::Rgba8 => Format::RGBA8_SRGB,

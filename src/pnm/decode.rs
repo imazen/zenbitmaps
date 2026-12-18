@@ -217,32 +217,34 @@ fn parse_p7_header(data: &[u8]) -> crate::Result<PnmHeader> {
         )));
     }
 
-    let layout = match (depth, maxval > 255) {
-        (1, false) => PixelLayout::Gray8,
-        (1, true) => PixelLayout::Gray16,
-        (3, false) => PixelLayout::Rgb8,
-        (3, true) => PixelLayout::Rgb16,
-        (4, false) => PixelLayout::Rgba8,
-        (4, true) => PixelLayout::Rgba16,
+    if !(1..=65535).contains(&maxval) {
+        return Err(whereat::at!(BitmapError::InvalidHeader(alloc::format!(
+            "PAM MAXVAL {maxval} must be in 1..=65535"
+        ))));
+    }
+    let tuple = tupltype.as_deref().unwrap_or_default();
+    if matches!(tuple, "BLACKANDWHITE" | "BLACKANDWHITE_ALPHA") && maxval != 1 {
+        return Err(whereat::at!(BitmapError::InvalidHeader(
+            "PAM black-and-white tuples require MAXVAL 1".into()
+        )));
+    }
+
+    let layout = match (depth, tuple, maxval > 255) {
+        (1, "" | "BLACKANDWHITE" | "GRAYSCALE", false) => PixelLayout::Gray8,
+        (1, "" | "GRAYSCALE", true) => PixelLayout::Gray16,
+        (2, "BLACKANDWHITE_ALPHA" | "GRAYSCALE_ALPHA", false) => PixelLayout::GrayAlpha8,
+        (2, "GRAYSCALE_ALPHA", true) => PixelLayout::GrayAlpha16,
+        (3, "" | "RGB", false) => PixelLayout::Rgb8,
+        (3, "" | "RGB", true) => PixelLayout::Rgb16,
+        (4, "" | "RGB_ALPHA", false) => PixelLayout::Rgba8,
+        (4, "" | "RGB_ALPHA", true) => PixelLayout::Rgba16,
         _ => {
             return Err(whereat::at!(BitmapError::UnsupportedVariant(
                 UnsupportedKind::Feature,
-                alloc::format!("PAM DEPTH={depth} not supported")
+                alloc::format!("PAM TUPLTYPE={tuple} is unsupported for DEPTH={depth}")
             )));
         }
     };
-
-    if let Some(tuple) = tupltype.as_deref()
-        && !matches!(
-            (depth, tuple),
-            (_, "") | (1, "BLACKANDWHITE" | "GRAYSCALE") | (3, "RGB") | (4, "RGB_ALPHA")
-        )
-    {
-        return Err(whereat::at!(BitmapError::UnsupportedVariant(
-            UnsupportedKind::Feature,
-            alloc::format!("PAM TUPLTYPE={tuple} is unsupported for DEPTH={depth}")
-        )));
-    }
 
     Ok(PnmHeader {
         format: PnmFormat::Pam,

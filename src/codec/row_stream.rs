@@ -244,6 +244,12 @@ pub(crate) fn pnm_file(desc: &PixelFormat) -> Option<RowFile> {
     use crate::pnm::PnmFormat;
     Some(match (desc.layout().sample(), desc.layout().order()) {
         (SampleType::U16, ChannelOrder::Gray) => RowFile::Pnm(PnmFormat::Pgm, PixelLayout::Gray16),
+        (SampleType::U16, ChannelOrder::GrayAlpha) => {
+            RowFile::Pnm(PnmFormat::Pam, PixelLayout::GrayAlpha16)
+        }
+        (SampleType::U8, ChannelOrder::GrayAlpha) => {
+            RowFile::Pnm(PnmFormat::Pam, PixelLayout::GrayAlpha8)
+        }
         (SampleType::U16, ChannelOrder::Rgb) => RowFile::Pnm(PnmFormat::Ppm, PixelLayout::Rgb16),
         (SampleType::U16, ChannelOrder::Rgba) => RowFile::Pnm(PnmFormat::Pam, PixelLayout::Rgba16),
         (SampleType::U8, ChannelOrder::Rgb) => RowFile::Pnm(PnmFormat::Ppm, PixelLayout::Rgb8),

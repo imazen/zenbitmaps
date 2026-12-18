@@ -34,9 +34,10 @@ sRGB convention.
 
 - [ ] Select arbitrary MAXVAL on encode and expose exact source codes where
   required.
-- [ ] Read and write all standard PAM tuples, including grayscale and
-  black-and-white with alpha. Preserve arbitrary channel counts, named
-  tuples, and repeated TUPLTYPE values as specified.
+- [ ] Preserve arbitrary PAM channel counts, named tuples, and repeated
+  TUPLTYPE values. Recognized grayscale and RGB alpha tuples decode as
+  typed samples. Black-and-white with alpha reads at MAXVAL 1 and can
+  be written as full-range grayscale with alpha.
 - [ ] Read and write multi-image streams where specified, and provide an
   explicit transfer choice for standard BT.709 and common conventions.
 - [ ] Write big-endian or non-unit-scale PFM. Validate both endian branches,
