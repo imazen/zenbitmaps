@@ -21,6 +21,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "aligned-vec"
+version = "0.6.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dc890384c8602f339876ded803c97ad529f3842aba97f6392b3dba0dd171769b"
+dependencies = [
+ "equator",
+]
+
+[[package]]
 name = "anstyle"
 version = "1.0.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -220,6 +229,26 @@ name = "enough"
 version = "0.4.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "877362cb7b70d1c617f0cd3c67708bd58d894a86af5104018e2c10ebaee3c02f"
+
+[[package]]
+name = "equator"
+version = "0.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4711b213838dfee0117e3be6ac926007d7f433d7bbe33595975d4190cb07e6fc"
+dependencies = [
+ "equator-macro",
+]
+
+[[package]]
+name = "equator-macro"
+version = "0.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "44f23cf4b44bfce11a86ace86f8a73ffdec849c9fd00a386a53d278bd9e81fb3"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
 
 [[package]]
 name = "equivalent"
@@ -580,6 +609,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "roxmltree"
+version = "0.21.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4a9cd7b33b8883867a277a43930e18c9ba8a6e0c4950fddc95e4bab50609787a"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
 name = "rustix"
 version = "1.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -761,6 +799,12 @@ dependencies = [
  "quote",
  "syn 3.0.10",
 ]
+
+[[package]]
+name = "tinyvec"
+version = "1.13.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
 name = "tracing"
@@ -1187,6 +1231,7 @@ dependencies = [
  "zencodec",
  "zencodec-io",
  "zencodec-testkit",
+ "zenjpeg",
  "zenpixels",
  "zenpixels-convert",
  "zenpng",
@@ -1270,11 +1315,39 @@ dependencies = [
 ]
 
 [[package]]
+name = "zenjpeg"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c8125357ed4192cfda7bd2bdc5ce17e034b6fb9812f6e134c3c8dbe2e83bdad4"
+dependencies = [
+ "aligned-vec",
+ "archmage",
+ "bytemuck",
+ "enough",
+ "garb",
+ "how-far",
+ "imgref",
+ "linear-srgb",
+ "magetypes",
+ "memchr",
+ "rgb",
+ "safe_unaligned_simd",
+ "thiserror 2.0.21",
+ "tinyvec",
+ "whereat",
+ "zencodec",
+ "zenmeta",
+ "zenpixels",
+ "zenyuv",
+]
+
+[[package]]
 name = "zenmeta"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f48f9eb3cc5b843c3fdb6186e3fb06b4f08f602c94a7d6d5d1fff0c971afe0f7"
 dependencies = [
+ "roxmltree",
  "zencodec",
  "zenpixels",
 ]
@@ -1380,6 +1453,20 @@ name = "zenutils-fuzz"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "37b899d74803c7deaca2fdc1345ef9c04b5d5a09a61acce0223805c66c5bc7c7"
+
+[[package]]
+name = "zenyuv"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d223db1feb17c16d643934dbfc920af37ba226778c1442f3e333a2424198502a"
+dependencies = [
+ "archmage",
+ "imgref",
+ "libm",
+ "magetypes",
+ "safe_unaligned_simd",
+ "whereat",
+]
 
 [[package]]
 name = "zmij"

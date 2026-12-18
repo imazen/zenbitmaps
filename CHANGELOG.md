@@ -6,6 +6,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+- Add zenpixels APIs for PNG and bitmap entries in Windows icons and for
+  optional BI_PNG and BI_JPEG Windows DIB payloads.
+
 - Apply lossless decode preferences consistently across whole-image and row APIs.
   Charge negotiated buffers to the memory limit and preserve the source transfer.
 - Report native RGB F32 for HDR and RGB PFM, and retain probe color metadata

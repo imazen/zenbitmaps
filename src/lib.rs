@@ -188,6 +188,17 @@ mod qoi;
 #[cfg(feature = "bmp")]
 mod bmp;
 
+#[cfg(any(feature = "ico", feature = "dib-png", feature = "dib-jpeg"))]
+mod embedded;
+
+/// Multi-image Windows icon containers.
+#[cfg(feature = "ico")]
+pub mod ico;
+
+/// Windows JPEG and PNG bitmap payloads.
+#[cfg(any(feature = "dib-png", feature = "dib-jpeg"))]
+pub mod dib;
+
 #[cfg(feature = "rgb")]
 mod pixel_traits;
 
@@ -709,6 +720,25 @@ pub fn encode_qoi(
 #[cfg(feature = "bmp")]
 pub fn probe_bmp(data: &[u8]) -> Result<BmpMetadata> {
     bmp::probe(data)
+}
+
+/// Decode a BMP file to a zenpixels raster with its active color description.
+#[cfg(feature = "bmp")]
+pub fn decode_bmp_raster(
+    data: &[u8],
+    limits: Option<&Limits>,
+    stop: impl Stop,
+) -> Result<zenpixels::PixelBuf> {
+    #[cfg(any(feature = "dib-png", feature = "dib-jpeg"))]
+    {
+        embedded::stop_check(&stop)?;
+        if let Some(pixels) = dib::decode_embedded_bmp(data, limits, &stop)? {
+            return Ok(pixels);
+        }
+    }
+    bmp::decode(data, limits, &stop)?
+        .into_pixel_buf()
+        .map_err(decode::buffer_error)
 }
 
 /// Decode BMP data to pixels.
