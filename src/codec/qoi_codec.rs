@@ -989,8 +989,7 @@ impl QoiDecodeJob {
             height: 0,
             has_alpha: false,
             row_bytes: 0,
-            state_rgb: crate::qoi::decode::QoiDecodeState::<3>::new(),
-            state_rgba: crate::qoi::decode::QoiDecodeState::<4>::new(),
+            state: crate::qoi::decode::QoiDecodeState::new(),
             next_row: 0,
             done: None,
             failed: false,
@@ -1027,8 +1026,7 @@ pub struct QoiIncrementalDecoder {
     has_alpha: bool,
     row_bytes: usize,
 
-    state_rgb: crate::qoi::decode::QoiDecodeState<3>,
-    state_rgba: crate::qoi::decode::QoiDecodeState<4>,
+    state: crate::qoi::decode::QoiDecodeState,
 
     next_row: u32,
     done: Option<zencodec::decode::OutputInfo>,
@@ -1190,9 +1188,9 @@ impl QoiIncrementalDecoder {
                 for r in 0..rows {
                     let out = &mut dst.row_mut(r)[..row_bytes];
                     let decoded = if self.has_alpha {
-                        self.state_rgba.decode_into(&here[used..], out)
+                        self.state.decode_into::<4>(&here[used..], out)
                     } else {
-                        self.state_rgb.decode_into(&here[used..], out)
+                        self.state.decode_into::<3>(&here[used..], out)
                     };
                     used += decoded.map_err(|()| codec(BitmapError::UnexpectedEof))?;
                 }
@@ -1311,8 +1309,7 @@ pub struct QoiStreamingDecoder<'a> {
     row_buf: Vec<u8>,
     current_row: u32,
     byte_offset: usize,
-    state_rgb: crate::qoi::decode::QoiDecodeState<3>,
-    state_rgba: crate::qoi::decode::QoiDecodeState<4>,
+    state: crate::qoi::decode::QoiDecodeState,
     pulse: zencodec::SharedPulse,
 }
 
@@ -1340,8 +1337,7 @@ impl<'a> QoiStreamingDecoder<'a> {
             row_buf: alloc::vec![0u8; row_bytes],
             current_row: 0,
             byte_offset: 14, // skip QOI header
-            state_rgb: crate::qoi::decode::QoiDecodeState::<3>::new(),
-            state_rgba: crate::qoi::decode::QoiDecodeState::<4>::new(),
+            state: crate::qoi::decode::QoiDecodeState::new(),
             pulse,
         })
     }
@@ -1366,14 +1362,14 @@ impl zencodec::decode::StreamingDecode for QoiStreamingDecoder<'_> {
 
         if self.has_alpha {
             let consumed = self
-                .state_rgba
-                .decode_into(encoded, &mut self.row_buf)
+                .state
+                .decode_into::<4>(encoded, &mut self.row_buf)
                 .map_err(|()| At::<zencodec::CodecError>::from(BitmapError::UnexpectedEof))?;
             self.byte_offset += consumed;
         } else {
             let consumed = self
-                .state_rgb
-                .decode_into(encoded, &mut self.row_buf)
+                .state
+                .decode_into::<3>(encoded, &mut self.row_buf)
                 .map_err(|()| At::<zencodec::CodecError>::from(BitmapError::UnexpectedEof))?;
             self.byte_offset += consumed;
         }

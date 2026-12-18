@@ -116,6 +116,60 @@ fn qoi_linear_header_changes_color_interpretation_without_changing_samples() {
     assert_eq!(view.format().transfer(), Some(zenpixels::Transfer::Linear));
 }
 
+#[cfg(feature = "qoi")]
+#[test]
+fn qoi_hash_state_keeps_alpha_and_indexes_run_and_index_pixels() {
+    for (channels, chunks, expected) in [
+        (
+            3,
+            &b"\xff\x03\x04\x05\x06\xfe\x5a\x5b\x5c\x02"[..],
+            &[3, 4, 5, 90, 91, 92, 3, 4, 5][..],
+        ),
+        (
+            4,
+            &b"\xc0\xfe\x01\x02\x03\x35"[..],
+            &[0, 0, 0, 255, 1, 2, 3, 255, 0, 0, 0, 255][..],
+        ),
+        (
+            4,
+            &b"\xff\x03\x00\x00\x05\x01\x00"[..],
+            &[3, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0][..],
+        ),
+    ] {
+        let mut file = b"qoif\0\0\0\x01\0\0\0\x03".to_vec();
+        file.extend_from_slice(&[channels, 0]);
+        file.extend_from_slice(chunks);
+        file.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 1]);
+        let output = zenbitmaps::decode_qoi(&file, Unstoppable).unwrap();
+        assert_eq!(output.pixels(), expected);
+
+        #[cfg(feature = "zencodec")]
+        {
+            use std::borrow::Cow;
+            use zencodec::decode::{Decode, DecodeJob, DecoderConfig, StreamingDecode};
+            use zencodec_io::{CollectSink, drive_from_slice};
+            let job = || zenbitmaps::QoiDecoderConfig::new().job();
+            let whole = job()
+                .decoder(Cow::Borrowed(&file), &[])
+                .unwrap()
+                .decode()
+                .unwrap();
+            assert_eq!(whole.pixels().as_contiguous_bytes().unwrap(), expected);
+            let mut pull = job().streaming_decoder(Cow::Borrowed(&file), &[]).unwrap();
+            let mut pixels = Vec::new();
+            while let Some((_, view)) = pull.next_batch().unwrap() {
+                pixels.extend_from_slice(view.as_contiguous_bytes().unwrap());
+            }
+            assert_eq!(pixels, expected);
+
+            let mut incremental = job().dyn_incremental_decoder(&[]).unwrap();
+            let mut sink = CollectSink::new();
+            drive_from_slice(&mut *incremental, &file, &mut sink, None, 1).unwrap();
+            assert_eq!(sink.bytes(), expected);
+        }
+    }
+}
+
 #[cfg(feature = "tga")]
 #[test]
 fn tga_right_origin_delivers_the_ffmpeg_rgba_samples() {

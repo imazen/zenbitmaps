@@ -18,6 +18,9 @@
 
 use core::convert::TryInto;
 
+// Keep RGBA hash state independently of the output layout and update the
+// color index after every decoded opcode, including INDEX and RUN.
+
 use super::*;
 
 use alloc::{vec, vec::Vec};
@@ -171,15 +174,12 @@ impl Qoi {
     /// Decode range of pixels into pixels slice.
     #[inline]
     pub(crate) fn decode_range<const N: usize>(
-        index: &mut [[u8; N]; 64],
-        ppx: &mut [u8; N],
+        index: &mut [[u8; 4]; 64],
+        ppx: &mut [u8; 4],
         prun: &mut usize,
         bytes: &[u8],
         pixels: &mut [u8],
-    ) -> Result<usize, DecodeError>
-    where
-        [u8; N]: Pixel,
-    {
+    ) -> Result<usize, DecodeError> {
         assert_eq!(pixels.len() % N, 0);
 
         // Safe equivalent of upstream's `bytemuck::cast_slice_mut`: the assert
@@ -187,13 +187,16 @@ impl Qoi {
         let (mut pixels, rem) = pixels.as_chunks_mut::<N>();
         debug_assert!(rem.is_empty());
 
+        // Channels controls the output width only. Alpha remains in the
+        // previous-pixel and index state even when producing RGB.
+        let packed = |px: [u8; 4]| core::array::from_fn(|channel| px[channel]);
         let mut px = *ppx;
 
         if *prun > 0 {
             let (head, tail) = pixels.split_at_mut((*prun).min(pixels.len()));
 
             pixels = tail;
-            head.fill(px);
+            head.fill(packed(px));
 
             if pixels.is_empty() {
                 cold();
@@ -213,8 +216,12 @@ impl Qoi {
                     match rest {
                         [b1 @ 0b00000000..=0b00111111, tail @ ..] => {
                             px = index[*b1 as usize];
-                            *out = px;
-
+                            // Every stored entry already occupies its own hash.
+                            // Unused slots start with transparent black, whose hash is zero.
+                            if px == [0; 4] {
+                                index[0] = px;
+                            }
+                            *out = packed(px);
                             rest = tail;
                             continue;
                         }
@@ -239,26 +246,22 @@ impl Qoi {
 
                             rest = tail;
                         }
-                        [0b11111111, b2, b3, b4, _b5, tail @ ..] if N == 3 => {
-                            cold();
-                            px.set_rgb(*b2, *b3, *b4);
-
-                            rest = tail;
-                        }
                         [0b11111111, b2, b3, b4, b5, tail @ ..] => {
                             px.set_rgba(*b2, *b3, *b4, *b5);
 
                             rest = tail;
                         }
                         [b1 @ 0b11000000..=0b11111101, dtail @ ..] => {
-                            *out = px;
+                            index[px.hash() as usize] = px;
+                            let sample = packed(px);
+                            *out = sample;
                             let run = *b1 as usize & 0x3f;
                             // Clamp fix (local modification): clamp the run to the
                             // remaining output before splitting, so a run reaching
                             // the buffer edge does not panic. The unfilled
                             // remainder is carried in `*prun` below.
                             let (head, tail) = pixels.split_at_mut(run.min(pixels.len()));
-                            head.fill(px);
+                            head.fill(sample);
                             pixels = tail;
                             rest = dtail;
 
@@ -276,7 +279,7 @@ impl Qoi {
 
                     index[px.hash() as usize] = px;
 
-                    *out = px;
+                    *out = packed(px);
                 }
                 [] => {
                     cold();
