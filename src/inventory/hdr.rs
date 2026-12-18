@@ -134,7 +134,10 @@ pub(crate) fn walk(data: &[u8], control: &super::WalkControl<'_>) -> Res<Invento
         return Ok(inv);
     }
     let (w, h, offset) = match parse_header(data) {
-        Ok(v) => (v.width, v.height, v.offset),
+        Ok(v) => {
+            let (line_len, line_count) = v.orientation.scanline_shape(v.width, v.height);
+            (line_len, line_count, v.offset)
+        }
         Err(e) => {
             // The resolution line (if present) and everything after it.
             let rest = &data[res_start..];

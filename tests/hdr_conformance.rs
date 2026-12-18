@@ -256,7 +256,7 @@ fn header_missing_resolution() {
 fn header_bad_resolution_format() {
     let mut buf = Vec::new();
     buf.extend_from_slice(b"#?RADIANCE\n\n");
-    buf.extend_from_slice(b"+Y 1 +X 1\n"); // unsupported orientation
+    buf.extend_from_slice(b"+Y 1 -Y 1\n"); // repeated axis
     buf.extend_from_slice(&[0; 4]);
     assert!(decode_hdr(&buf, Unstoppable).is_err());
 }
@@ -724,4 +724,107 @@ fn xyz_samples_are_not_decoded_as_rgb() {
         error.error(),
         zenbitmaps::BitmapError::UnsupportedVariant(..)
     ));
+}
+
+#[test]
+fn every_resolution_order_decodes_to_identical_display_samples() {
+    let canonical = [
+        [128, 16, 8, 129],
+        [16, 128, 8, 129],
+        [16, 8, 128, 129],
+        [64, 8, 16, 130],
+        [8, 64, 16, 130],
+        [8, 16, 64, 130],
+    ];
+    let standard = build_hdr(3, 2, canonical.as_flattened());
+    let expected = decode_hdr(&standard, Unstoppable).unwrap();
+    for (resolution, order) in [
+        ("-Y 2 +X 3", [0, 1, 2, 3, 4, 5]),
+        ("-Y 2 -X 3", [2, 1, 0, 5, 4, 3]),
+        ("+Y 2 +X 3", [3, 4, 5, 0, 1, 2]),
+        ("+Y 2 -X 3", [5, 4, 3, 2, 1, 0]),
+        ("+X 3 -Y 2", [0, 3, 1, 4, 2, 5]),
+        ("+X 3 +Y 2", [3, 0, 4, 1, 5, 2]),
+        ("-X 3 -Y 2", [2, 5, 1, 4, 0, 3]),
+        ("-X 3 +Y 2", [5, 2, 4, 1, 3, 0]),
+    ] {
+        let file = [
+            alloc::format!("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n{resolution}\n").as_bytes(),
+            order.map(|i| canonical[i]).as_flattened(),
+        ]
+        .concat();
+        let decoded = decode_hdr(&file, Unstoppable).unwrap();
+        assert_eq!((decoded.width, decoded.height), (3, 2), "{resolution}");
+        assert_eq!(decoded.pixels(), expected.pixels(), "{resolution}");
+        #[cfg(feature = "zencodec")]
+        assert_hdr_decoder_paths(&file, expected.pixels());
+    }
+}
+
+#[test]
+fn column_rle_uses_height_as_the_encoded_scanline_length() {
+    let mut file = b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n+X 2 -Y 9\n".to_vec();
+    for x in 0..2 {
+        file.extend_from_slice(&[2, 2, 0, 9, 137, 128 + x, 9]);
+        file.extend(20..29);
+        file.extend_from_slice(&[137, 0, 137, 129]);
+    }
+    let mut raw = Vec::new();
+    for y in 20..29 {
+        for x in 0..2 {
+            raw.extend_from_slice(&[128 + x, y, 0, 129]);
+        }
+    }
+    let standard = build_hdr(2, 9, &raw);
+    let expected = decode_hdr(&standard, Unstoppable).unwrap();
+    assert_eq!(
+        decode_hdr(&file, Unstoppable).unwrap().pixels(),
+        expected.pixels()
+    );
+    #[cfg(feature = "zencodec")]
+    assert_hdr_decoder_paths(&file, expected.pixels());
+    #[cfg(feature = "inventory")]
+    {
+        use zencodec::decode::{DecodeJob, DecoderConfig};
+        let inv = HdrDecoderConfig::new().job().inventory(&file).unwrap();
+        use zencodec::inventory::Disposition;
+        assert!(
+            inv.parts()
+                .iter()
+                .any(|p| p.disposition() == Disposition::ImageData)
+        );
+        assert!(
+            !inv.parts()
+                .iter()
+                .any(|p| p.disposition() == Disposition::Malformed)
+        );
+    }
+}
+
+#[cfg(feature = "zencodec")]
+fn assert_hdr_decoder_paths(file: &[u8], expected: &[u8]) {
+    use std::borrow::Cow;
+    use zencodec::decode::{Decode, DecodeJob, DecoderConfig, StreamingDecode};
+    use zencodec_io::{CollectSink, drive_from_slice};
+
+    let job = || HdrDecoderConfig::new().job();
+    let one = job()
+        .decoder(Cow::Borrowed(file), &[])
+        .unwrap()
+        .decode()
+        .unwrap();
+    assert_eq!(one.pixels().as_contiguous_bytes().unwrap(), expected);
+
+    let mut streaming = job().streaming_decoder(Cow::Borrowed(file), &[]).unwrap();
+    let mut display_order = Vec::new();
+    while let Some((y, row)) = streaming.next_batch().unwrap() {
+        assert_eq!(y as usize * row.width() as usize * 12, display_order.len());
+        display_order.extend_from_slice(row.as_contiguous_bytes().unwrap());
+    }
+    assert_eq!(display_order, expected);
+
+    let mut decoder = job().dyn_incremental_decoder(&[]).unwrap();
+    let mut sink = CollectSink::new();
+    drive_from_slice(&mut *decoder, file, &mut sink, None, 7).unwrap();
+    assert_eq!(sink.bytes(), expected);
 }

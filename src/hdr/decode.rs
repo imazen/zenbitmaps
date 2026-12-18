@@ -11,11 +11,35 @@ use crate::error::{BitmapError, UnsupportedKind};
 ///
 /// Validates the magic (`#?RADIANCE` or `#?RGBE`), skips key=value lines,
 /// and parses the resolution line (`-Y <height> +X <width>`).
+#[derive(Clone, Copy)]
 pub(crate) struct HdrHeader {
     pub width: u32,
     pub height: u32,
     pub offset: usize,
     pub exposure: f64,
+    pub orientation: Orientation,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Orientation {
+    columns: bool,
+    pub reverse_x: bool,
+    reverse_y: bool,
+}
+
+impl Orientation {
+    pub(crate) fn scanline_shape(self, width: u32, height: u32) -> (u32, u32) {
+        if self.columns {
+            (height, width)
+        } else {
+            (width, height)
+        }
+    }
+
+    #[cfg(feature = "zencodec")]
+    pub(crate) fn streams_top_down(self) -> bool {
+        !self.columns && !self.reverse_y
+    }
 }
 
 pub(crate) fn parse_header(data: &[u8]) -> crate::Result<HdrHeader> {
@@ -107,7 +131,7 @@ pub(crate) fn parse_header(data: &[u8]) -> crate::Result<HdrHeader> {
     })?;
     let res_offset = pos + nl + 1; // byte after the resolution line's \n
 
-    let (width, height) = parse_resolution(res_line)?;
+    let (width, height, orientation) = parse_resolution(res_line)?;
 
     if width == 0 || height == 0 {
         return Err(at!(BitmapError::InvalidHeader(
@@ -120,39 +144,51 @@ pub(crate) fn parse_header(data: &[u8]) -> crate::Result<HdrHeader> {
         height,
         offset: res_offset,
         exposure,
+        orientation,
     })
 }
 
-/// Parse a resolution string like `-Y 600 +X 800`.
-fn parse_resolution(s: &str) -> crate::Result<(u32, u32)> {
-    let parts: Vec<&str> = s.split_whitespace().collect();
-    if parts.len() != 4 {
-        return Err(at!(BitmapError::InvalidHeader(alloc::format!(
-            "HDR: expected 4 tokens in resolution line, got {}: '{s}'",
-            parts.len()
-        ))));
-    }
-    // Standard orientation: -Y height +X width
-    if parts[0] == "-Y" && parts[2] == "+X" {
-        let height: u32 = parts[1].parse().map_err(|_| {
-            at!(BitmapError::InvalidHeader(alloc::format!(
-                "HDR: invalid height '{}'",
-                parts[1]
-            )))
-        })?;
-        let width: u32 = parts[3].parse().map_err(|_| {
-            at!(BitmapError::InvalidHeader(alloc::format!(
-                "HDR: invalid width '{}'",
-                parts[3]
-            )))
-        })?;
-        Ok((width, height))
-    } else {
-        Err(at!(BitmapError::UnsupportedVariant(
-            UnsupportedKind::Feature,
-            alloc::format!("HDR: unsupported orientation '{} {}'", parts[0], parts[2])
+/// Resolve the file's major/minor axes into display dimensions and direction.
+fn parse_resolution(s: &str) -> crate::Result<(u32, u32, Orientation)> {
+    let mut fields = s.split_ascii_whitespace();
+    let bad_resolution = || {
+        at!(BitmapError::InvalidHeader(alloc::format!(
+            "HDR: invalid resolution line '{s}'"
         )))
+    };
+    let parse_axis = |fields: &mut core::str::SplitAsciiWhitespace<'_>| {
+        let (x_axis, reversed) = match fields.next() {
+            Some("+X") => (true, false),
+            Some("-X") => (true, true),
+            Some("-Y") => (false, false),
+            Some("+Y") => (false, true),
+            _ => return Err(bad_resolution()),
+        };
+        let length: u32 = fields
+            .next()
+            .and_then(|value| value.parse().ok())
+            .ok_or_else(bad_resolution)?;
+        Ok((x_axis, reversed, length))
+    };
+    let (columns, major_reversed, major) = parse_axis(&mut fields)?;
+    let (minor_is_x, minor_reversed, minor) = parse_axis(&mut fields)?;
+    if columns == minor_is_x || fields.next().is_some() {
+        return Err(bad_resolution());
     }
+    let (width, height, reverse_x, reverse_y) = if columns {
+        (major, minor, major_reversed, minor_reversed)
+    } else {
+        (minor, major, minor_reversed, major_reversed)
+    };
+    Ok((
+        width,
+        height,
+        Orientation {
+            columns,
+            reverse_x,
+            reverse_y,
+        },
+    ))
 }
 
 /// Decode RGBE pixel data to f32 RGB bytes.
@@ -169,6 +205,7 @@ pub(crate) fn decode_pixels(
         height,
         offset,
         exposure,
+        orientation,
     } = *header;
     let w = width as usize;
     let h = height as usize;
@@ -177,26 +214,53 @@ pub(crate) fn decode_pixels(
         .and_then(|px| px.checked_mul(12)) // 3 channels × 4 bytes per f32
         .ok_or_else(|| at!(BitmapError::DimensionsTooLarge { width, height }))?;
 
-    // Output buffer sized from the (untrusted) header dimensions → default
-    // fallible; the scanline buffer is bounded by the row width → default
-    // infallible.
+    let (line_len, line_count) = orientation.scanline_shape(width, height);
+    let (line_len, line_count) = (line_len as usize, line_count as usize);
     let mut out = alloc_util::alloc_zeroed(alloc_pref, true, out_bytes)?;
-    let mut out_pos = 0;
     let mut pos = offset;
+    let mut scanline_buf = alloc_util::alloc_zeroed(alloc_pref, false, line_len * 4)?;
 
-    // Scanline buffer for new-style RLE (4 channels × width)
-    let mut scanline_buf = alloc_util::alloc_zeroed(alloc_pref, false, w * 4)?;
-
-    for row in 0..h {
-        if row % 16 == 0 {
+    if orientation.columns {
+        let mut column = alloc_util::alloc_zeroed(alloc_pref, true, line_len * 12)?;
+        for x in 0..line_count {
             stop.check().map_err(|r| at!(BitmapError::from(r)))?;
+            pos = decode_scanline(
+                data,
+                pos,
+                line_len,
+                &mut scanline_buf,
+                &mut column,
+                exposure,
+            )?;
+            let x = orient(x, w, orientation.reverse_x);
+            for (y, sample) in column.as_chunks::<12>().0.iter().enumerate() {
+                if y % 16384 == 0 {
+                    stop.check().map_err(|r| at!(BitmapError::from(r)))?;
+                }
+                let y = orient(y, h, orientation.reverse_y);
+                let start = (y * w + x) * 12;
+                out[start..start + 12].copy_from_slice(sample);
+            }
         }
-        let row_out = &mut out[out_pos..out_pos + w * 12];
-        pos = decode_scanline(data, pos, w, &mut scanline_buf, row_out, exposure)?;
-        out_pos += w * 12;
+    } else {
+        for row in 0..line_count {
+            if row % 16 == 0 {
+                stop.check().map_err(|r| at!(BitmapError::from(r)))?;
+            }
+            let start = orient(row, h, orientation.reverse_y) * w * 12;
+            let row_out = &mut out[start..start + w * 12];
+            pos = decode_scanline(data, pos, w, &mut scanline_buf, row_out, exposure)?;
+            if orientation.reverse_x {
+                row_out.as_chunks_mut::<12>().0.reverse();
+            }
+        }
     }
 
     Ok(out)
+}
+
+fn orient(index: usize, length: usize, reverse: bool) -> usize {
+    if reverse { length - 1 - index } else { index }
 }
 
 /// Decode one scanline starting at `data[pos]` into `row_out` (`w * 12`
@@ -412,14 +476,14 @@ mod tests {
 
     #[test]
     fn parse_resolution_standard() {
-        let (w, h) = parse_resolution("-Y 600 +X 800").unwrap();
+        let (w, h, _) = parse_resolution("-Y 600 +X 800").unwrap();
         assert_eq!(w, 800);
         assert_eq!(h, 600);
     }
 
     #[test]
     fn parse_resolution_bad() {
-        assert!(parse_resolution("+Y 600 +X 800").is_err());
+        assert!(parse_resolution("+Y 600 -Y 800").is_err());
         assert!(parse_resolution("-Y abc +X 800").is_err());
         assert!(parse_resolution("-Y 600").is_err());
     }

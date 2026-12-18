@@ -66,10 +66,10 @@ Reference: [Truevision TGA 2.0 specification](https://raw.githubusercontent.com/
 
 ## Radiance picture
 
-Present: RGBE, flat and run-length decoding, canonical `-Y +X` order,
-and exposure normalization. The writer emits RGBE.
+Present: RGBE, flat and run-length decoding, every valid axis order and
+direction, and exposure normalization. The writer emits RGBE.
 
-- [ ] Support XYZE and every valid axis order and direction.
+- [ ] Read and write XYZE.
 - [ ] Read and write custom primaries, chained COLORCORR and exposure,
   pixel aspect, view and other Radiance header records.
 - [ ] Offer control over flat and scanline-RLE output and test the old
