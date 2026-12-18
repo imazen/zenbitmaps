@@ -10,11 +10,10 @@ coverage for a valid variant.
 ## BMP and DIB
 
 Present: Windows and OS/2 header parsing, supported indexed and truecolor
-layouts, bitfields, RLE4/RLE8, both vertical orientations, and V5 embedded ICC
-decode. Writers emit uncompressed RGB, RGBA, or the legacy palette-free
+layouts, bitfields, RLE4/RLE8, both vertical orientations, and V5 embedded RGB ICC
+read and write. Writers emit uncompressed RGB, RGBA, or the legacy palette-free
 grayscale variant.
 
-- [ ] Write V5 embedded ICC from the active zenpixels format.
 - [ ] Read and write calibrated V4/V5 RGB endpoints, gamma, and intent. Preserve
   linked ICC names and support caller-provided profile resolution.
 - [ ] Check the valid OS/2 header and bitmap-array variants, Huffman 1D and

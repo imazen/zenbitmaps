@@ -171,7 +171,7 @@ and reference-test status by variant.
 - `BmpPermissiveness` levels: Strict, Standard (default), Permissive
 - Native byte order decoding via `decode_bmp_native()` (skips BGR→RGB swizzle)
 - Embedded V5 ICC profiles travel with the decoded samples. Linked profiles and unsupported color declarations produce untagged samples.
-- BMP encoding supports plain RGB and RGBA output. The typed encoder refuses ICC-tagged input because it cannot write the profile.
+- BMP encoding supports plain RGB and RGBA output. The typed zencodec encoder embeds the active RGB ICC profile in a V5 header and preserves the input sample values.
 - Magic: `BM`
 
 **QOI** (`qoi` feature, vendored core from [rapid-qoi](https://github.com/zakarumych/rapid-qoi)):

@@ -4,7 +4,7 @@
 
 pub(crate) mod color;
 pub(crate) mod decode;
-mod encode;
+pub(crate) mod encode;
 mod utils;
 
 use crate::alloc_util::AllocPref;
@@ -225,7 +225,7 @@ pub(crate) fn encode(
     alpha: bool,
     stop: &dyn Stop,
 ) -> crate::Result<Vec<u8>> {
-    encode::encode_bmp(pixels, width, height, layout, alpha, stop)
+    encode::encode_bmp(pixels, width, height, layout, alpha, None, stop)
 }
 
 #[cfg(test)]

@@ -76,15 +76,7 @@ impl BmpColor {
         } else {
             b"RGB "
         };
-        if bytes.get(16..20)? != signature
-            || !matches!(bytes.get(20..24), Some(b"XYZ " | b"Lab "))
-            || zenpixels::validate_icc_structure(bytes).is_err()
-        {
-            return None;
-        }
-        // The BMP range can include padding after the ICC profile's own size.
-        let declared_size = u32::from_be_bytes(bytes[..4].try_into().ok()?) as usize;
-        bytes.get(..declared_size)
+        validated_profile(bytes, signature)
     }
 
     pub(crate) fn format(self, data: &[u8], layout: PixelLayout, has_alpha: bool) -> PixelFormat {
@@ -115,5 +107,45 @@ impl BmpColor {
             _ => ColorSpace::untagged(sample_layout.channels() as u8, alpha),
         };
         PixelFormat::new(sample_layout, color).expect("BMP color uses the decoded sample layout")
+    }
+}
+
+fn validated_profile<'a>(bytes: &'a [u8], signature: &[u8; 4]) -> Option<&'a [u8]> {
+    if bytes.get(16..20)? != signature
+        || !matches!(bytes.get(20..24), Some(b"XYZ " | b"Lab "))
+        || zenpixels::validate_icc_structure(bytes).is_err()
+    {
+        return None;
+    }
+    // A decoded BMP range may include padding after the ICC profile.
+    let declared_size = u32::from_be_bytes(bytes[..4].try_into().ok()?) as usize;
+    bytes.get(..declared_size)
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct EmbeddedProfile<'a> {
+    pub(crate) bytes: &'a [u8],
+    pub(crate) intent: u32,
+}
+
+#[cfg(feature = "zencodec")]
+impl<'a> EmbeddedProfile<'a> {
+    pub(crate) fn new(profile: &'a [u8], intent: RenderingIntent) -> Option<Self> {
+        if !(132..=MAX_ICC_BYTES).contains(&profile.len())
+            || validated_profile(profile, b"RGB ")?.len() != profile.len()
+        {
+            return None;
+        }
+        let intent = match intent {
+            RenderingIntent::Saturation => 1,
+            RenderingIntent::RelativeColorimetric => 2,
+            RenderingIntent::Perceptual => 4,
+            RenderingIntent::AbsoluteColorimetric => 8,
+            _ => return None,
+        };
+        Some(Self {
+            bytes: profile,
+            intent,
+        })
     }
 }
