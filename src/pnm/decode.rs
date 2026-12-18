@@ -232,7 +232,17 @@ fn parse_p7_header(data: &[u8]) -> crate::Result<PnmHeader> {
         }
     };
 
-    let _ = tupltype;
+    if let Some(tuple) = tupltype.as_deref()
+        && !matches!(
+            (depth, tuple),
+            (_, "") | (1, "BLACKANDWHITE" | "GRAYSCALE") | (3, "RGB") | (4, "RGB_ALPHA")
+        )
+    {
+        return Err(whereat::at!(BitmapError::UnsupportedVariant(
+            UnsupportedKind::Feature,
+            alloc::format!("PAM TUPLTYPE={tuple} is unsupported for DEPTH={depth}")
+        )));
+    }
 
     Ok(PnmHeader {
         format: PnmFormat::Pam,

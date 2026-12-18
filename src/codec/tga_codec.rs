@@ -481,9 +481,8 @@ pub struct TgaDecodeJob {
 }
 
 fn tga_image_info(header: &crate::tga::decode::TgaHeader) -> ImageInfo {
-    let has_alpha = header.pixel_depth == 32
-        || (header.is_color_mapped() && header.color_map_depth == 32)
-        || header.alpha_bits() > 0;
+    let (layout, _) = header.output_layout();
+    let has_alpha = layout == crate::PixelLayout::Rgba8;
     let channel_count: u8 = if header.is_grayscale() {
         1
     } else if has_alpha {
@@ -781,6 +780,7 @@ impl super::strips::StripFormat for TgaStrips {
         prefix: &[u8],
         at_end: bool,
         _total_len: Option<u64>,
+        _stop: &dyn Stop,
     ) -> crate::Result<Option<super::strips::Geometry>> {
         use super::strips::{Body, Geometry};
         if prefix.len() < 18 {
@@ -847,7 +847,7 @@ impl super::strips::StripFormat for TgaStrips {
         Ok(Some(Geometry {
             width,
             height,
-            layout,
+            format: super::decoded_pixel_format(layout, info.has_alpha),
             info,
             body,
         }))

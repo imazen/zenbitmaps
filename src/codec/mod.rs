@@ -233,16 +233,8 @@ pub(crate) fn header_to_image_info(header: &crate::pnm::PnmHeader) -> ImageInfo 
 pub(crate) fn layout_to_pixel_format(layout: crate::PixelLayout) -> PixelFormat {
     use crate::PixelLayout;
     match layout {
-        PixelLayout::Gray8 => PixelFormat::GRAY8_SRGB,
-        PixelLayout::Gray16 => PixelFormat::GRAY16_SRGB,
-        PixelLayout::Rgb8 => PixelFormat::RGB8_SRGB,
-        PixelLayout::Rgb16 => PixelFormat::RGB16_SRGB,
-        PixelLayout::Rgba8 => PixelFormat::RGBA8_SRGB,
-        PixelLayout::GrayF32 => PixelFormat::GRAYF32_LINEAR,
-        PixelLayout::RgbF32 => PixelFormat::RGBF32_LINEAR,
         PixelLayout::Bgr8 | PixelLayout::Bgrx8 => PixelFormat::RGB8_SRGB,
-        PixelLayout::Bgra8 => PixelFormat::BGRA8_SRGB,
-        PixelLayout::Rgba16 => PixelFormat::RGBA16_SRGB,
+        _ => layout.default_format(),
     }
 }
 
@@ -285,7 +277,7 @@ fn layout_to_pixel_buffer(decoded: crate::decode::DecodeOutput<'_>) -> crate::Re
             .iter()
             .flat_map(|&[b, g, r, _]| [r, g, b])
             .collect(),
-        _ => decoded.into_pixel_bytes(),
+        _ => return decoded.into_pixel_buf().map_err(buffer_err_to_bitmap),
     };
     PixelBuf::from_bytes(pixels, width, height, layout_to_pixel_format(layout))
         .map_err(buffer_err_to_bitmap)
@@ -356,9 +348,22 @@ pub(crate) fn job_inventory(
         if let Err(e) = crate::limits::check_dimensions(w, h, limits) {
             why = Some(e.error().to_string());
         } else if let Some(bpp) = bpp {
+            let icc_bytes = inv
+                .parts()
+                .iter()
+                .filter(|p| {
+                    p.disposition()
+                        == zencodec::inventory::Disposition::Metadata(
+                            zencodec::inventory::MetadataKind::Icc,
+                        )
+                })
+                .try_fold(0usize, |sum, p| {
+                    sum.checked_add(usize::try_from(p.range().end - p.range().start).ok()?)
+                });
             let out = (w as usize)
                 .checked_mul(h as usize)
-                .and_then(|px| px.checked_mul(bpp));
+                .and_then(|px| px.checked_mul(bpp))
+                .and_then(|pixels| pixels.checked_add(icc_bytes?));
             match out {
                 None => why = Some("output size overflows usize".into()),
                 Some(out) => {

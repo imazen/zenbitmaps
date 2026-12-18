@@ -3,7 +3,9 @@ use enough::Stop;
 use whereat::At;
 use zencodec::CodecError;
 use zencodec::decode::{BatchMeta, DecodeOutput, DecodeRowSink, RowStrip, StepError};
-use zenpixels::{AlphaMode, PixelBuf, PixelFormat, PixelView, PixelViewMut, SampleClaims};
+use zenpixels::{
+    AlphaMode, ColorSpace, PixelBuf, PixelFormat, PixelView, PixelViewMut, SampleClaims,
+};
 use zenpixels_convert::{ConvertPolicy, RowPlan};
 
 use super::buffer_err_to_bitmap;
@@ -25,7 +27,15 @@ const TARGETS: &[PixelFormat] = &[
 fn plan(source: &PixelFormat, preferred: &[PixelFormat]) -> Option<RowPlan> {
     // Selection uses header facts so ordinary and incremental decode make the
     // same choice before any rows are available.
+    let mut layout_fallback = None;
     for preference in preferred {
+        if matches!(
+            source.color(),
+            ColorSpace::Icc { .. } | ColorSpace::Untagged { .. }
+        ) && preference.color().clone().with_alpha(source.alpha()) != *source.color()
+        {
+            continue;
+        }
         let selection = zencodec::decode::negotiate_pixel_format_from_source_with(
             source,
             core::slice::from_ref(preference),
@@ -37,13 +47,24 @@ fn plan(source: &PixelFormat, preferred: &[PixelFormat]) -> Option<RowPlan> {
             continue;
         };
         if selection.spec.layout() == source.layout() {
-            return None;
+            if preference.color().clone().with_alpha(source.alpha()) == *source.color() {
+                return None;
+            }
+            continue;
         }
         if let Some(plan) = build_plan(source, selection.spec) {
-            return Some(plan);
+            let destination = plan.destination_format();
+            if preference.color().clone().with_alpha(destination.alpha()) == *destination.color() {
+                return Some(plan);
+            }
+            // Layout-only preferences have historically retained source color.
+            // Prefer an exact color match before using that compatibility path.
+            if layout_fallback.is_none() {
+                layout_fallback = Some(plan);
+            }
         }
     }
-    None
+    layout_fallback
 }
 
 fn build_plan(source: &PixelFormat, target: &PixelFormat) -> Option<RowPlan> {
@@ -74,9 +95,14 @@ fn check_memory(
 ) -> Result<(), At<CodecError>> {
     let per_pixel = plan.source_format().layout().bytes_per_pixel()
         + plan.destination_format().layout().bytes_per_pixel();
+    let color_bytes = match plan.source_format().color() {
+        ColorSpace::Icc { profile, .. } => profile.len(),
+        _ => 0,
+    };
     let bytes = (width as usize)
         .checked_mul(height as usize)
         .and_then(|pixels| pixels.checked_mul(per_pixel))
+        .and_then(|pixels| pixels.checked_add(color_bytes))
         .ok_or(BitmapError::DimensionsTooLarge { width, height })?;
     crate::limits::check_output_size(bytes, limits).map_err(CodecError::of)
 }

@@ -12,16 +12,16 @@
 #   pub types (struct/enum/trait/alias)        50
 #   free functions                             40
 #   inherent methods                           18
-#   struct fields                               6
+#   struct fields                               7
 #   enum variants                               4
 #   trait roster entries (type × trait)        99
 #   auto-trait-complete types                  14
 #   auto-trait exceptions                      30
 #
 # per-module pub lines:
-#   (root)                          118
+#   (root)                          119
 
-## items (118 lines)
+## items (119 lines)
 
 pub BitmapError::UnsupportedOperation(zencodec::capabilities::UnsupportedOperation)
 pub enum BmpPermissiveness
@@ -42,6 +42,7 @@ pub BmpMetadata::dpi_x: core::option::Option<f32>
 pub BmpMetadata::dpi_y: core::option::Option<f32>
 pub BmpMetadata::height: u32
 pub BmpMetadata::layout: PixelLayout
+pub BmpMetadata::pixel_format: zenpixels::color::PixelFormat
 pub BmpMetadata::width: u32
 pub struct BmpRowEncoder
 pub fn DecodeOutput<'a>::as_imgref<P: DecodePixel>(&self) -> Result<imgref::ImgRef<'_, P>> where [u8]: rgb::legacy::internal::convert::AsPixels<P>

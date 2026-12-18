@@ -222,6 +222,44 @@ fn exiftool_agrees_on_bmp_headers_and_profiles() {
     assert!(checked >= 20, "only {checked} BMP files compared");
 }
 
+#[test]
+#[ignore = "needs exiftool and ImageMagick: run `just inventory-oracle`"]
+fn bmp_embedded_color_matches_independent_profile_and_sample_readback() {
+    use zencodec::decode::Decode;
+
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/bmp-v5-display-p3.bmp");
+    let data = std::fs::read(&path).unwrap();
+    let decoded = BmpDecoderConfig::new()
+        .job()
+        .decoder(std::borrow::Cow::Borrowed(&data), &[])
+        .unwrap()
+        .decode()
+        .unwrap();
+    let profile = Command::new(tool("INVENTORY_ORACLE_EXIFTOOL"))
+        .args(["-b", "-ICC_Profile"])
+        .arg(&path)
+        .output()
+        .expect("run exiftool");
+    assert!(profile.status.success() && !profile.stdout.is_empty());
+    assert_eq!(
+        decoded.info().source_color.icc_profile.as_deref(),
+        Some(profile.stdout.as_slice())
+    );
+    let rgb = Command::new(tool("INVENTORY_ORACLE_MAGICK"))
+        .arg(&path)
+        .args(["-depth", "8", "rgb:-"])
+        .output()
+        .expect("run magick");
+    assert!(rgb.status.success());
+    assert_eq!(rgb.stdout.len(), 12);
+    for y in 0..2 {
+        assert_eq!(
+            decoded.pixels().row(y),
+            &rgb.stdout[(y as usize * 6)..((y as usize + 1) * 6)]
+        );
+    }
+}
+
 /// Decodes `data` with ImageMagick to raw 16-bit RGBA bytes.
 fn magick_pixels(data: &[u8], ext: &str, scratch: &Path, tag: &str) -> Option<Vec<u8>> {
     let src = scratch.join(format!("{tag}.{ext}"));

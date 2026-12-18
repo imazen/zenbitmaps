@@ -601,6 +601,7 @@ impl super::strips::StripFormat for FarbfeldStrips {
         prefix: &[u8],
         at_end: bool,
         _total_len: Option<u64>,
+        _stop: &dyn Stop,
     ) -> crate::Result<Option<super::strips::Geometry>> {
         use crate::limits;
         let (width, height) = match crate::farbfeld::decode::parse_header(prefix) {
@@ -625,7 +626,7 @@ impl super::strips::StripFormat for FarbfeldStrips {
         Ok(Some(super::strips::Geometry {
             width,
             height,
-            layout: crate::PixelLayout::Rgba16,
+            format: PixelFormat::RGBA16_SRGB,
             info: farbfeld_info(width, height),
             body: super::strips::Body::Rows {
                 data_offset: 16,

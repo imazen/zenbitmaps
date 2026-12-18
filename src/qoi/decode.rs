@@ -17,8 +17,25 @@ pub(crate) struct QoiHeaderInfo {
     pub height: u32,
     pub has_alpha: bool,
     /// True if the QOI colorspace field signals linear (not sRGB).
-    #[allow(dead_code)]
     pub is_linear: bool,
+}
+
+impl QoiHeaderInfo {
+    pub(crate) fn pixel_format(&self) -> zenpixels::PixelFormat {
+        let layout = if self.has_alpha {
+            crate::PixelLayout::Rgba8
+        } else {
+            crate::PixelLayout::Rgb8
+        };
+        let format = layout.default_format();
+        if self.is_linear {
+            format
+                .with_transfer(zenpixels::Transfer::Linear)
+                .expect("RGB may carry linear samples")
+        } else {
+            format
+        }
+    }
 }
 
 /// Map the vendored decoder's [`rapid_qoi::DecodeError`] to the crate's own

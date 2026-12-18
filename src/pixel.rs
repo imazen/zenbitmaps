@@ -45,27 +45,31 @@ pub enum PixelLayout {
 }
 
 impl PixelLayout {
+    pub(crate) fn default_format(self) -> zenpixels::PixelFormat {
+        use zenpixels::PixelFormat as Format;
+        match self {
+            Self::Gray8 => Format::GRAY8_SRGB,
+            Self::Gray16 => Format::GRAY16_SRGB,
+            Self::Rgb8 => Format::RGB8_SRGB,
+            Self::Rgb16 => Format::RGB16_SRGB,
+            Self::Rgba8 => Format::RGBA8_SRGB,
+            Self::Bgr8 => Format::BGR8_SRGB,
+            Self::Bgra8 => Format::BGRA8_SRGB,
+            Self::Bgrx8 => Format::BGRX8_SRGB,
+            Self::GrayF32 => Format::GRAYF32_LINEAR,
+            Self::RgbF32 => Format::RGBF32_LINEAR,
+            Self::Rgba16 => Format::RGBA16_SRGB,
+        }
+    }
+
     /// Bytes per pixel for this layout.
     pub fn bytes_per_pixel(&self) -> usize {
-        match self {
-            Self::Gray8 => 1,
-            Self::Gray16 => 2,
-            Self::Rgb8 | Self::Bgr8 => 3,
-            Self::Rgba8 | Self::Bgra8 | Self::Bgrx8 => 4,
-            Self::GrayF32 => 4,
-            Self::RgbF32 => 12,
-            Self::Rgb16 => 6,
-            Self::Rgba16 => 8,
-        }
+        self.default_format().layout().bytes_per_pixel()
     }
 
     /// Number of channels.
     pub fn channels(&self) -> usize {
-        match self {
-            Self::Gray8 | Self::Gray16 | Self::GrayF32 => 1,
-            Self::Rgb8 | Self::Rgb16 | Self::Bgr8 | Self::RgbF32 => 3,
-            Self::Rgba8 | Self::Bgra8 | Self::Bgrx8 | Self::Rgba16 => 4,
-        }
+        self.default_format().layout().channels()
     }
 
     /// Whether this layout has the same memory representation as `other`.

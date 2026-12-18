@@ -149,8 +149,9 @@ match detect_format(&data) {
 - P1 (PBM ASCII), P4 (PBM binary) — 1-bit black/white
 - P2 (PGM ASCII), P5 (PGM binary) — grayscale, 8-bit and 16-bit
 - P3 (PPM ASCII), P6 (PPM binary) — RGB, 8-bit and 16-bit
-- P7 (PAM) — arbitrary channels (grayscale, RGB, RGBA), 8-bit and 16-bit
+- P7 (PAM) — grayscale, RGB, and RGBA tuples, 8-bit and 16-bit
 - PFM — floating-point grayscale and RGB (32-bit per channel)
+- Integer PNM uses the sRGB convention. PFM samples are linear.
 - Decode: all 9 variants. Encode: P5/P6/P7/PFM (binary)
 - Magic: `P1`-`P7`/`Pf`/`PF`
 
@@ -164,10 +165,13 @@ match detect_format(&data) {
 - Palette expansion, bottom-up/top-down, grayscale detection
 - `BmpPermissiveness` levels: Strict, Standard (default), Permissive
 - Native byte order decoding via `decode_bmp_native()` (skips BGR→RGB swizzle)
+- Embedded V5 ICC profiles travel with the decoded samples. Linked profiles and unsupported color declarations produce untagged samples.
+- BMP encoding supports plain RGB and RGBA output. The typed encoder refuses ICC-tagged input because it cannot write the profile.
 - Magic: `BM`
 
 **QOI** (`qoi` feature, vendored core from [rapid-qoi](https://github.com/zakarumych/rapid-qoi)):
 - RGB8 and RGBA8, lossless
+- Decode retains linear or sRGB transfer signaling. Raw QOI encode assumes sRGB samples.
 - Row-level streaming decode via `decode_range`
 - Streaming encode via `push_rows`/`finish`
 - Magic: `qoif`
@@ -176,6 +180,7 @@ match detect_format(&data) {
 - Uncompressed and RLE-compressed (types 1-3, 9-11)
 - True color (15/16/24/32-bit), grayscale, color-mapped
 - All image origins (top/bottom, left/right)
+- Decodes stored samples. TGA 2.0 extension gamma, color correction, and alpha-use metadata are not applied.
 - Uncompressed scanlines decode directly into display order, with fused BGR/BGRA swizzling
 - Detection: header heuristic (TGA has no magic bytes)
 
@@ -239,6 +244,11 @@ and the destination `PixelFormat` selected, use
 `PixelPlan::convert(&source, &destination, &ConvertPolicy::lossless())`
 for exact conversions. Use `PixelPlan::convert_into` to reuse an allocated
 destination across images.
+
+`DecodeOutput::as_pixel_view()` borrows the decoded samples as a
+`zenpixels::PixelView`, including the color description. Use
+`DecodeOutput::into_pixel_buf()` for owned storage. Both are available with
+default features.
 
 ## Typed pixel API (`rgb` feature)
 

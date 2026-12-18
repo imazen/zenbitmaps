@@ -1,0 +1,146 @@
+use enough::Unstoppable;
+use zenbitmaps::decode;
+use zenpixels::PixelFormat;
+
+const DEEP_RGBA: [u16; 24] = [
+    0, 6406, 65535, 64, 65535, 32800, 6406, 65535, 1473, 2627, 5830, 0, 32735, 47085, 961, 22101,
+    58424, 2691, 45227, 64, 8136, 8200, 8264, 8328,
+];
+
+#[test]
+fn pam_normalizes_to_the_netpbm_full_range_rgba_words() {
+    let expected: Vec<_> = DEEP_RGBA.into_iter().flat_map(u16::to_ne_bytes).collect();
+    for file in [
+        &include_bytes!("fixtures/p7-rgba-max1023.pam")[..],
+        &include_bytes!("fixtures/p7-deep-rgba.pam")[..],
+    ] {
+        let decoded = decode(file, Unstoppable).unwrap();
+        let view = decoded.as_pixel_view().unwrap();
+        assert_eq!((view.width(), view.height()), (3, 2));
+        assert_eq!(view.format(), &PixelFormat::RGBA16_SRGB);
+        assert_eq!(decoded.pixels(), expected);
+    }
+}
+
+#[test]
+fn pam_cmyk_is_not_misread_as_rgba() {
+    let file =
+        b"P7\nWIDTH 1\nHEIGHT 1\nDEPTH 4\nMAXVAL 255\nTUPLTYPE CMYK\nENDHDR\n\x01\x02\x03\x04";
+    let error = decode(file, Unstoppable).unwrap_err();
+    assert!(matches!(
+        error.error(),
+        zenbitmaps::BitmapError::UnsupportedVariant(..)
+    ));
+}
+
+#[cfg(feature = "zencodec")]
+#[test]
+fn an_exact_color_preference_beats_an_earlier_layout_only_match() {
+    use std::borrow::Cow;
+    use zencodec::decode::{Decode, DecodeJob, DecoderConfig};
+
+    let file = include_bytes!("fixtures/rgba16-odd.ff");
+    let preferred = [PixelFormat::RGBAF32_LINEAR, PixelFormat::RGBA16_SRGB];
+    let got = zenbitmaps::FarbfeldDecoderConfig::new()
+        .job()
+        .decoder(Cow::Borrowed(file), &preferred)
+        .unwrap()
+        .decode()
+        .unwrap();
+    assert_eq!(got.pixel_format(), &PixelFormat::RGBA16_SRGB);
+}
+
+#[test]
+fn pfm_reads_netpbm_float_words_in_display_order() {
+    let expected: [u32; 18] = [
+        0, 0x3e808081, 0x3f800000, 0x3c40c0c2, 0x3d50d0d2, 0x3e048485, 0x3e44c4c6, 0x3b808081,
+        0x3f7eff00, 0x3f7afafc, 0x3f66e6e8, 0x3f48c8ca, 0x3d909091, 0x3e40c0c2, 0x3f008081,
+        0x3f75f5f7, 0x3ec8c8ca, 0x3e48c8ca,
+    ];
+    let decoded = decode(include_bytes!("fixtures/pfm-asymmetric.pfm"), Unstoppable).unwrap();
+    let view = decoded.as_pixel_view().unwrap();
+    assert_eq!((view.width(), view.height()), (3, 2));
+    assert_eq!(view.format(), &PixelFormat::RGBF32_LINEAR);
+    assert_eq!(
+        decoded.pixels(),
+        expected.map(u32::to_ne_bytes).as_flattened()
+    );
+}
+
+#[test]
+fn farbfeld_keeps_all_imagemagick_words_including_transparent_rgb() {
+    let expected: [u16; 24] = [
+        0, 100, 65535, 1, 65535, 32768, 100, 65535, 23, 41, 91, 0, 511, 735, 15, 345, 912, 42, 706,
+        1, 127, 128, 129, 130,
+    ];
+    let decoded = decode(include_bytes!("fixtures/rgba16-odd.ff"), Unstoppable).unwrap();
+    assert_eq!((decoded.width, decoded.height), (3, 2));
+    assert_eq!(decoded.pixel_format(), PixelFormat::RGBA16_SRGB);
+    let bytes = expected.map(u16::to_ne_bytes);
+    assert_eq!(decoded.pixels(), bytes.as_flattened());
+    let owned = decoded.into_pixel_buf().unwrap();
+    assert_eq!(owned.format(), &PixelFormat::RGBA16_SRGB);
+    assert_eq!(owned.as_view().row(1), &bytes.as_flattened()[24..]);
+}
+
+#[cfg(any(feature = "tga", feature = "qoi"))]
+fn assert_odd_rgba(file: &[u8]) {
+    let expected = [
+        180, 89, 32, 255, 44, 188, 123, 17, 52, 32, 240, 0, 12, 120, 170, 254, 11, 222, 33, 90,
+        213, 131, 9, 1,
+    ];
+    let decoded = decode(file, Unstoppable).unwrap();
+    assert_eq!((decoded.width, decoded.height), (3, 2));
+    assert_eq!(decoded.pixel_format(), PixelFormat::RGBA8_SRGB);
+    assert_eq!(decoded.pixels(), expected);
+}
+
+#[cfg(feature = "qoi")]
+#[test]
+fn qoi_keeps_the_imagemagick_and_ffmpeg_rgba_samples() {
+    assert_odd_rgba(include_bytes!("fixtures/rgba8-odd.qoi"));
+}
+
+#[cfg(feature = "qoi")]
+#[test]
+fn qoi_linear_header_changes_color_interpretation_without_changing_samples() {
+    let file = include_bytes!("fixtures/rgba8-odd.qoi");
+    let mut linear = file.to_vec();
+    linear[13] = 1;
+    let decoded = decode(&linear, Unstoppable).unwrap();
+    assert_eq!(
+        decoded.pixels(),
+        decode(file, Unstoppable).unwrap().pixels()
+    );
+    let view = decoded.as_pixel_view().unwrap();
+    assert_eq!(view.format().transfer(), Some(zenpixels::Transfer::Linear));
+}
+
+#[cfg(feature = "tga")]
+#[test]
+fn tga_right_origin_delivers_the_ffmpeg_rgba_samples() {
+    assert_odd_rgba(include_bytes!("fixtures/rgba8-right-origin.tga"));
+}
+
+#[cfg(feature = "hdr")]
+#[test]
+fn hdr_preserves_linear_midpoints_after_exposure_correction() {
+    let expected = [
+        0.05078125f32,
+        0.05859375,
+        0.06640625,
+        8.03125,
+        2.03125,
+        4.03125,
+        0.0,
+        0.0,
+        0.0,
+    ];
+    let decoded = decode(include_bytes!("fixtures/hdr-exponents.hdr"), Unstoppable).unwrap();
+    assert_eq!((decoded.width, decoded.height), (3, 1));
+    assert_eq!(decoded.pixel_format(), PixelFormat::RGBF32_LINEAR);
+    assert_eq!(
+        decoded.pixels(),
+        expected.map(f32::to_ne_bytes).as_flattened()
+    );
+}

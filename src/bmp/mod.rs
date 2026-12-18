@@ -2,6 +2,7 @@
 //!
 //! Use top-level [`crate::decode_bmp`], [`crate::encode_bmp`], etc.
 
+pub(crate) mod color;
 pub(crate) mod decode;
 mod encode;
 mod utils;
@@ -30,6 +31,10 @@ pub struct BmpMetadata {
 
     /// Pixel layout of the decoded output.
     pub layout: PixelLayout,
+
+    /// Color and sample layout of the decoded output. Supply the complete file
+    /// to include an embedded profile that follows the pixels.
+    pub pixel_format: zenpixels::PixelFormat,
 
     /// Horizontal resolution in DPI, derived from `biXPelsPerMeter`.
     ///
@@ -103,14 +108,22 @@ pub(crate) fn decode_with_header_and_alloc_pref<'a>(
     // resource error before the header parser's byte-availability heuristic can
     // mask it as `InvalidData`.
     let max_pixels = effective_max_pixels(limits);
-    let header = decode::parse_bmp_header(data, max_pixels)?;
-    check_limits(limits, header.width, header.height, &header.layout)?;
+    let header = decode::parse_bmp_header_with_stop(data, max_pixels, stop)?;
+    check_limits(
+        limits,
+        &header,
+        header
+            .color
+            .profile(data, header.layout)
+            .map_or(0, <[u8]>::len),
+    )?;
     stop.check()
         .map_err(|r| whereat::at!(BitmapError::from(r)))?;
     let (pixels, header) =
         decode::decode_bmp_pixels_with_header(data, permissiveness, max_pixels, alloc_pref, stop)?;
     Ok((
-        DecodeOutput::owned(pixels, header.width, header.height, header.layout),
+        DecodeOutput::owned(pixels, header.width, header.height, header.layout)
+            .with_pixel_format(header.color.format(data, header.layout, header.has_alpha)),
         header,
     ))
 }
@@ -122,23 +135,28 @@ pub(crate) fn decode_native<'a>(
     stop: &dyn Stop,
 ) -> crate::Result<DecodeOutput<'a>> {
     let max_pixels = effective_max_pixels(limits);
-    let header = decode::parse_bmp_header(data, max_pixels)?;
-    check_limits(limits, header.width, header.height, &header.layout)?;
+    let header = decode::parse_bmp_header_with_stop(data, max_pixels, stop)?;
+    check_limits(
+        limits,
+        &header,
+        header
+            .color
+            .profile(data, header.layout)
+            .map_or(0, <[u8]>::len),
+    )?;
     stop.check()
         .map_err(|r| whereat::at!(BitmapError::from(r)))?;
-    let (pixels, native_layout) = decode::decode_bmp_pixels_native(
+    let (pixels, header) = decode::decode_bmp_pixels_native(
         data,
         BmpPermissiveness::Standard,
         max_pixels,
         AllocPref::CodecDefault,
         stop,
     )?;
-    Ok(DecodeOutput::owned(
-        pixels,
-        header.width,
-        header.height,
-        native_layout,
-    ))
+    Ok(
+        DecodeOutput::owned(pixels, header.width, header.height, header.layout)
+            .with_pixel_format(header.color.format(data, header.layout, header.has_alpha)),
+    )
 }
 
 /// Resolve the effective pixel-count ceiling from the caller's [`Limits`].
@@ -152,16 +170,17 @@ fn effective_max_pixels(limits: Option<&Limits>) -> u64 {
         .unwrap_or(crate::limits::DEFAULT_MAX_PIXELS)
 }
 
-fn check_limits(
+pub(crate) fn check_limits(
     limits: Option<&Limits>,
-    width: u32,
-    height: u32,
-    layout: &PixelLayout,
+    header: &decode::BmpHeader,
+    profile_bytes: usize,
 ) -> crate::Result<()> {
+    let (width, height) = (header.width, header.height);
     crate::limits::check_dimensions(width, height, limits)?;
     let out_bytes = (width as usize)
         .checked_mul(height as usize)
-        .and_then(|px| px.checked_mul(layout.bytes_per_pixel()))
+        .and_then(|px| px.checked_mul(header.layout.bytes_per_pixel()))
+        .and_then(|bytes| bytes.checked_add(profile_bytes))
         .ok_or_else(|| {
             whereat::at!(BitmapError::OutOfMemory(
                 "output size overflows usize".into()
@@ -190,6 +209,7 @@ pub(crate) fn probe(data: &[u8]) -> crate::Result<BmpMetadata> {
         width: header.width,
         height: header.height,
         layout: header.layout,
+        pixel_format: header.color.format(data, header.layout, header.has_alpha),
         dpi_x: pels_to_dpi(header.x_pels_per_meter),
         dpi_y: pels_to_dpi(header.y_pels_per_meter),
         color_table: header.color_table,

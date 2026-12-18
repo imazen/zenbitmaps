@@ -635,6 +635,7 @@ impl super::strips::StripFormat for HdrStrips {
         prefix: &[u8],
         at_end: bool,
         _total_len: Option<u64>,
+        _stop: &dyn Stop,
     ) -> crate::Result<Option<super::strips::Geometry>> {
         use crate::limits;
         let header = match crate::hdr::decode::parse_header(prefix) {
@@ -675,7 +676,7 @@ impl super::strips::StripFormat for HdrStrips {
         Ok(Some(super::strips::Geometry {
             width,
             height,
-            layout: crate::PixelLayout::RgbF32,
+            format: PixelFormat::RGBF32_LINEAR,
             info: hdr_info(width, height),
             body: super::strips::Body::VarRows {
                 data_offset: header.offset as u64,

@@ -29,8 +29,8 @@ use zencodec::{CodecError, ImageInfo};
 use zenpixels::{PixelBuf, PixelFormat, PixelView, PixelViewMut};
 
 use super::decode_selection::{DecodeRowConversion, decode_rows};
+use crate::Limits;
 use crate::error::BitmapError;
-use crate::{Limits, PixelLayout};
 
 /// Output bytes per strip handed to the sink, at most (a single row is
 /// always allowed).
@@ -65,10 +65,19 @@ pub(crate) enum Body {
 pub(crate) struct Geometry {
     pub width: u32,
     pub height: u32,
-    /// Internal layout of decoded rows (unused for [`Body::Whole`]).
-    pub layout: PixelLayout,
+    /// Native format of decoded rows (unused for [`Body::Whole`]).
+    pub format: PixelFormat,
     pub info: ImageInfo,
     pub body: Body,
+}
+
+struct BothStops<'a>(&'a dyn Stop, &'a dyn Stop);
+
+impl Stop for BothStops<'_> {
+    fn check(&self) -> Result<(), enough::StopReason> {
+        self.0.check()?;
+        self.1.check()
+    }
 }
 
 /// One raw bitmap format, as the strip decoder sees it.
@@ -82,6 +91,7 @@ pub(crate) trait StripFormat: Send + 'static {
         prefix: &[u8],
         at_end: bool,
         total_len: Option<u64>,
+        stop: &dyn Stop,
     ) -> crate::Result<Option<Geometry>>;
 
     /// Decode `n` rows directly into `dst` (display order, arbitrary stride).
@@ -233,12 +243,17 @@ impl<F: StripFormat> StripDecoder<F> {
         Ok(Progress::new(0, Event::Done(info)))
     }
 
-    fn step_header(&mut self, input: Input<'_>, sink: &mut dyn DecodeRowSink) -> StepResult {
+    fn step_header(
+        &mut self,
+        input: Input<'_>,
+        sink: &mut dyn DecodeRowSink,
+        stop: &dyn Stop,
+    ) -> StepResult {
         let here: &[u8] = if input.offset == 0 { input.bytes } else { &[] };
         let at_end = input.offset == 0 && input.reaches_end() || input.total_len == Some(0);
         let Some(g) = self
             .format
-            .geometry(here, at_end, input.total_len)
+            .geometry(here, at_end, input.total_len, stop)
             .map_err(bitmap)?
         else {
             if at_end {
@@ -250,8 +265,7 @@ impl<F: StripFormat> StripDecoder<F> {
         };
         let consumed = match g.body {
             Body::Rows { data_offset, .. } | Body::VarRows { data_offset, .. } => {
-                let layout_desc = super::decoded_pixel_format(g.layout, g.info.has_alpha);
-                self.begin(sink, g.width, g.height, layout_desc)?;
+                self.begin(sink, g.width, g.height, g.format.clone())?;
                 self.pos = data_offset;
                 data_offset as usize
             }
@@ -273,9 +287,10 @@ impl<F: StripFormat> StripDecoder<F> {
     ) -> StepResult {
         pulse.check()?;
         self.pulse.check()?;
-        self.check_input_limit(input.total_len)?;
+        self.check_input_limit(Some(input.total_len.unwrap_or_else(|| input.end())))?;
         let Some(g) = self.geometry.as_ref() else {
-            return self.step_header(input, sink);
+            let job_pulse = self.pulse.clone();
+            return self.step_header(input, sink, &BothStops(&job_pulse, pulse));
         };
         let (width, height, body) = (g.width, g.height, g.body);
         let remaining = height - self.next_row;
@@ -496,9 +511,9 @@ impl<F: StripFormat> StripDecoder<F> {
                 }
                 let out = self
                     .format
-                    .decode_whole(input.bytes, pulse)
+                    .decode_whole(input.bytes, &BothStops(&self.pulse, pulse))
                     .map_err(codec)?;
-                let buf = out.into_buffer();
+                let (buf, details) = out.into_parts();
                 let s = buf.as_view();
                 let (w, h, desc) = (s.width(), s.height(), s.format().clone());
                 if width != 0 && (w, h) != (width, height) {
@@ -506,15 +521,23 @@ impl<F: StripFormat> StripDecoder<F> {
                         "header said {width}x{height}, decode produced {w}x{h}"
                     ))));
                 }
-                if let Some(g) = self.geometry.as_mut() {
+                let update = if let Some(g) = self.geometry.as_mut() {
+                    let color_ready = g.info.source_color.icc_profile
+                        != details.info.source_color.icc_profile
+                        || g.info.source_color.cicp != details.info.source_color.cicp;
                     (g.width, g.height) = (w, h);
-                }
+                    g.info = details.info;
+                    if color_ready {
+                        MetadataUpdate::ColorReady
+                    } else {
+                        MetadataUpdate::Updated
+                    }
+                } else {
+                    MetadataUpdate::Updated
+                };
                 self.begin(sink, w, h, desc)?;
                 self.whole = Some(buf);
-                Ok(Progress::new(
-                    input.bytes.len(),
-                    Event::Metadata(MetadataUpdate::Updated),
-                ))
+                Ok(Progress::new(input.bytes.len(), Event::Metadata(update)))
             }
         }
     }

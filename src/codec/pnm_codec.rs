@@ -768,6 +768,7 @@ impl super::strips::StripFormat for PnmStrips {
         prefix: &[u8],
         at_end: bool,
         _total_len: Option<u64>,
+        _stop: &dyn Stop,
     ) -> crate::Result<Option<super::strips::Geometry>> {
         use super::strips::{Body, Geometry};
         use crate::limits;
@@ -862,7 +863,7 @@ impl super::strips::StripFormat for PnmStrips {
         let geometry = Geometry {
             width: header.width,
             height: header.height,
-            layout,
+            format: super::decoded_pixel_format(layout, info.has_alpha),
             info,
             body,
         };

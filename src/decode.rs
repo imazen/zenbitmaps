@@ -1,5 +1,6 @@
 use alloc::borrow::Cow;
 use alloc::vec::Vec;
+use zenpixels::{BufferError, PixelBuf, PixelFormat, PixelView};
 
 #[cfg(feature = "rgb")]
 use rgb::AsPixels as _;
@@ -12,6 +13,7 @@ use crate::pixel::PixelLayout;
 #[derive(Clone, Debug)]
 pub struct DecodeOutput<'a> {
     pixels: Cow<'a, [u8]>,
+    format: Option<PixelFormat>,
     pub width: u32,
     pub height: u32,
     pub layout: PixelLayout,
@@ -23,6 +25,35 @@ impl<'a> DecodeOutput<'a> {
         &self.pixels
     }
 
+    /// Format and color interpretation of the decoded samples.
+    pub fn pixel_format(&self) -> PixelFormat {
+        let format = self.layout.default_format();
+        self.format
+            .as_ref()
+            .filter(|stored| stored.layout() == format.layout())
+            .cloned()
+            .unwrap_or(format)
+    }
+
+    /// Borrow the decoded samples as a tightly packed zenpixels raster.
+    /// Multi-byte samples require naturally aligned storage. On an alignment
+    /// error, [`Self::into_pixel_buf`] copies the bytes into aligned storage.
+    pub fn as_pixel_view(&self) -> Result<PixelView<'_>, whereat::At<BufferError>> {
+        PixelView::from_bytes(self.pixels(), self.width, self.height, self.pixel_format())
+    }
+
+    /// Take ownership as a zenpixels raster. Borrowed or misaligned bytes are copied.
+    pub fn into_pixel_buf(self) -> Result<PixelBuf, whereat::At<BufferError>> {
+        let format = self.pixel_format();
+        PixelBuf::from_bytes(self.pixels.into_owned(), self.width, self.height, format)
+    }
+
+    #[cfg(any(feature = "bmp", feature = "qoi"))]
+    pub(crate) fn with_pixel_format(mut self, format: PixelFormat) -> Self {
+        self.format = Some(format);
+        self
+    }
+
     #[cfg(feature = "zencodec")]
     pub(crate) fn into_pixel_bytes(self) -> Vec<u8> {
         self.pixels.into_owned()
@@ -32,6 +63,7 @@ impl<'a> DecodeOutput<'a> {
     pub fn into_owned(self) -> DecodeOutput<'static> {
         DecodeOutput {
             pixels: Cow::Owned(self.pixels.into_owned()),
+            format: self.format,
             width: self.width,
             height: self.height,
             layout: self.layout,
@@ -46,6 +78,7 @@ impl<'a> DecodeOutput<'a> {
     pub(crate) fn borrowed(data: &'a [u8], width: u32, height: u32, layout: PixelLayout) -> Self {
         Self {
             pixels: Cow::Borrowed(data),
+            format: None,
             width,
             height,
             layout,
@@ -55,6 +88,7 @@ impl<'a> DecodeOutput<'a> {
     pub(crate) fn owned(data: Vec<u8>, width: u32, height: u32, layout: PixelLayout) -> Self {
         Self {
             pixels: Cow::Owned(data),
+            format: None,
             width,
             height,
             layout,

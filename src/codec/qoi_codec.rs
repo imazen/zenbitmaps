@@ -36,7 +36,18 @@ static QOI_ENCODE_FORMATS: &[PixelFormat] = &[
     PixelFormat::BGRA8_SRGB,
 ];
 
-static QOI_DECODE_FORMATS: &[PixelFormat] = &[PixelFormat::RGB8_SRGB, PixelFormat::RGBA8_SRGB];
+static QOI_DECODE_FORMATS: &[PixelFormat] = &[
+    PixelFormat::RGB8_SRGB,
+    PixelFormat::RGBA8_SRGB,
+    PixelFormat::new_const(
+        zenpixels::SampleLayout::RGB8,
+        zenpixels::ColorSpace::LINEAR_SRGB,
+    ),
+    PixelFormat::new_const(
+        zenpixels::SampleLayout::RGBA8,
+        zenpixels::ColorSpace::LINEAR_SRGB_ALPHA,
+    ),
+];
 
 // ══════════════════════════════════════════════════════════════════════
 // QOI codec
@@ -791,20 +802,6 @@ fn qoi_cicp(is_linear: bool) -> zencodec::Cicp {
     }
 }
 
-fn qoi_descriptor(has_alpha: bool, is_linear: bool) -> PixelFormat {
-    let base = if has_alpha {
-        PixelFormat::RGBA8_SRGB
-    } else {
-        PixelFormat::RGB8_SRGB
-    };
-    if is_linear {
-        base.with_transfer(zenpixels::Transfer::Linear)
-            .expect("RGB/RGBA linear transfer is valid")
-    } else {
-        base
-    }
-}
-
 fn qoi_image_info(hdr: &crate::qoi::decode::QoiHeaderInfo) -> ImageInfo {
     ImageInfo::new(hdr.width, hdr.height, ImageFormat::Qoi)
         .with_alpha(hdr.has_alpha)
@@ -839,7 +836,7 @@ impl<'a> zencodec::decode::DecodeJob<'a> for QoiDecodeJob {
 
     fn output_info(&self, data: &[u8]) -> Result<OutputInfo, Self::Error> {
         let hdr = crate::qoi::decode::parse_header(data).map_err(zencodec::CodecError::of)?;
-        let desc = qoi_descriptor(hdr.has_alpha, hdr.is_linear);
+        let desc = hdr.pixel_format();
         Ok(OutputInfo::full_decode(hdr.width, hdr.height, desc).with_alpha(hdr.has_alpha))
     }
 
@@ -935,7 +932,7 @@ impl<'a> zencodec::decode::DecodeJob<'a> for QoiDecodeJob {
         )
         .map_err(zencodec::CodecError::of)?;
 
-        let descriptor = qoi_descriptor(has_alpha, hdr_info.is_linear);
+        let descriptor = hdr_info.pixel_format();
         let info = qoi_image_info(&hdr_info);
 
         let conversion = super::decode_selection::DecodeRowConversion::new(
@@ -1078,7 +1075,7 @@ impl QoiIncrementalDecoder {
         )
         .map_err(|e| zencodec::decode::StepError::Codec(zencodec::CodecError::of(e)))?;
 
-        let descriptor = qoi_descriptor(has_alpha, hdr.is_linear);
+        let descriptor = hdr.pixel_format();
         self.info = Some(qoi_image_info(&hdr));
         self.width = width;
         self.height = height;
@@ -1290,7 +1287,7 @@ impl zencodec::decode::Decode for QoiDecoder<'_> {
         )
         .map_err(zencodec::CodecError::of)?;
         let info = qoi_image_info(&hdr);
-        let descriptor = qoi_descriptor(hdr.has_alpha, hdr.is_linear);
+        let descriptor = hdr.pixel_format();
         let output = decode_output_with_info_and_descriptor(decoded, info, descriptor)
             .map_err(zencodec::CodecError::of)?;
         super::negotiate_bitmap_output(output, &self.preferred, limits, stop)

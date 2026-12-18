@@ -6,14 +6,14 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zenbitmaps.txt 78 lines (supported surface) | zenbitmaps.features.txt 200 added (features: all,bmp,hdr,imgref,inventory,qoi,rgb,simd,std,tga,zencodec) | zenbitmaps.internal.txt 8 lines (8 hidden + 0 excluded-feature)
+# files: zenbitmaps.txt 81 lines (supported surface) | zenbitmaps.features.txt 201 added (features: all,bmp,hdr,imgref,inventory,qoi,rgb,simd,std,tga,zencodec) | zenbitmaps.internal.txt 8 lines (8 hidden + 0 excluded-feature)
 
 ## summary
 #
 #   pub modules                                 1
 #   pub types (struct/enum/trait/alias)         7
 #   free functions                             10
-#   inherent methods                            6
+#   inherent methods                            9
 #   struct fields                              13
 #   enum variants                              31
 #   re-exports                                  3
@@ -21,9 +21,9 @@
 #   auto-trait-complete types                   6
 #
 # per-module pub lines:
-#   (root)                           71
+#   (root)                           74
 
-## items (71 lines)
+## items (74 lines)
 
 pub mod zenbitmaps
 pub use At
@@ -77,8 +77,11 @@ pub struct DecodeOutput<'a>
 pub DecodeOutput::height: u32
 pub DecodeOutput::layout: PixelLayout
 pub DecodeOutput::width: u32
+pub fn DecodeOutput<'a>::as_pixel_view(&self) -> core::result::Result<zenpixels::pixel::view::PixelView<'_>, whereat::at::At<zenpixels::pixel_ops::BufferError>>
 pub fn DecodeOutput<'a>::into_owned(self) -> DecodeOutput<'static>
+pub fn DecodeOutput<'a>::into_pixel_buf(self) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<zenpixels::pixel_ops::BufferError>>
 pub fn DecodeOutput<'a>::is_borrowed(&self) -> bool
+pub fn DecodeOutput<'a>::pixel_format(&self) -> zenpixels::color::PixelFormat
 pub fn DecodeOutput<'a>::pixels(&self) -> &[u8]
 pub struct Limits
 pub Limits::max_height: core::option::Option<u64>
