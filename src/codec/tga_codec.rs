@@ -33,6 +33,7 @@ static TGA_ENCODE_DESCRIPTORS: &[PixelFormat] = &[
     PixelFormat::RGB8_SRGB,
     PixelFormat::RGBA8_SRGB,
     PixelFormat::GRAY8_SRGB,
+    PixelFormat::GRAYA8_SRGB,
     PixelFormat::BGRA8_SRGB,
 ];
 
@@ -40,6 +41,7 @@ static TGA_DECODE_DESCRIPTORS: &[PixelFormat] = &[
     PixelFormat::RGB8_SRGB,
     PixelFormat::RGBA8_SRGB,
     PixelFormat::GRAY8_SRGB,
+    PixelFormat::GRAYA8_SRGB,
 ];
 
 // ══════════════════════════════════════════════════════════════════════
@@ -259,6 +261,7 @@ fn pixel_slice_to_tga_layout(
         (SampleType::U8, ChannelOrder::Rgb) => Ok(crate::PixelLayout::Rgb8),
         (SampleType::U8, ChannelOrder::Rgba) => Ok(crate::PixelLayout::Rgba8),
         (SampleType::U8, ChannelOrder::Gray) => Ok(crate::PixelLayout::Gray8),
+        (SampleType::U8, ChannelOrder::GrayAlpha) => Ok(crate::PixelLayout::GrayAlpha8),
         (SampleType::U8, ChannelOrder::Bgra) => Ok(crate::PixelLayout::Bgra8),
         _ => Err(BitmapError::from(zencodec::UnsupportedOperation::PixelFormat).into()),
     }
@@ -481,19 +484,12 @@ pub struct TgaDecodeJob {
 }
 
 fn tga_image_info(header: &crate::tga::decode::TgaHeader) -> ImageInfo {
-    let (layout, _) = header.output_layout();
-    let has_alpha = layout == crate::PixelLayout::Rgba8;
-    let channel_count: u8 = if header.is_grayscale() {
-        1
-    } else if has_alpha {
-        4
-    } else {
-        3
-    };
+    let (layout, channels) = header.output_layout();
+    let has_alpha = layout.default_format().layout().order().has_alpha_slot();
     ImageInfo::new(header.width as u32, header.height as u32, ImageFormat::Tga)
         .with_alpha(has_alpha)
         .with_bit_depth(header.pixel_depth)
-        .with_channel_count(channel_count)
+        .with_channel_count(channels as u8)
         .with_cicp(zencodec::Cicp::SRGB)
         .with_source_encoding_details(BitmapSourceEncoding)
 }
@@ -549,7 +545,7 @@ impl<'a> zencodec::decode::DecodeJob<'a> for TgaDecodeJob {
     fn output_info(&self, data: &[u8]) -> Result<OutputInfo, Self::Error> {
         let header = crate::tga::decode::parse_header(data).map_err(zencodec::CodecError::of)?;
         let (layout, _) = header.output_layout();
-        let has_alpha = layout == crate::PixelLayout::Rgba8;
+        let has_alpha = layout.default_format().layout().order().has_alpha_slot();
         let desc = layout_to_pixel_format(layout);
         Ok(
             OutputInfo::full_decode(header.width as u32, header.height as u32, desc)

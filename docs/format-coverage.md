@@ -51,14 +51,15 @@ and [PFM](https://netpbm.sourceforge.net/doc/pfm.html).
 ## TGA
 
 Present: uncompressed and RLE truecolor, grayscale and color-map decode,
-including all four origins. The writer emits uncompressed RGB and RGBA.
+including all four origins, grayscale with alpha, and 16-bit palette
+indices. The writer emits uncompressed RGB, RGBA, gray, or gray with alpha.
 Decode currently interprets stored samples without applying the extension
 area's color and alpha declarations.
 
 - [ ] Read and write v2 extension and developer areas, including attribute
   type, gamma, aspect ratio, color correction, postage stamp, scanline table,
   author fields, and application data. Honor alpha association explicitly.
-- [ ] Write grayscale, palette, packed truecolor and RLE variants with
+- [ ] Write palette, packed truecolor and RLE variants with
   selectable origin. Check color-map entry sizes and interleave variants.
 
 Reference: [Truevision TGA 2.0 specification](https://raw.githubusercontent.com/DEAKSoftware/Truevision-TGA/master/truevision-tga.pdf).

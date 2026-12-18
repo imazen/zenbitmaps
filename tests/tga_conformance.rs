@@ -613,3 +613,111 @@ fn cancellation_encode_tga() {
         Err(BitmapError::Cancelled(_))
     ));
 }
+
+#[test]
+fn grayscale_alpha_roundtrips_native_samples_in_raw_and_rle() {
+    let pixels = [190, 1, 23, 128, 84, 0, 84, 0];
+    let raw = encode_tga(&pixels, 2, 2, PixelLayout::GrayAlpha8, Unstoppable).unwrap();
+    assert_eq!((raw[2], raw[16], raw[17]), (3, 16, 8));
+    assert_eq!(&raw[18..], &[84, 0, 84, 0, 190, 1, 23, 128]);
+    let rle = build_simple_tga(11, 2, 2, 16, 0x28, &[1, 190, 1, 23, 128, 0x81, 84, 0]);
+    for file in [raw, rle] {
+        assert_eq!(detect_format(&file), Some(ImageFormat::Tga));
+        let decoded = decode(&file, Unstoppable).unwrap();
+        assert_eq!(decoded.layout, PixelLayout::GrayAlpha8);
+        assert_eq!(decoded.pixel_format(), zenpixels::PixelFormat::GRAYA8_SRGB);
+        assert_eq!(decoded.pixels(), pixels);
+        #[cfg(feature = "zencodec")]
+        assert_tga_variant_decode_paths(&file, &decoded);
+    }
+    #[cfg(feature = "zencodec")]
+    {
+        use zencodec::encode::{EncodeDeclaration, EncodeJob, Encoder, EncoderConfig, RowEncoder};
+        let format = zenpixels::PixelFormat::GRAYA8_SRGB;
+        let view = zenpixels::PixelView::new(&pixels, 2, 2, 4, &format).unwrap();
+        let job = || TgaEncoderConfig::new().job();
+        let one = job().encoder().unwrap().encode(view.clone()).unwrap();
+        let mut rows = job()
+            .row_encoder(&EncodeDeclaration::new(2, 2, format.clone()))
+            .unwrap();
+        rows.push_rows(view).unwrap();
+        assert_eq!(rows.finish().unwrap().data(), one.data());
+        assert_eq!(
+            decode_tga(one.data(), Unstoppable).unwrap().pixels(),
+            pixels
+        );
+    }
+}
+
+#[test]
+fn tga_uses_full_16_bit_palette_indices_and_nonzero_palette_base() {
+    let palette = [12, 34, 56, 78, 80, 91, 100, 110];
+    let first = 0x102u16;
+    let second = 0x103u16;
+    let low = first.to_le_bytes();
+    let high = second.to_le_bytes();
+    let raw = [low, high, high].concat();
+    let rle = [&[0][..], &low, &[0x81], &high].concat();
+    for (kind, pixels) in [(1, raw), (9, rle)] {
+        let file = build_tga(
+            kind,
+            3,
+            1,
+            16,
+            0x28,
+            1,
+            first,
+            2,
+            32,
+            &[],
+            &palette,
+            &pixels,
+        );
+        assert_eq!(detect_format(&file), Some(ImageFormat::Tga));
+        let decoded = decode_tga(&file, Unstoppable).unwrap();
+        assert_eq!(decoded.layout, PixelLayout::Rgba8);
+        assert_eq!(
+            decoded.pixels(),
+            [56, 34, 12, 78, 100, 91, 80, 110, 100, 91, 80, 110]
+        );
+        #[cfg(feature = "zencodec")]
+        assert_tga_variant_decode_paths(&file, &decoded);
+    }
+}
+
+#[cfg(feature = "zencodec")]
+fn assert_tga_variant_decode_paths(file: &[u8], expected: &DecodeOutput<'_>) {
+    use std::borrow::Cow;
+    use zencodec::decode::{Decode, DecodeJob, DecoderConfig, StreamingDecode};
+    use zencodec_io::{CollectSink, drive_from_slice};
+
+    let job = || TgaDecoderConfig::new().job();
+    assert_eq!(
+        job().output_info(file).unwrap().native_format,
+        expected.pixel_format()
+    );
+    let decoded = job()
+        .decoder(Cow::Borrowed(file), &[])
+        .unwrap()
+        .decode()
+        .unwrap();
+    assert_eq!(decoded.pixel_format(), &expected.pixel_format());
+    assert_eq!(
+        decoded.pixels().as_contiguous_bytes().unwrap(),
+        expected.pixels()
+    );
+
+    let mut pull = job().streaming_decoder(Cow::Borrowed(file), &[]).unwrap();
+    let mut pixels = Vec::new();
+    while let Some((_, row)) = pull.next_batch().unwrap() {
+        assert_eq!(row.format(), &expected.pixel_format());
+        pixels.extend_from_slice(row.as_contiguous_bytes().unwrap());
+    }
+    assert_eq!(pixels, expected.pixels());
+
+    let mut inc = job().dyn_incremental_decoder(&[]).unwrap();
+    let mut sink = CollectSink::new();
+    let (info, _) = drive_from_slice(&mut *inc, file, &mut sink, None, 7).unwrap();
+    assert_eq!(info.native_format, expected.pixel_format());
+    assert_eq!(sink.bytes(), expected.pixels());
+}
