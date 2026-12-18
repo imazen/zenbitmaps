@@ -330,6 +330,12 @@ pub(crate) fn decode_pixels(
             color_map,
             stop,
         )?;
+        if header.is_right_to_left() {
+            flip_horizontal(&mut out, w, h, out_channels);
+        }
+        if !header.is_top_to_bottom() {
+            flip_rows(&mut out, w, h, out_channels);
+        }
     } else {
         decode_raw(
             pixel_data,
@@ -340,16 +346,6 @@ pub(crate) fn decode_pixels(
             color_map,
             stop,
         )?;
-    }
-
-    // Handle right-to-left origin
-    if header.is_right_to_left() {
-        flip_horizontal(&mut out, w, h, out_channels);
-    }
-
-    // Handle bottom-to-top origin (TGA default is bottom-left)
-    if !header.is_top_to_bottom() {
-        flip_rows(&mut out, w, h, out_channels);
     }
 
     Ok((out, layout))
@@ -385,41 +381,25 @@ fn decode_raw(
         return Err(whereat::at!(BitmapError::UnexpectedEof));
     }
 
-    // Fast path: 24-bit or 32-bit non-color-mapped — memcpy + batch swizzle
-    if !header.is_color_mapped()
-        && !header.is_grayscale()
-        && src_bpp == out_channels
-        && matches!(header.pixel_depth, 24 | 32)
+    let dst_stride = w * out_channels;
+    let top_down = header.is_top_to_bottom();
+    for (y, src) in pixel_data[..total_src_bytes]
+        .chunks_exact(row_bytes)
+        .enumerate()
     {
-        out[..total_src_bytes].copy_from_slice(&pixel_data[..total_src_bytes]);
-        // In-place BGR→RGB / BGRA→RGBA swizzle
-        if out_channels == 3 {
-            crate::swizzle::swap_rb_3(out);
-        } else {
-            crate::swizzle::swap_rb_4(out);
-        }
-        return Ok(());
-    }
-
-    // General path: per-pixel conversion (color-mapped, 16-bit, grayscale)
-    for y in 0..h {
         if y % 16 == 0 {
             stop.check()
                 .map_err(|r| whereat::at!(BitmapError::from(r)))?;
         }
-        let src_row = &pixel_data[y * row_bytes..(y + 1) * row_bytes];
-        let dst_row_start = y * w * out_channels;
-
-        for x in 0..w {
-            let src = &src_row[x * src_bpp..(x + 1) * src_bpp];
-            let dst_off = dst_row_start + x * out_channels;
-            convert_pixel(
-                src,
-                &mut out[dst_off..dst_off + out_channels],
-                header,
-                color_map,
-            )?;
-        }
+        let dst_start = if top_down { y } else { h - 1 - y } * dst_stride;
+        decode_raw_row_into(
+            src,
+            &mut out[dst_start..dst_start + dst_stride],
+            header,
+            src_bpp,
+            out_channels,
+            color_map,
+        )?;
     }
 
     Ok(())
@@ -615,7 +595,6 @@ fn flip_rows(buf: &mut [u8], w: usize, h: usize, channels: usize) {
 }
 
 /// Flip a single row horizontally in place (right-to-left → left-to-right).
-#[cfg(feature = "zencodec")]
 pub(crate) fn flip_horizontal_row(row: &mut [u8], w: usize, channels: usize) {
     let mut left = 0;
     let mut right = w.saturating_sub(1) * channels;
@@ -630,7 +609,6 @@ pub(crate) fn flip_horizontal_row(row: &mut [u8], w: usize, channels: usize) {
 
 /// Decode one uncompressed TGA row (`w * src_bpp` bytes) directly into `dst_row`
 /// (`w * out_channels` bytes), applying horizontal flip if `header.is_right_to_left()`.
-#[cfg(feature = "zencodec")]
 pub(crate) fn decode_raw_row_into(
     src_row: &[u8],
     dst_row: &mut [u8],
@@ -640,16 +618,16 @@ pub(crate) fn decode_raw_row_into(
     color_map: Option<&[u8]>,
 ) -> crate::Result<()> {
     let w = header.width as usize;
-    if !header.is_color_mapped()
-        && !header.is_grayscale()
+    if header.is_grayscale() {
+        dst_row[..w].copy_from_slice(&src_row[..w]);
+    } else if !header.is_color_mapped()
         && src_bpp == out_channels
         && matches!(header.pixel_depth, 24 | 32)
     {
-        dst_row[..w * out_channels].copy_from_slice(&src_row[..w * src_bpp]);
         if out_channels == 3 {
-            crate::swizzle::swap_rb_3(&mut dst_row[..w * 3]);
+            crate::swizzle::bgr_to_rgb_into(&src_row[..w * 3], &mut dst_row[..w * 3]);
         } else {
-            crate::swizzle::swap_rb_4(&mut dst_row[..w * 4]);
+            crate::swizzle::swap_rb_4_into(&src_row[..w * 4], &mut dst_row[..w * 4]);
         }
     } else {
         for x in 0..w {

@@ -110,26 +110,47 @@ fn write_farbfeld_rows(
         return Ok(());
     }
 
+    let output_bytes = w
+        .checked_mul(h)
+        .and_then(|pixels| pixels.checked_mul(8))
+        .and_then(|bytes| out.len().checked_add(bytes))
+        .ok_or_else(|| {
+            at!(BitmapError::DimensionsTooLarge {
+                width: w as u32,
+                height: h as u32,
+            })
+        })?;
+    let pixels = &pixels[..expected];
     match layout {
         PixelLayout::Rgba16 => {
             // Native endian u16 → big endian u16, with a fixed output extent.
-            let start = out.len();
-            out.resize(start + expected, 0);
-            for (row_idx, (row, dst)) in pixels[..expected]
-                .chunks_exact(w * 8)
-                .zip(out[start..].chunks_exact_mut(w * 8))
-                .enumerate()
-            {
+            #[cfg(target_endian = "big")]
+            for (row_idx, row) in pixels.chunks_exact(w * 8).enumerate() {
                 if row_idx % 16 == 0 {
                     stop.check().map_err(|r| at!(BitmapError::from(r)))?;
                 }
-                for (&pair, output) in row
-                    .as_chunks::<2>()
-                    .0
-                    .iter()
-                    .zip(dst.as_chunks_mut::<2>().0.iter_mut())
+                out.extend_from_slice(row);
+            }
+            #[cfg(target_endian = "little")]
+            {
+                let start = out.len();
+                out.resize(output_bytes, 0);
+                for (row_idx, (row, dst)) in pixels[..expected]
+                    .chunks_exact(w * 8)
+                    .zip(out[start..].chunks_exact_mut(w * 8))
+                    .enumerate()
                 {
-                    *output = u16::from_ne_bytes(pair).to_be_bytes();
+                    if row_idx % 16 == 0 {
+                        stop.check().map_err(|r| at!(BitmapError::from(r)))?;
+                    }
+                    for (&pair, output) in row
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
+                        .zip(dst.as_chunks_mut::<2>().0.iter_mut())
+                    {
+                        *output = u16::from_ne_bytes(pair).to_be_bytes();
+                    }
                 }
             }
         }
@@ -149,90 +170,21 @@ fn write_farbfeld_rows(
                 }
             }
         }
-        PixelLayout::Rgb8 => {
-            // Expand RGB u8 → RGBA u16 (alpha = 65535)
-            for (row_idx, row) in pixels[..expected].chunks_exact(w * 3).enumerate() {
-                if row_idx % 16 == 0 {
-                    stop.check().map_err(|r| at!(BitmapError::from(r)))?;
-                }
-                for pixel in row.as_chunks::<3>().0.iter() {
-                    let r: u16 = pixel[0] as u16 * 257;
-                    let g: u16 = pixel[1] as u16 * 257;
-                    let b: u16 = pixel[2] as u16 * 257;
-                    out.extend_from_slice(&r.to_be_bytes());
-                    out.extend_from_slice(&g.to_be_bytes());
-                    out.extend_from_slice(&b.to_be_bytes());
-                    out.extend_from_slice(&65535u16.to_be_bytes());
-                }
-            }
-        }
-        PixelLayout::Bgra8 => {
-            // Expand BGRA u8 → RGBA u16 (swap B↔R)
-            for (row_idx, row) in pixels[..expected].chunks_exact(w * 4).enumerate() {
-                if row_idx % 16 == 0 {
-                    stop.check().map_err(|r| at!(BitmapError::from(r)))?;
-                }
-                for pixel in row.as_chunks::<4>().0.iter() {
-                    let r: u16 = pixel[2] as u16 * 257;
-                    let g: u16 = pixel[1] as u16 * 257;
-                    let b: u16 = pixel[0] as u16 * 257;
-                    let a: u16 = pixel[3] as u16 * 257;
-                    out.extend_from_slice(&r.to_be_bytes());
-                    out.extend_from_slice(&g.to_be_bytes());
-                    out.extend_from_slice(&b.to_be_bytes());
-                    out.extend_from_slice(&a.to_be_bytes());
-                }
-            }
-        }
-        PixelLayout::Bgrx8 => {
-            // Expand BGRX u8 → RGBA u16 (swap B↔R, alpha=65535)
-            for (row_idx, row) in pixels[..expected].chunks_exact(w * 4).enumerate() {
-                if row_idx % 16 == 0 {
-                    stop.check().map_err(|r| at!(BitmapError::from(r)))?;
-                }
-                for pixel in row.as_chunks::<4>().0.iter() {
-                    let r: u16 = pixel[2] as u16 * 257;
-                    let g: u16 = pixel[1] as u16 * 257;
-                    let b: u16 = pixel[0] as u16 * 257;
-                    out.extend_from_slice(&r.to_be_bytes());
-                    out.extend_from_slice(&g.to_be_bytes());
-                    out.extend_from_slice(&b.to_be_bytes());
-                    out.extend_from_slice(&65535u16.to_be_bytes());
-                }
-            }
-        }
-        PixelLayout::Bgr8 => {
-            // Expand BGR u8 → RGBA u16 (swap B↔R, alpha=65535)
-            for (row_idx, row) in pixels[..expected].chunks_exact(w * 3).enumerate() {
-                if row_idx % 16 == 0 {
-                    stop.check().map_err(|r| at!(BitmapError::from(r)))?;
-                }
-                for pixel in row.as_chunks::<3>().0.iter() {
-                    let r: u16 = pixel[2] as u16 * 257;
-                    let g: u16 = pixel[1] as u16 * 257;
-                    let b: u16 = pixel[0] as u16 * 257;
-                    out.extend_from_slice(&r.to_be_bytes());
-                    out.extend_from_slice(&g.to_be_bytes());
-                    out.extend_from_slice(&b.to_be_bytes());
-                    out.extend_from_slice(&65535u16.to_be_bytes());
-                }
-            }
-        }
-        PixelLayout::Gray8 => {
-            // Expand gray u8 → RGBA u16 (R=G=B=gray, alpha=65535)
-            for (row_idx, row) in pixels[..expected].chunks_exact(w).enumerate() {
-                if row_idx % 16 == 0 {
-                    stop.check().map_err(|r| at!(BitmapError::from(r)))?;
-                }
-                for &byte in row {
-                    let val: u16 = byte as u16 * 257;
-                    out.extend_from_slice(&val.to_be_bytes());
-                    out.extend_from_slice(&val.to_be_bytes());
-                    out.extend_from_slice(&val.to_be_bytes());
-                    out.extend_from_slice(&65535u16.to_be_bytes());
-                }
-            }
-        }
+        PixelLayout::Rgb8 => expand_rows(pixels, w, out, output_bytes, stop, |[r, g, b]| {
+            [r, g, b, 255]
+        })?,
+        PixelLayout::Bgra8 => expand_rows(pixels, w, out, output_bytes, stop, |[b, g, r, a]| {
+            [r, g, b, a]
+        })?,
+        PixelLayout::Bgrx8 => expand_rows(pixels, w, out, output_bytes, stop, |[b, g, r, _]| {
+            [r, g, b, 255]
+        })?,
+        PixelLayout::Bgr8 => expand_rows(pixels, w, out, output_bytes, stop, |[b, g, r]| {
+            [r, g, b, 255]
+        })?,
+        PixelLayout::Gray8 => expand_rows(pixels, w, out, output_bytes, stop, |[gray]| {
+            [gray, gray, gray, 255]
+        })?,
         _ => {
             return Err(at!(BitmapError::UnsupportedVariant(
                 UnsupportedKind::Feature,
@@ -243,7 +195,37 @@ fn write_farbfeld_rows(
             )));
         }
     }
+    Ok(())
+}
 
+fn expand_rows<const N: usize>(
+    pixels: &[u8],
+    width: usize,
+    out: &mut Vec<u8>,
+    output_end: usize,
+    stop: &dyn Stop,
+    rgba: impl Fn([u8; N]) -> [u8; 4],
+) -> crate::Result<()> {
+    let start = out.len();
+    out.resize(output_end, 0);
+    for (i, (src, dst)) in pixels
+        .chunks_exact(width * N)
+        .zip(out[start..].chunks_exact_mut(width * 8))
+        .enumerate()
+    {
+        if i % 16 == 0 {
+            stop.check().map_err(|r| at!(BitmapError::from(r)))?;
+        }
+        for (&pixel, encoded) in src
+            .as_chunks::<N>()
+            .0
+            .iter()
+            .zip(dst.as_chunks_mut::<8>().0)
+        {
+            let [r, g, b, a] = rgba(pixel);
+            *encoded = [r, r, g, g, b, b, a, a];
+        }
+    }
     Ok(())
 }
 

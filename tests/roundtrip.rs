@@ -1005,6 +1005,35 @@ fn bmp_roundtrip_rgba8() {
     assert_eq!(decoded.pixels(), &pixels[..]);
 }
 
+#[cfg(feature = "bmp")]
+#[test]
+fn bmp32_top_down_and_partial_pixel() {
+    let pixels: Vec<u8> = (1..=24).collect();
+    let mut bmp = encode_bmp_rgba(&pixels, 2, 3, PixelLayout::Rgba8, Unstoppable).unwrap();
+    let bottom_up = bmp.split_off(54);
+    bmp[22..26].copy_from_slice(&(-3i32).to_le_bytes());
+    for row in bottom_up.rchunks_exact(8) {
+        bmp.extend_from_slice(row);
+    }
+    assert_eq!(decode_bmp(&bmp, Unstoppable).unwrap().pixels(), pixels);
+    let native = decode_bmp_native(&bmp, Unstoppable).unwrap();
+    assert!(
+        native
+            .pixels()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(pixels.as_chunks::<4>().0)
+            .all(|(&bgra, &[r, g, b, a])| bgra == [b, g, r, a])
+    );
+
+    bmp.pop();
+    let mut expected = pixels;
+    expected[23] = 0;
+    let decoded = decode_bmp_permissive(&bmp, BmpPermissiveness::Permissive, Unstoppable).unwrap();
+    assert_eq!(decoded.pixels(), expected);
+}
+
 // ── 8bpp Gray8 roundtrip regression ─────────────────────────────────
 //
 // Regression for a decode bug where the 8-bit-grayscale scanline reader
@@ -1289,6 +1318,18 @@ fn farbfeld_encode_bgra8() {
     assert_eq!(g, 150 * 257);
     assert_eq!(b, 100 * 257);
     assert_eq!(a, 255 * 257);
+}
+
+#[test]
+fn farbfeld_encode_bgrx8_ignores_padding_across_rows() {
+    let pixels = [5, 20, 120, 0, 11, 29, 90, 127];
+    let encoded = encode_farbfeld(&pixels, 1, 2, PixelLayout::Bgrx8, Unstoppable).unwrap();
+    assert_eq!(
+        &encoded[16..],
+        &[
+            120, 120, 20, 20, 5, 5, 255, 255, 90, 90, 29, 29, 11, 11, 255, 255
+        ]
+    );
 }
 
 #[test]

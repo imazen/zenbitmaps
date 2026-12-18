@@ -97,3 +97,40 @@ The SIMD timings are means across three processes and 15 paired rounds per
 group. Zenbench flagged one of 585 rounds, so the results remain exploratory.
 Peak benchmark RSS was 126 MiB. The scalar comparison used 20 paired rounds
 in one process.
+
+## Packed PNM, farbfeld, BMP, TGA, and QOI
+
+Same host and release profile, with one P-core and features
+`bmp,tga,qoi,zencodec,simd,std`. The paired comparison used the 1921×1080 photo
+crop above and channel or depth variants derived from it. Timed calls
+include allocating the returned file or pixel buffer.
+
+| Operation | Before → after with SIMD | Before → after without codec SIMD |
+| --- | ---: | ---: |
+| PPM RGB16 encode | 2.95 → 1.26 ms | 2.94 → 1.31 ms |
+| PPM RGB16 decode | 14.21 → 1.35 ms | 14.20 → 1.33 ms |
+| Farbfeld RGB8 encode | 3.89 → 1.85 ms | 3.76 → 1.80 ms |
+| BMP RGBA8 encode | 5.80 → 0.49 ms | 5.75 → 0.76 ms |
+| BMP RGBA8 decode | 2.56 → 0.50 ms | 2.58 → 0.78 ms |
+| BMP native BGRA8 decode | 2.04 → 0.46 ms | 2.06 → 0.46 ms |
+| TGA RGB8 decode | 0.92 → 0.83 ms | 0.92 → 0.83 ms |
+| TGA RGBA8 decode | 0.89 → 0.48 ms | 1.11 → 0.76 ms |
+| TGA Gray8 decode | 2.29 → 0.08 ms | 2.25 → 0.08 ms |
+| Typed QOI encode, gray in RGB8 | 6.74 → 5.27 ms | 6.46 → 5.16 ms |
+
+Packed PPM with `MAXVAL 65535` needs only byte-order reordering. BMP and
+TGA decode complete rows into display order and fuse channel swaps into the
+write. QOI accepts packed RGB8 directly, avoiding a compaction pass when the
+codec requires all three channels. Typed QOI photo encode measured
+5.48 → 5.46 ms. PFM decode measured 2.14 → 2.14 ms for little-endian input and
+2.45 → 2.46 ms for big-endian input.
+
+Every timed file or pixel buffer matched its baseline bytes. FFmpeg and
+ImageMagick independently reproduced the expected samples for ten generated
+files. The BMP interoperability check compared RGB channels. The codec tests
+also compare the stored alpha and exercise partial-pixel recovery.
+
+The SIMD means use three processes and 16 paired rounds per group. Zenbench
+flagged 70 of 912 rounds for resource observations, so the means are
+exploratory. Peak benchmark RSS was 232 MiB. The scalar comparison used 18
+paired rounds in one process.

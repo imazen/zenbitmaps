@@ -1014,10 +1014,27 @@ impl<'a> BmpDecoderState<'a> {
                         if (self.rgb_bitfields == [0; 4] || self.comp != BmpCompression::Bitfields)
                             && self.depth == 32
                         {
-                            for (row_idx, out) in buf.rchunks_exact_mut(pad_size).enumerate() {
+                            for row_idx in 0..self.height {
                                 if row_idx % 16 == 0 {
                                     stop.check().map_err(|r| at!(BitmapError::from(r)))?;
                                 }
+                                let y = if self.flip_vertically {
+                                    self.height - 1 - row_idx
+                                } else {
+                                    row_idx
+                                };
+                                let out = &mut buf[y * pad_size..(y + 1) * pad_size];
+                                let end = self.bytes.pos.saturating_add(pad_size);
+                                if let Some(src) = self.bytes.data.get(self.bytes.pos..end) {
+                                    self.bytes.pos = end;
+                                    if PRESERVE_BGRA {
+                                        out.copy_from_slice(src);
+                                    } else {
+                                        crate::swizzle::swap_rb_4_into(src, out);
+                                    }
+                                    continue;
+                                }
+                                // Retain per-pixel padding and cursor semantics for truncated rows.
                                 for a in out.as_chunks_mut::<4>().0.iter_mut() {
                                     let mut pixels = self.bytes.read_fixed_bytes_or_zero::<4>();
                                     if !PRESERVE_BGRA {
@@ -1026,7 +1043,7 @@ impl<'a> BmpDecoderState<'a> {
                                     a.copy_from_slice(&pixels);
                                 }
                             }
-                            self.image_in_bgra = true;
+                            return Ok(());
                         } else if self.pix_fmt == BmpPixelFormat::Rgba16 {
                             let masks = self.rgb_bitfields;
                             let in_px = usize::from(self.depth / 8);
@@ -1991,17 +2008,7 @@ impl BmpStripPlan {
                 Ok(())
             }
             32 if self.rgb_bitfields == [0; 4] || self.comp != BmpCompression::Bitfields => {
-                for (s, d) in src_row[..self.width * 4]
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .zip(dst_row.as_chunks_mut::<4>().0.iter_mut())
-                {
-                    d[0] = s[2];
-                    d[1] = s[1];
-                    d[2] = s[0];
-                    d[3] = s[3];
-                }
+                crate::swizzle::swap_rb_4_into(&src_row[..self.width * 4], dst_row);
                 Ok(())
             }
             16 | 32 if self.pix_fmt == BmpPixelFormat::Rgba16 => {

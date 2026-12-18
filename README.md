@@ -176,7 +176,7 @@ match detect_format(&data) {
 - Uncompressed and RLE-compressed (types 1-3, 9-11)
 - True color (15/16/24/32-bit), grayscale, color-mapped
 - All image origins (top/bottom, left/right)
-- Fast path: memcpy + SIMD batch BGR→RGB swizzle for 24/32-bit
+- Uncompressed scanlines decode directly into display order, with fused BGR/BGRA swizzling
 - Detection: header heuristic (TGA has no magic bytes)
 
 **Radiance HDR** (`hdr` feature):
@@ -214,12 +214,31 @@ BMP files store pixels in BGR/BGRA order. Use `decode_bmp_native()` to skip the 
 let decoded = decode_bmp_native(&bmp_data, Unstoppable)?;
 // decoded.layout is Bgr8, Bgra8, or Gray8
 
-// All encoders accept BGR/BGRA input — swizzle happens automatically
+// PAM accepts BGR/BGRA input and writes RGB/RGBA samples
 let pam = encode_pam(decoded.pixels(), decoded.width, decoded.height,
                      decoded.layout, Unstoppable)?;
 ```
 
 PGM, PPM, PAM, farbfeld, and BMP encoders all accept Bgr8, Bgra8, and Bgrx8 input.
+
+## Fast paths and pixel conversion
+
+Enable `simd` alongside the formats you use, for example
+`features = ["bmp", "tga", "qoi", "simd"]` on the `zenbitmaps` dependency.
+The `all` feature includes `simd`. Keep packed pixels in the layout your
+consumer accepts. `decode_bmp_native()` exposes BGR/BGRA to consumers that
+can use those layouts. The raw BMP and TGA encoders can copy matching BGR/BGRA
+scanlines directly into the file. For QOI, supply packed RGB8 or RGBA8 to
+avoid a channel reorder before compression.
+
+Add [garb](https://crates.io/crates/garb) to accelerate standalone packed
+channel swaps and bit-depth conversions in your application. Add
+[`zenpixels-convert`] 0.6 for explicit conversion between pixel formats,
+including their color interpretation and alpha. With a `zenpixels::PixelView`
+and the destination `PixelFormat` selected, use
+`PixelPlan::convert(&source, &destination, &ConvertPolicy::lossless())`
+for exact conversions. Use `PixelPlan::convert_into` to reuse an allocated
+destination across images.
 
 ## Typed pixel API (`rgb` feature)
 
@@ -346,7 +365,7 @@ directly (`tracing::error!("{e}")`) records where it came from.
 | `qoi` | QOI decode/encode (vendored rapid-qoi core, streaming, lossless) |
 | `tga` | TGA decode/encode (truecolor, grayscale, color-mapped, RLE) |
 | `hdr` | Radiance HDR decode/encode (RGBE, RLE, f32 output) |
-| `simd` | SIMD-accelerated BGR↔RGB swizzle via [garb](https://lib.rs/crates/garb) |
+| `simd` | Runtime SIMD for channel swaps, packed 16-bit PNM byte order, and HDR RGBE conversion |
 | `rgb` | Typed pixel API (`RGB8`, `RGBA8`, `as_pixels()`, `encode_*_pixels()`) |
 | `imgref` | 2D buffer API (`ImgVec`/`ImgRef`, `as_imgref()`, `decode_into()`) — implies `rgb` |
 | `zencodec` | zencodec trait integration: streaming decode/encode, sans-I/O incremental decode and streaming encode output (see below), probe, CICP (implies `rgb` + `imgref`) |

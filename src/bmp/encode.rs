@@ -128,6 +128,21 @@ fn encode_32bit(
     let mut out = Vec::with_capacity(file_size);
     write_bmp_header(&mut out, file_size, pixel_data_size, width, height, 32);
 
+    if layout == PixelLayout::Rgba8 {
+        for row in (0..h).rev() {
+            if row % 16 == 0 {
+                stop.check().map_err(|r| at!(BitmapError::from(r)))?;
+            }
+            let start = out.len();
+            out.resize(start + row_stride, 0);
+            crate::swizzle::swap_rb_4_into(
+                &pixels[row * row_stride..(row + 1) * row_stride],
+                &mut out[start..],
+            );
+        }
+        return Ok(out);
+    }
+
     // Only Bgra8 can use the direct copy fast path. Bgrx8 must go through
     // get_rgba() which forces the padding byte to 255 (opaque).
     let is_bgra_native = matches!(layout, PixelLayout::Bgra8);

@@ -458,15 +458,22 @@ fn write_deep_rows(
     out: &mut Vec<u8>,
     stop: &dyn Stop,
 ) -> crate::Result<()> {
-    let samples = w * h * channels;
-    let band = w.saturating_mul(channels).saturating_mul(16).max(1);
-    for start in (0..samples).step_by(band) {
+    let bytes = w * h * channels * 2;
+    let band = w
+        .saturating_mul(channels)
+        .saturating_mul(16)
+        .clamp(1, 512 * 1024)
+        * 2;
+    for src in pixels[..bytes].chunks(band) {
         stop.check()
             .map_err(|r| whereat::at!(BitmapError::from(r)))?;
-        for i in start..start.saturating_add(band).min(samples) {
-            let off = i * 2;
-            let val = u16::from_ne_bytes([pixels[off], pixels[off + 1]]);
-            out.extend_from_slice(&val.to_be_bytes());
+        #[cfg(target_endian = "big")]
+        out.extend_from_slice(src);
+        #[cfg(target_endian = "little")]
+        {
+            let start = out.len();
+            out.resize(start + src.len(), 0);
+            crate::swizzle::copy_be16(src, &mut out[start..]);
         }
     }
     Ok(())

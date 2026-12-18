@@ -307,6 +307,10 @@ impl QoiEncoder {
 
     fn encode_inner(self, pixels: PixelView<'_>) -> Result<EncodeOutput, At<zencodec::CodecError>> {
         super::validate_carrier_free_encode_color(pixels.format(), self.policy, &QOI_ENCODE_CAPS)?;
+        if pixels.format() == &PixelFormat::RGB8_SRGB {
+            // RGB8 has no alpha or high bits to compact, and QOI requires RGB.
+            return self.encode_native_pixels(pixels);
+        }
         // Bit-exact load-bearing narrowing (dead alpha / chroma-free /
         // replicated-low-bits) before format mapping — see
         // `super::reduce_for_raw_encode`. QOI has no grayscale layout, so

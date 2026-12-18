@@ -321,41 +321,22 @@ pub(crate) fn decode_integer_transform(
 ) -> crate::Result<Vec<u8>> {
     let w = header.width as usize;
     let depth = header.depth as usize;
-    let is_16bit = header.maxval > 255;
-
-    if !is_16bit {
-        // Scale from maxval to 255
-        let scale = 255.0 / header.maxval as f32;
-        let mut out = alloc_util::vec_with_capacity(alloc_pref, true, expected_src)?;
-        let stop_interval = w.saturating_mul(depth).saturating_mul(16).max(1);
-        for (i, &b) in pixel_data[..expected_src].iter().enumerate() {
-            if i % stop_interval == 0 {
-                stop.check()
-                    .map_err(|r| whereat::at!(BitmapError::from(r)))?;
-            }
-            out.push((b as f32 * scale + 0.5) as u8);
-        }
-        Ok(out)
-    } else {
-        // Deep integer PNM has a full-range native-endian U16 output for
-        // every channel, including alpha. PNM stores its samples big-endian.
-        let mut out = alloc_util::vec_with_capacity(alloc_pref, true, expected_src)?;
-        let stop_interval = w.saturating_mul(depth).saturating_mul(16).max(1);
-        for (i, pair) in pixel_data[..expected_src]
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .enumerate()
-        {
-            if i % stop_interval == 0 {
-                stop.check()
-                    .map_err(|r| whereat::at!(BitmapError::from(r)))?;
-            }
-            let value = u16::from_be_bytes(*pair) as u32;
-            out.extend_from_slice(&normalize_u16(value, header.maxval).to_ne_bytes());
-        }
-        Ok(out)
+    let sample_bytes = if header.maxval > 255 { 2 } else { 1 };
+    let band = w
+        .saturating_mul(depth)
+        .saturating_mul(16)
+        .clamp(1, 512 * 1024)
+        * sample_bytes;
+    let mut out = alloc_util::alloc_zeroed(alloc_pref, true, expected_src)?;
+    for (src, dst) in pixel_data[..expected_src]
+        .chunks(band)
+        .zip(out.chunks_mut(band))
+    {
+        stop.check()
+            .map_err(|r| whereat::at!(BitmapError::from(r)))?;
+        decode_integer_row_into(src, header.maxval, dst);
     }
+    Ok(out)
 }
 
 /// Decode PFM float pixel data.
@@ -652,9 +633,10 @@ pub(crate) fn decode_p4_row_into(src_row: &[u8], w: usize, dst: &mut [u8]) {
 }
 
 /// Decode one binary integer PNM row (maxval != 255 or 16-bit) directly into `dst`.
-#[cfg(feature = "zencodec")]
 pub(crate) fn decode_integer_row_into(src_row: &[u8], maxval: u32, dst: &mut [u8]) {
-    if maxval <= 255 {
+    if maxval == 65535 {
+        crate::swizzle::copy_be16(src_row, dst);
+    } else if maxval <= 255 {
         let scale = 255.0 / maxval as f32;
         for (d, &b) in dst.iter_mut().zip(src_row.iter()) {
             *d = (b as f32 * scale + 0.5) as u8;
