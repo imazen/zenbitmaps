@@ -684,9 +684,9 @@ impl zencodec::decode::Decode for FarbfeldDecoder<'_> {
         let decoded =
             crate::farbfeld::decode_with_alloc_pref(&self.data, limits, self.alloc_pref, stop)
                 .map_err(zencodec::CodecError::of)?;
+        let info = farbfeld_info(decoded.width, decoded.height);
         let output =
-            decode_output_from_internal(&decoded, farbfeld_info(decoded.width, decoded.height))
-                .map_err(zencodec::CodecError::of)?;
+            decode_output_from_internal(decoded, info).map_err(zencodec::CodecError::of)?;
         super::negotiate_bitmap_output(output, &self.preferred, limits, stop)
     }
 }

@@ -12,7 +12,9 @@ use enough::Stop;
 use zencodec::decode::{DecodeCapabilities, DecodeOutput, OutputInfo};
 use zencodec::encode::{EncodeCapabilities, EncodeOutput};
 use zencodec::{ImageFormat, ImageInfo, Metadata, ResourceLimits};
-use zenpixels::{ChannelOrder, ColorSpace, PixelBuf, PixelFormat, PixelView, SampleType};
+#[cfg(test)]
+use zenpixels::ColorSpace;
+use zenpixels::{ChannelOrder, PixelBuf, PixelFormat, PixelView, SampleType};
 
 use crate::error::BitmapError;
 use crate::limits::Limits;
@@ -264,133 +266,29 @@ fn buffer_err_to_bitmap(e: whereat::At<zenpixels::BufferError>) -> whereat::At<B
     }
 }
 
-pub(crate) fn layout_to_pixel_buffer(
-    decoded: &crate::decode::DecodeOutput<'_>,
-) -> crate::Result<PixelBuf> {
+fn layout_to_pixel_buffer(decoded: crate::decode::DecodeOutput<'_>) -> crate::Result<PixelBuf> {
     use crate::PixelLayout;
-    use rgb::AsPixels as _;
 
-    let w = decoded.width as usize;
-    let h = decoded.height as usize;
-    let bytes = decoded.pixels();
-
-    match decoded.layout {
-        PixelLayout::Gray8 => {
-            let pixels: &[rgb::Gray<u8>] = bytes.as_pixels();
-            PixelBuf::from_imgvec(
-                imgref::ImgVec::new(pixels.to_vec(), w, h),
-                ColorSpace::GRAY_SRGB,
-            )
-            .map_err(buffer_err_to_bitmap)
-        }
-        PixelLayout::Gray16 => {
-            let pixels: Vec<rgb::Gray<u16>> = bytes
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|c| rgb::Gray::new(u16::from_ne_bytes([c[0], c[1]])))
-                .collect();
-            PixelBuf::from_imgvec(imgref::ImgVec::new(pixels, w, h), ColorSpace::GRAY_SRGB)
-                .map_err(buffer_err_to_bitmap)
-        }
-        PixelLayout::Rgb8 => {
-            let pixels: &[rgb::Rgb<u8>] = bytes.as_pixels();
-            PixelBuf::from_imgvec(imgref::ImgVec::new(pixels.to_vec(), w, h), ColorSpace::SRGB)
-                .map_err(buffer_err_to_bitmap)
-        }
-        PixelLayout::Rgba8 => {
-            let pixels: &[rgb::Rgba<u8>] = bytes.as_pixels();
-            PixelBuf::from_imgvec(
-                imgref::ImgVec::new(pixels.to_vec(), w, h),
-                ColorSpace::SRGB_ALPHA,
-            )
-            .map_err(buffer_err_to_bitmap)
-        }
-        PixelLayout::GrayF32 => {
-            let pixels: Vec<rgb::Gray<f32>> = bytes
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|c| rgb::Gray::new(f32::from_ne_bytes([c[0], c[1], c[2], c[3]])))
-                .collect();
-            PixelBuf::from_imgvec(imgref::ImgVec::new(pixels, w, h), ColorSpace::GRAY_LINEAR)
-                .map_err(buffer_err_to_bitmap)
-        }
-        PixelLayout::RgbF32 => PixelBuf::from_bytes(
-            bytes.to_vec(),
-            decoded.width,
-            decoded.height,
-            PixelFormat::RGBF32_LINEAR,
-        )
-        .map_err(buffer_err_to_bitmap),
+    let (width, height, layout) = (decoded.width, decoded.height, decoded.layout);
+    let pixels = match layout {
         PixelLayout::Bgr8 => {
-            // BGR → convert to RGB
-            let pixels: Vec<rgb::Rgb<u8>> = bytes
-                .as_chunks::<3>()
-                .0
-                .iter()
-                .map(|c| rgb::Rgb {
-                    r: c[2],
-                    g: c[1],
-                    b: c[0],
-                })
-                .collect();
-            PixelBuf::from_imgvec(imgref::ImgVec::new(pixels, w, h), ColorSpace::SRGB)
-                .map_err(buffer_err_to_bitmap)
+            let mut pixels = decoded.into_pixel_bytes();
+            for pixel in pixels.as_chunks_mut::<3>().0 {
+                pixel.swap(0, 2);
+            }
+            pixels
         }
-        PixelLayout::Bgra8 => {
-            let pixels: &[rgb::alt::BGRA<u8>] = bytes.as_pixels();
-            PixelBuf::from_imgvec(
-                imgref::ImgVec::new(pixels.to_vec(), w, h),
-                ColorSpace::SRGB_ALPHA,
-            )
-            .map_err(buffer_err_to_bitmap)
-        }
-        PixelLayout::Bgrx8 => {
-            // BGRX → convert to RGB (strip padding byte, swizzle BGR→RGB)
-            let pixels: Vec<rgb::Rgb<u8>> = bytes
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|c| rgb::Rgb {
-                    r: c[2],
-                    g: c[1],
-                    b: c[0],
-                })
-                .collect();
-            PixelBuf::from_imgvec(imgref::ImgVec::new(pixels, w, h), ColorSpace::SRGB)
-                .map_err(buffer_err_to_bitmap)
-        }
-        PixelLayout::Rgb16 => {
-            let pixels: Vec<rgb::Rgb<u16>> = bytes
-                .as_chunks::<6>()
-                .0
-                .iter()
-                .map(|c| rgb::Rgb {
-                    r: u16::from_ne_bytes([c[0], c[1]]),
-                    g: u16::from_ne_bytes([c[2], c[3]]),
-                    b: u16::from_ne_bytes([c[4], c[5]]),
-                })
-                .collect();
-            PixelBuf::from_imgvec(imgref::ImgVec::new(pixels, w, h), ColorSpace::SRGB)
-                .map_err(buffer_err_to_bitmap)
-        }
-        PixelLayout::Rgba16 => {
-            let pixels: Vec<rgb::Rgba<u16>> = bytes
-                .as_chunks::<8>()
-                .0
-                .iter()
-                .map(|c| rgb::Rgba {
-                    r: u16::from_ne_bytes([c[0], c[1]]),
-                    g: u16::from_ne_bytes([c[2], c[3]]),
-                    b: u16::from_ne_bytes([c[4], c[5]]),
-                    a: u16::from_ne_bytes([c[6], c[7]]),
-                })
-                .collect();
-            PixelBuf::from_imgvec(imgref::ImgVec::new(pixels, w, h), ColorSpace::SRGB_ALPHA)
-                .map_err(buffer_err_to_bitmap)
-        }
-    }
+        PixelLayout::Bgrx8 => decoded
+            .pixels()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .flat_map(|&[b, g, r, _]| [r, g, b])
+            .collect(),
+        _ => decoded.into_pixel_bytes(),
+    };
+    PixelBuf::from_bytes(pixels, width, height, layout_to_pixel_format(layout))
+        .map_err(buffer_err_to_bitmap)
 }
 
 /// Run an inventory walk the way the decode path treats the input under this job's settings.
@@ -494,7 +392,7 @@ pub(crate) fn job_inventory(
 
 #[cfg(any(feature = "bmp", feature = "qoi"))]
 pub(crate) fn decode_output_with_info_and_descriptor(
-    decoded: &crate::decode::DecodeOutput<'_>,
+    decoded: crate::decode::DecodeOutput<'_>,
     info: ImageInfo,
     descriptor: PixelFormat,
 ) -> crate::Result<DecodeOutput> {
@@ -505,7 +403,7 @@ pub(crate) fn decode_output_with_info_and_descriptor(
 }
 
 pub(crate) fn decode_output_from_internal(
-    decoded: &crate::decode::DecodeOutput<'_>,
+    decoded: crate::decode::DecodeOutput<'_>,
     info: ImageInfo,
 ) -> crate::Result<DecodeOutput> {
     let format = info.format;

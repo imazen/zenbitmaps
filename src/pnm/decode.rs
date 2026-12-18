@@ -371,70 +371,30 @@ pub(crate) fn decode_pfm(
     let w = header.width as usize;
     let h = header.height as usize;
     let depth = header.depth as usize;
-    let num_floats = w
-        .checked_mul(h)
-        .and_then(|wh| wh.checked_mul(depth))
-        .ok_or_else(|| {
-            whereat::at!(BitmapError::DimensionsTooLarge {
-                width: header.width,
-                height: header.height,
-            })
-        })?;
-    let expected_bytes = num_floats.checked_mul(4).ok_or_else(|| {
+    let too_large = || {
         whereat::at!(BitmapError::DimensionsTooLarge {
             width: header.width,
             height: header.height,
         })
-    })?;
-
-    if pixel_data.len() < expected_bytes {
-        return Err(whereat::at!(BitmapError::UnexpectedEof));
-    }
-
-    let is_little_endian = header.pfm_scale < 0.0;
-    let scale = header.pfm_scale.abs();
-
-    let mut out = alloc_util::vec_with_capacity(alloc_pref, true, expected_bytes)?;
-    let row_floats = w.checked_mul(depth).ok_or_else(|| {
-        whereat::at!(BitmapError::DimensionsTooLarge {
-            width: header.width,
-            height: header.height,
-        })
-    })?;
-    let row_bytes = row_floats.checked_mul(4).ok_or_else(|| {
-        whereat::at!(BitmapError::DimensionsTooLarge {
-            width: header.width,
-            height: header.height,
-        })
-    })?;
+    };
+    let row_bytes = w.checked_mul(depth * 4).ok_or_else(too_large)?;
+    let expected_bytes = row_bytes.checked_mul(h).ok_or_else(too_large)?;
+    let pixel_data = pixel_data
+        .get(..expected_bytes)
+        .ok_or_else(|| whereat::at!(BitmapError::UnexpectedEof))?;
+    let mut out = alloc_util::alloc_zeroed(alloc_pref, true, expected_bytes)?;
 
     // PFM stores rows bottom-to-top
-    for row in (0..h).rev() {
+    for ((row, src), dst) in (0..h)
+        .rev()
+        .zip(pixel_data.rchunks_exact(row_bytes))
+        .zip(out.chunks_exact_mut(row_bytes))
+    {
         if row % 16 == 0 {
             stop.check()
                 .map_err(|r| whereat::at!(BitmapError::from(r)))?;
         }
-        let row_start = row * row_bytes;
-        for i in 0..row_floats {
-            let offset = row_start + i * 4;
-            let raw = if is_little_endian {
-                f32::from_le_bytes([
-                    pixel_data[offset],
-                    pixel_data[offset + 1],
-                    pixel_data[offset + 2],
-                    pixel_data[offset + 3],
-                ])
-            } else {
-                f32::from_be_bytes([
-                    pixel_data[offset],
-                    pixel_data[offset + 1],
-                    pixel_data[offset + 2],
-                    pixel_data[offset + 3],
-                ])
-            };
-            let val = raw * scale;
-            out.extend_from_slice(&val.to_ne_bytes());
-        }
+        decode_pfm_row_into(src, header.pfm_scale, dst);
     }
 
     Ok(out)
@@ -713,21 +673,18 @@ pub(crate) fn decode_integer_row_into(src_row: &[u8], maxval: u32, dst: &mut [u8
 }
 
 /// Decode a packed PFM row into native-endian F32 samples.
-#[cfg(feature = "zencodec")]
 pub(crate) fn decode_pfm_row_into(src_row: &[u8], pfm_scale: f32, dst: &mut [u8]) {
-    let read = if pfm_scale < 0.0 {
-        f32::from_le_bytes
-    } else {
-        f32::from_be_bytes
-    };
     let scale = pfm_scale.abs();
-    for (src, dst) in src_row
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .zip(dst.as_chunks_mut::<4>().0)
-    {
-        *dst = (read(*src) * scale).to_ne_bytes();
+    let src = src_row.as_chunks::<4>().0;
+    let dst = dst.as_chunks_mut::<4>().0;
+    if pfm_scale.is_sign_negative() == cfg!(target_endian = "little") {
+        for (src, dst) in src.iter().zip(dst) {
+            *dst = (f32::from_ne_bytes(*src) * scale).to_ne_bytes();
+        }
+    } else {
+        for (src, dst) in src.iter().zip(dst) {
+            *dst = (f32::from_bits(u32::from_ne_bytes(*src).swap_bytes()) * scale).to_ne_bytes();
+        }
     }
 }
 

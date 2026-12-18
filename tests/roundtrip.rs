@@ -769,6 +769,37 @@ fn pfm_big_endian_scale_applies_magnitude() {
 }
 
 #[test]
+fn pfm_odd_rows_decode_exactly_in_both_byte_orders() {
+    let upper = [
+        0.0_f32,
+        -0.0,
+        -1.0,
+        3.5,
+        9.0,
+        -11.5,
+        f32::MIN_POSITIVE,
+        4.0,
+        0.5,
+    ];
+    let lower = [0.0_f32, 2.0, 1.0, -3.5, 0.25, -5.0, 1.25, f32::MAX, -0.5];
+    let expected: Vec<u8> = upper
+        .into_iter()
+        .chain(lower)
+        .flat_map(|sample| (sample * 0.75).to_ne_bytes())
+        .collect();
+    for (scale, file_bytes) in [
+        ("-0.75", f32::to_le_bytes as fn(f32) -> [u8; 4]),
+        ("0.75", f32::to_be_bytes),
+    ] {
+        let mut input = format!("Pf\n9 2\n{scale}\n").into_bytes();
+        input.extend(lower.into_iter().chain(upper).flat_map(file_bytes));
+        input.extend(b"trailing");
+        let decoded = decode(&input, Unstoppable).unwrap();
+        assert_eq!(decoded.pixels(), expected);
+    }
+}
+
+#[test]
 fn pfm_truncated_pixel_data_errors() {
     // Declares 2×2 grayscale (4 floats = 16 bytes) but supplies 4 — must error,
     // not panic or read past the buffer.

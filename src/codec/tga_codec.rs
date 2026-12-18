@@ -952,7 +952,7 @@ impl zencodec::decode::Decode for TgaDecoder<'_> {
             .map_err(zencodec::CodecError::of)?;
         let header =
             crate::tga::decode::parse_header(&self.data).map_err(zencodec::CodecError::of)?;
-        let output = decode_output_from_internal(&decoded, tga_image_info(&header))
+        let output = decode_output_from_internal(decoded, tga_image_info(&header))
             .map_err(zencodec::CodecError::of)?;
         super::negotiate_bitmap_output(output, &self.preferred, limits, stop)
     }

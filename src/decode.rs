@@ -23,6 +23,11 @@ impl<'a> DecodeOutput<'a> {
         &self.pixels
     }
 
+    #[cfg(feature = "zencodec")]
+    pub(crate) fn into_pixel_bytes(self) -> Vec<u8> {
+        self.pixels.into_owned()
+    }
+
     /// Take ownership of the pixel data (copies if borrowed).
     pub fn into_owned(self) -> DecodeOutput<'static> {
         DecodeOutput {

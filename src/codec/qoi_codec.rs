@@ -1287,7 +1287,7 @@ impl zencodec::decode::Decode for QoiDecoder<'_> {
         .map_err(zencodec::CodecError::of)?;
         let info = qoi_image_info(&hdr);
         let descriptor = qoi_descriptor(hdr.has_alpha, hdr.is_linear);
-        let output = decode_output_with_info_and_descriptor(&decoded, info, descriptor)
+        let output = decode_output_with_info_and_descriptor(decoded, info, descriptor)
             .map_err(zencodec::CodecError::of)?;
         super::negotiate_bitmap_output(output, &self.preferred, limits, stop)
     }

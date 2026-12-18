@@ -62,7 +62,7 @@ impl RowFile {
         pixels: &[u8],
         width: u32,
         rows: u32,
-        #[cfg(feature = "hdr")] rgbe_scratch: &mut Vec<[u8; 4]>,
+        #[cfg(feature = "hdr")] rgbe_scratch: &mut crate::hdr::encode::EncodeScratch,
         out: &mut Vec<u8>,
         stop: &dyn Stop,
     ) -> crate::Result<()> {
@@ -97,7 +97,7 @@ pub(crate) struct RowStream {
     /// Encoded bytes not yet handed out.
     out: OutputBuffer,
     #[cfg(feature = "hdr")]
-    rgbe_scratch: Vec<[u8; 4]>,
+    rgbe_scratch: crate::hdr::encode::EncodeScratch,
     limits: Option<Limits>,
 }
 
@@ -123,8 +123,10 @@ impl RowStream {
         *out.vec_mut() = file.header(width, height, stop).map_err(CodecError::of)?;
         #[cfg(feature = "hdr")]
         let rgbe_scratch = match file {
-            RowFile::Hdr(_) => alloc::vec![[0u8; 4]; width as usize],
-            _ => Vec::new(),
+            RowFile::Hdr(samples) => {
+                crate::hdr::encode::EncodeScratch::new(width as usize, height as usize, samples)
+            }
+            _ => crate::hdr::encode::EncodeScratch::default(),
         };
         Ok(Self {
             file,

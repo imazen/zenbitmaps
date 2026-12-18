@@ -1,6 +1,6 @@
 //! Radiance HDR (.hdr / RGBE) encoder.
 
-use alloc::vec::Vec;
+use alloc::{boxed::Box, vec::Vec};
 use enough::Stop;
 use whereat::at;
 
@@ -73,78 +73,116 @@ pub(crate) fn encode_hdr(
 
     stop.check().map_err(|r| at!(BitmapError::from(r)))?;
 
-    let mut rgbe_scanline = alloc::vec![[0u8; 4]; w];
-    write_hdr_rows_with_scratch(pixels, w, h, samples, &mut rgbe_scanline, &mut out, stop)?;
+    let mut scratch = EncodeScratch::new(w, h, samples);
+    write_hdr_rows_with_scratch(pixels, w, h, samples, &mut scratch, &mut out, stop)?;
     Ok(out)
 }
 
-/// The RGBE scanlines of `pixels` (`h` packed rows of `w` pixels), appended
-/// to `out`, reusing `rgbe_scanline` (`len >= w`) across strips.
+#[derive(Default)]
+pub(crate) struct EncodeScratch {
+    scanline: Vec<u8>,
+    rgb8: Option<Box<[u32; 256]>>,
+}
+
+impl EncodeScratch {
+    pub(crate) fn new(width: usize, height: usize, samples: HdrSamples) -> Self {
+        // For small images direct conversion takes less time than building a table.
+        let rgb8 = if width.saturating_mul(height) >= 128 {
+            match samples {
+                HdrSamples::LinearF32 => None,
+                HdrSamples::LinearU8 => Some(rgb8_table(|v| f32::from(v) / 255.0)),
+                #[cfg(feature = "zencodec")]
+                HdrSamples::SrgbU8 => Some(rgb8_table(linear_srgb::default::srgb_u8_to_linear)),
+            }
+        } else {
+            None
+        };
+        Self {
+            scanline: alloc::vec![0; width * 4],
+            rgb8,
+        }
+    }
+}
+
+/// RGBE exponents for nonzero linearized byte samples span 117 through 129.
+/// Truncating to a fixed-point value at the largest scale, 2^19, preserves
+/// the mantissa for every smaller scale after an integer right shift.
+const MIN_RGB8_EXPONENT: u32 = 117;
+const RGB8_FRACTION_BITS: u32 = 136 - MIN_RGB8_EXPONENT;
+const RGB8_VALUE_BITS: u32 = RGB8_FRACTION_BITS + 1;
+
+fn rgb8_table(linearize: impl Fn(u8) -> f32) -> Box<[u32; 256]> {
+    let mut table = Box::new([0; 256]);
+    for code in 1..=u8::MAX {
+        let value = (linearize(code) * ((1u32 << RGB8_FRACTION_BITS) as f32)) as u32;
+        let exponent = MIN_RGB8_EXPONENT + value.ilog2() - 7;
+        table[code as usize] = (exponent << RGB8_VALUE_BITS) | value;
+    }
+    table
+}
+
+fn rgb8_to_rgbe(pixel: [u8; 3], table: &[u32; 256]) -> [u8; 4] {
+    let [r, g, b] = pixel.map(|code| table[code as usize]);
+    let exponent = r.max(g).max(b) >> RGB8_VALUE_BITS;
+    // The shift is at most 12 for a nonblack pixel, so the packed exponent
+    // stays above the low eight bits. Black has zero mantissas for any shift.
+    let shift = exponent.wrapping_sub(MIN_RGB8_EXPONENT);
+    let [r, g, b] = [r, g, b].map(|v| v.wrapping_shr(shift) as u8);
+    [r, g, b, exponent as u8]
+}
+
+/// Append rows to `out`, reusing the scanline and conversion table across strips.
 fn write_hdr_rows_with_scratch(
     pixels: &[u8],
     w: usize,
     h: usize,
     samples: HdrSamples,
-    rgbe_scanline: &mut Vec<[u8; 4]>,
+    scratch: &mut EncodeScratch,
     out: &mut Vec<u8>,
     stop: &dyn Stop,
 ) -> crate::Result<()> {
-    if rgbe_scanline.len() < w {
-        rgbe_scanline.resize(w, [0u8; 4]);
-    }
-    let rgbe_scanline = &mut rgbe_scanline[..w];
-
+    let use_rle = (8..=0x7FFF).contains(&w);
+    let rgbe_scanline = &mut scratch.scanline;
+    let mut previous_encoded = 0..0;
     for row in 0..h {
         if row % 16 == 0 {
             stop.check().map_err(|r| at!(BitmapError::from(r)))?;
         }
 
-        // Convert this row's pixels to RGBE
-        match samples {
-            HdrSamples::LinearF32 => {
-                let row_start = row * w * 12;
-                for (col, rgbe) in rgbe_scanline.iter_mut().enumerate().take(w) {
-                    let base = row_start + col * 12;
-                    let r = f32::from_ne_bytes([
-                        pixels[base],
-                        pixels[base + 1],
-                        pixels[base + 2],
-                        pixels[base + 3],
-                    ]);
-                    let g = f32::from_ne_bytes([
-                        pixels[base + 4],
-                        pixels[base + 5],
-                        pixels[base + 6],
-                        pixels[base + 7],
-                    ]);
-                    let b = f32::from_ne_bytes([
-                        pixels[base + 8],
-                        pixels[base + 9],
-                        pixels[base + 10],
-                        pixels[base + 11],
-                    ]);
-                    *rgbe = f32_to_rgbe(r, g, b);
-                }
+        let stride = w * samples.bytes_per_pixel();
+        let row_start = row * stride;
+        let row = &pixels[row_start..row_start + stride];
+        // Equal source rows have the same RGBE bytes and packet boundaries.
+        if row_start != 0 && row == &pixels[row_start - stride..row_start] {
+            out.extend_from_within(previous_encoded.clone());
+            continue;
+        }
+
+        let output_start = out.len();
+        match (samples, &scratch.rgb8) {
+            (HdrSamples::LinearF32, _) => {
+                float_row_to_rgbe(row.as_chunks::<12>().0, rgbe_scanline, use_rle);
             }
-            _ => {
-                let linearize: fn(u8) -> f32 = match samples {
-                    HdrSamples::LinearU8 => |value| f32::from(value) / 255.0,
-                    #[cfg(feature = "zencodec")]
-                    HdrSamples::SrgbU8 => linear_srgb::default::srgb_u8_to_linear,
-                    HdrSamples::LinearF32 => unreachable!("handled above"),
-                };
-                let row_start = row * w * 3;
-                for (rgbe, &[r, g, b]) in rgbe_scanline
-                    .iter_mut()
-                    .zip(pixels[row_start..row_start + w * 3].as_chunks::<3>().0)
-                {
-                    *rgbe = f32_to_rgbe(linearize(r), linearize(g), linearize(b));
-                }
+            (_, Some(table)) => {
+                rgb8_row_to_rgbe(row.as_chunks::<3>().0, rgbe_scanline, use_rle, table);
+            }
+            (HdrSamples::LinearU8, None) => {
+                row_to_rgbe(row.as_chunks::<3>().0, rgbe_scanline, use_rle, |pixel| {
+                    let [r, g, b] = pixel.map(|v| f32::from(v) / 255.0);
+                    f32_to_rgbe(r, g, b)
+                });
+            }
+            #[cfg(feature = "zencodec")]
+            (HdrSamples::SrgbU8, None) => {
+                row_to_rgbe(row.as_chunks::<3>().0, rgbe_scanline, use_rle, |pixel| {
+                    let [r, g, b] = pixel.map(linear_srgb::default::srgb_u8_to_linear);
+                    f32_to_rgbe(r, g, b)
+                });
             }
         }
 
         // Write new-style RLE if width is in the valid range
-        if (8..=0x7FFF).contains(&w) {
+        if use_rle {
             // Marker: [2, 2, width_hi, width_lo]
             out.push(2);
             out.push(2);
@@ -152,22 +190,54 @@ fn write_hdr_rows_with_scratch(
             out.push((w & 0xFF) as u8);
 
             // Encode each channel separately
-            for ch in 0..4 {
-                rle_encode_channel(rgbe_scanline, ch, out);
+            for channel in rgbe_scanline.chunks_exact(w) {
+                rle_encode_channel(channel, out);
             }
         } else {
             // Flat RGBE (width < 8 or > 32767)
-            for px in rgbe_scanline.iter() {
-                out.extend_from_slice(px);
-            }
+            out.extend_from_slice(rgbe_scanline);
         }
+        previous_encoded = output_start..out.len();
     }
 
     Ok(())
 }
 
+#[cfg_attr(feature = "simd", archmage::attune(dispatch))]
+fn rgb8_row_to_rgbe(pixels: &[[u8; 3]], dst: &mut [u8], planar: bool, table: &[u32; 256]) {
+    row_to_rgbe(pixels, dst, planar, |pixel| rgb8_to_rgbe(pixel, table));
+}
+
+#[cfg_attr(feature = "simd", archmage::attune(dispatch))]
+fn float_row_to_rgbe(pixels: &[[u8; 12]], dst: &mut [u8], planar: bool) {
+    row_to_rgbe(pixels, dst, planar, |pixel| {
+        let [r, g, b] = bytemuck::cast::<_, [f32; 3]>(pixel);
+        f32_to_rgbe(r, g, b)
+    });
+}
+
+fn row_to_rgbe<P: Copy>(
+    pixels: &[P],
+    dst: &mut [u8],
+    planar: bool,
+    convert: impl Fn(P) -> [u8; 4],
+) {
+    if planar {
+        let (r, rest) = dst.split_at_mut(pixels.len());
+        let (g, rest) = rest.split_at_mut(pixels.len());
+        let (b, e) = rest.split_at_mut(pixels.len());
+        for (((r, g), (b, e)), &pixel) in r.iter_mut().zip(g).zip(b.iter_mut().zip(e)).zip(pixels) {
+            [*r, *g, *b, *e] = convert(pixel);
+        }
+    } else {
+        for (rgbe, &pixel) in dst.as_chunks_mut::<4>().0.iter_mut().zip(pixels) {
+            *rgbe = convert(pixel);
+        }
+    }
+}
+
 /// Append `rows` packed rows of `pixels` (`width` wide) to `out` without a
-/// header, reusing `rgbe_scanline` across strips so steady-state streaming
+/// header, reusing scratch across strips so steady-state streaming
 /// makes zero heap allocations.
 #[cfg(feature = "zencodec")]
 pub(crate) fn append_rows_with_scratch(
@@ -175,7 +245,7 @@ pub(crate) fn append_rows_with_scratch(
     width: u32,
     rows: u32,
     samples: HdrSamples,
-    rgbe_scanline: &mut Vec<[u8; 4]>,
+    scratch: &mut EncodeScratch,
     out: &mut Vec<u8>,
     stop: &dyn Stop,
 ) -> crate::Result<()> {
@@ -195,7 +265,7 @@ pub(crate) fn append_rows_with_scratch(
             actual: pixels.len(),
         }));
     }
-    write_hdr_rows_with_scratch(pixels, w, h, samples, rgbe_scanline, out, stop)
+    write_hdr_rows_with_scratch(pixels, w, h, samples, scratch, out, stop)
 }
 
 /// Convert 3×f32 linear RGB to RGBE (4 bytes).
@@ -241,59 +311,65 @@ fn f32_to_rgbe(r: f32, g: f32, b: f32) -> [u8; 4] {
 /// RLE-encode one channel of a scanline and append to `out`.
 ///
 /// Uses the new-style Radiance RLE:
-/// - Runs of identical values: [128 + count, value] (count in 1..=128)
-/// - Literal sequences: [count, val1, val2, ...] (count in 1..=128)
-fn rle_encode_channel(scanline: &[[u8; 4]], ch: usize, out: &mut Vec<u8>) {
-    let w = scanline.len();
-    let mut col = 0;
-
-    while col < w {
-        // Look for a run of identical values
-        let val = scanline[col][ch];
-        let mut run_len = 1;
-        while col + run_len < w && scanline[col + run_len][ch] == val && run_len < 127 {
-            run_len += 1;
-        }
-
-        if run_len >= 3 {
-            // Emit as a run
-            out.push(128 + run_len as u8);
-            out.push(val);
-            col += run_len;
+/// - Runs of identical values: [128 + count, value] (count in 3..=127)
+/// - Literal sequences: [count, val1, val2, ...] (count in 1..=127)
+fn rle_encode_channel(mut channel: &[u8], out: &mut Vec<u8>) {
+    while let Some(&value) = channel.first() {
+        let limit = channel.len().min(127);
+        let encoded = if channel
+            .first_chunk::<3>()
+            .is_some_and(|&[a, b, c]| (a == b) & (b == c))
+        {
+            let run_len = 3 + equal_prefix(&channel[3..limit], value);
+            out.extend_from_slice(&[128 + run_len as u8, value]);
+            run_len
         } else {
-            // Emit as literals. Scan forward to find where the next run starts.
-            let lit_start = col;
-            col += run_len;
+            let probe_end = channel.len().min(limit + 2);
+            let literal_len = first_run(&channel[1..probe_end]).map_or(limit, |offset| 1 + offset);
+            out.push(literal_len as u8);
+            out.extend_from_slice(&channel[..literal_len]);
+            literal_len
+        };
+        channel = &channel[encoded..];
+    }
+}
 
-            while col < w {
-                // Check if a run of 3+ starts here
-                let v = scanline[col][ch];
-                let mut ahead = 1;
-                while col + ahead < w && scanline[col + ahead][ch] == v && ahead < 3 {
-                    ahead += 1;
-                }
-                if ahead >= 3 {
-                    break; // Stop literal, run follows
-                }
-                col += 1;
-                if col - lit_start >= 127 {
-                    break; // Max literal length
-                }
-            }
-
-            let lit_len = col - lit_start;
-            out.push(lit_len as u8);
-            for entry in &scanline[lit_start..col] {
-                out.push(entry[ch]);
-            }
+fn equal_prefix(bytes: &[u8], value: u8) -> usize {
+    let value_word = u64::from_le_bytes([value; 8]);
+    let (words, tail) = bytes.as_chunks::<8>();
+    for (i, &word) in words.iter().enumerate() {
+        let differences = u64::from_le_bytes(word) ^ value_word;
+        if differences != 0 {
+            return i * 8 + differences.trailing_zeros() as usize / 8;
         }
     }
+    words.len() * 8 + tail.iter().take_while(|&&b| b == value).count()
+}
+
+fn first_run(mut bytes: &[u8]) -> Option<usize> {
+    let mut offset = 0;
+    while let Some(block) = bytes.first_chunk::<10>() {
+        let words =
+            [0, 1, 2].map(|start| u64::from_le_bytes(*block[start..].first_chunk::<8>().unwrap()));
+        let different = (words[0] ^ words[1]) | (words[1] ^ words[2]);
+        // Set each lane's high bit when any bit in that byte differs.
+        const LOW: u64 = 0x7f7f_7f7f_7f7f_7f7f;
+        let matches = !((different & LOW).wrapping_add(LOW) | different) & !LOW;
+        if matches != 0 {
+            return Some(offset + matches.trailing_zeros() as usize / 8);
+        }
+        bytes = &bytes[8..];
+        offset += 8;
+    }
+    bytes
+        .windows(3)
+        .position(|w| w[0] == w[1] && w[1] == w[2])
+        .map(|i| offset + i)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alloc::vec;
 
     #[test]
     fn f32_to_rgbe_zero() {
@@ -316,22 +392,93 @@ mod tests {
     }
 
     #[test]
+    fn rgb8_table_matches_float_for_every_sample_and_pixel_maximum() {
+        let check = |linearize: fn(u8) -> f32| {
+            let table = rgb8_table(linearize);
+            for max in 0..=255 {
+                for value in 0..=max {
+                    let pixel = [max, value, 0];
+                    let [r, g, b] = pixel.map(linearize);
+                    assert_eq!(rgb8_to_rgbe(pixel, &table), f32_to_rgbe(r, g, b));
+                }
+            }
+        };
+        check(|v| f32::from(v) / 255.0);
+        #[cfg(feature = "zencodec")]
+        check(linear_srgb::default::srgb_u8_to_linear);
+    }
+
+    #[test]
     fn rle_encode_run() {
         // 5 identical values should produce [128+5, val]
-        let scanline: Vec<[u8; 4]> = (0..5).map(|_| [42, 0, 0, 0]).collect();
         let mut out = Vec::new();
-        rle_encode_channel(&scanline, 0, &mut out);
+        rle_encode_channel(&[42; 5], &mut out);
         assert_eq!(out, &[128 + 5, 42]);
     }
 
     #[test]
     fn rle_encode_literals() {
         // 3 distinct values: [3, a, b, c]
-        let scanline: Vec<[u8; 4]> = vec![[10, 0, 0, 0], [20, 0, 0, 0], [30, 0, 0, 0]];
         let mut out = Vec::new();
-        rle_encode_channel(&scanline, 0, &mut out);
+        rle_encode_channel(&[10, 20, 30], &mut out);
         // With only 3 distinct values, they'll be emitted as literals
         assert_eq!(out[0], 3); // literal count
         assert_eq!(&out[1..], &[10, 20, 30]);
+    }
+
+    #[test]
+    fn rle_packet_boundaries_are_exact_at_every_run_offset() {
+        for offset in 0..=257 {
+            let mut channel: Vec<_> = [0, 127, 128, 255]
+                .into_iter()
+                .cycle()
+                .take(offset)
+                .collect();
+            channel.extend([42; 130]);
+            channel.extend([4, 4, 9]);
+
+            let mut expected = Vec::new();
+            for literal in channel[..offset].chunks(127) {
+                expected.push(literal.len() as u8);
+                expected.extend_from_slice(literal);
+            }
+            expected.extend([255, 42, 131, 42, 3, 4, 4, 9]);
+
+            let mut actual = Vec::new();
+            rle_encode_channel(&channel, &mut actual);
+            assert_eq!(actual, expected, "run begins at {offset}");
+        }
+    }
+
+    #[cfg(feature = "zencodec")]
+    #[test]
+    fn repeated_rows_match_individual_row_writes() {
+        use enough::Unstoppable;
+
+        for width in [7u32, 257] {
+            let stride = width as usize * 3;
+            let pixels: Vec<_> = [0, 0, 1, 1, 0, 0]
+                .into_iter()
+                .flat_map(|row| (0..stride).map(move |i| (i + row) as u8))
+                .collect();
+            let samples = HdrSamples::SrgbU8;
+            let full = encode_hdr(&pixels, width, 6, samples, &Unstoppable).unwrap();
+            let mut rows = Vec::new();
+            write_header(&mut rows, width, 6);
+            let mut scratch = EncodeScratch::new(width as usize, 6, samples);
+            for row in pixels.chunks_exact(stride) {
+                append_rows_with_scratch(
+                    row,
+                    width,
+                    1,
+                    samples,
+                    &mut scratch,
+                    &mut rows,
+                    &Unstoppable,
+                )
+                .unwrap();
+            }
+            assert_eq!(full, rows);
+        }
     }
 }

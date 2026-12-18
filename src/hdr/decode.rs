@@ -250,6 +250,7 @@ fn decode_scanline_samples(
         pos += 4;
 
         // Decode 4 channel runs (R, G, B, E)
+        let scanline = scanline_buf[..w * 4].as_chunks_mut::<4>().0;
         for ch in 0..4 {
             let mut col = 0;
             while col < w {
@@ -272,8 +273,8 @@ fn decode_scanline_samples(
                     }
                     let val = data[pos];
                     pos += 1;
-                    for i in 0..count {
-                        scanline_buf[(col + i) * 4 + ch] = val;
+                    for pixel in &mut scanline[col..col + count] {
+                        pixel[ch] = val;
                     }
                     col += count;
                 } else {
@@ -292,8 +293,11 @@ fn decode_scanline_samples(
                     if pos + count > data.len() {
                         return Err(at!(BitmapError::UnexpectedEof));
                     }
-                    for i in 0..count {
-                        scanline_buf[(col + i) * 4 + ch] = data[pos + i];
+                    for (pixel, &val) in scanline[col..col + count]
+                        .iter_mut()
+                        .zip(&data[pos..pos + count])
+                    {
+                        pixel[ch] = val;
                     }
                     pos += count;
                     col += count;
@@ -302,7 +306,7 @@ fn decode_scanline_samples(
         }
 
         // Convert RGBE to f32 and write directly into output
-        rgbe_deinterleaved_to_f32(&scanline_buf[..w * 4], w, row_out);
+        rgbe_scanline_to_f32(&scanline_buf[..w * 4], row_out);
     } else {
         // Uncompressed: read flat RGBE quads
         let needed = w * 4;
@@ -325,17 +329,26 @@ pub(crate) fn worst_scanline_bytes(w: usize) -> usize {
         .max(w.saturating_mul(4))
 }
 
-/// Convert RGBE (4 bytes) to 3×f32 linear RGB.
-///
-/// Uses bit manipulation to compute `2^(e - 136)` without libm or unsafe.
-pub(crate) fn rgbe_to_f32(r: u8, g: u8, b: u8, e: u8) -> (f32, f32, f32) {
-    if e == 0 {
-        return (0.0, 0.0, 0.0);
+// 2^(e - 136) for each nonzero exponent. Exponents 1 through 9
+// are subnormal, with bit weights starting at 2^-149.
+static RGBE_SCALE: [f32; 256] = {
+    let mut scales = [0.0; 256];
+    let mut e = 1;
+    while e < scales.len() {
+        let bits = if e < 10 {
+            1 << (e + 13)
+        } else {
+            ((e as u32) - 9) << 23
+        };
+        scales[e] = f32::from_bits(bits);
+        e += 1;
     }
-    // ldexp(1.0, e - 128 - 8) = 2^(e - 136)
-    // Construct the float via bit manipulation of the IEEE 754 exponent field.
-    let exp_bits = ((e as u32).wrapping_add(127).wrapping_sub(136)) << 23;
-    let scale = f32::from_bits(exp_bits);
+    scales
+};
+
+/// Convert RGBE (4 bytes) to 3×f32 linear RGB.
+pub(crate) fn rgbe_to_f32(r: u8, g: u8, b: u8, e: u8) -> (f32, f32, f32) {
+    let scale = RGBE_SCALE[e as usize];
     (
         (r as f32 + 0.5) * scale,
         (g as f32 + 0.5) * scale,
@@ -353,38 +366,14 @@ pub(crate) fn rgbe_scanline_to_f32(rgbe: &[u8], out: &mut [u8]) {
     let pixel_count = rgbe.len() / 4;
     debug_assert_eq!(out.len(), pixel_count * 12);
 
-    let mut out_pos = 0;
-    for px in rgbe.as_chunks::<4>().0.iter() {
-        let (rf, gf, bf) = rgbe_to_f32(px[0], px[1], px[2], px[3]);
-        out[out_pos..out_pos + 4].copy_from_slice(&rf.to_ne_bytes());
-        out[out_pos + 4..out_pos + 8].copy_from_slice(&gf.to_ne_bytes());
-        out[out_pos + 8..out_pos + 12].copy_from_slice(&bf.to_ne_bytes());
-        out_pos += 12;
-    }
-}
-
-/// Batch convert deinterleaved RGBE channels to f32 RGB.
-///
-/// `scanline_buf` is channel-interleaved [R0,G0,B0,E0, R1,G1,B1,E1, ...] (4 bytes per pixel).
-/// `out` must be exactly `pixel_count * 12` bytes.
-#[inline]
-pub(crate) fn rgbe_deinterleaved_to_f32(scanline_buf: &[u8], width: usize, out: &mut [u8]) {
-    debug_assert_eq!(scanline_buf.len(), width * 4);
-    debug_assert_eq!(out.len(), width * 12);
-
-    let mut out_pos = 0;
-    for px in 0..width {
-        let base = px * 4;
-        let (rf, gf, bf) = rgbe_to_f32(
-            scanline_buf[base],
-            scanline_buf[base + 1],
-            scanline_buf[base + 2],
-            scanline_buf[base + 3],
-        );
-        out[out_pos..out_pos + 4].copy_from_slice(&rf.to_ne_bytes());
-        out[out_pos + 4..out_pos + 8].copy_from_slice(&gf.to_ne_bytes());
-        out[out_pos + 8..out_pos + 12].copy_from_slice(&bf.to_ne_bytes());
-        out_pos += 12;
+    for (&[r, g, b, e], dst) in rgbe
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(out.as_chunks_mut::<12>().0)
+    {
+        let (r, g, b) = rgbe_to_f32(r, g, b, e);
+        *dst = bytemuck::cast([r, g, b]);
     }
 }
 

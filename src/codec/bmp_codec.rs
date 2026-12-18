@@ -877,7 +877,7 @@ impl zencodec::decode::Decode for BmpDecoder<'_> {
         .map_err(zencodec::CodecError::of)?;
         let info = bmp_header_to_image_info(&header);
         let descriptor = super::decoded_pixel_format(decoded.layout, header.has_alpha);
-        let output = decode_output_with_info_and_descriptor(&decoded, info, descriptor)
+        let output = decode_output_with_info_and_descriptor(decoded, info, descriptor)
             .map_err(zencodec::CodecError::of)?;
         super::negotiate_bitmap_output(output, &self.preferred, limits, stop)
     }

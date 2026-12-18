@@ -970,7 +970,7 @@ impl zencodec::decode::Decode for PnmDecoder<'_> {
         let header = pnm::decode::parse_header(&self.data).map_err(zencodec::CodecError::of)?;
         let decoded = pnm::decode_with_header(&self.data, &header, limits, self.alloc_pref, stop)
             .map_err(zencodec::CodecError::of)?;
-        let output = decode_output_from_internal(&decoded, header_to_image_info(&header))
+        let output = decode_output_from_internal(decoded, header_to_image_info(&header))
             .map_err(zencodec::CodecError::of)?;
         stop.check()
             .map_err(|r| At::<zencodec::CodecError>::from(BitmapError::from(r)))?;

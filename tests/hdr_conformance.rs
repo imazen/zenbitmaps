@@ -92,6 +92,45 @@ fn pixel_f32(data: &[u8], idx: usize) -> (f32, f32, f32) {
 // ══════════════════════════════════════════════════════════════════════
 
 #[test]
+fn every_rgbe_exponent_decodes_exactly() {
+    // Width 257 exercises a full scanline and its vector tail. The first
+    // mantissas also distinguish flat data from the new-style RLE marker.
+    let pixels: Vec<u8> = (0..=255)
+        .chain([9])
+        .flat_map(|e| [0, 127, 255, e])
+        .collect();
+    let expected: Vec<u8> = pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|&[r, g, b, e]| {
+            let scale = if e == 0 {
+                0.0
+            } else {
+                2.0_f64.powi(i32::from(e) - 136)
+            };
+            [r, g, b].map(|v| ((f64::from(v) + 0.5) * scale) as f32)
+        })
+        .flat_map(f32::to_ne_bytes)
+        .collect();
+    let mut rle = vec![2, 2, 1, 1];
+    for channel in 0..4 {
+        for chunk in pixels.as_chunks::<4>().0.chunks(128) {
+            rle.push(chunk.len() as u8);
+            rle.extend(chunk.iter().map(|pixel| pixel[channel]));
+        }
+    }
+    for payload in [&pixels, &rle] {
+        let hdr = build_hdr(257, 1, payload);
+        let output = decode_hdr(&hdr, Unstoppable).unwrap();
+        assert!(
+            output.pixels() == expected,
+            "RGBE differs from exact power-of-two scaling"
+        );
+    }
+}
+
+#[test]
 fn rgbe_precision_unit_values() {
     // Test common values in [0, 1] range
     let cases: &[(f32, f32, f32)] = &[
