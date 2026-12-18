@@ -255,7 +255,8 @@ impl HdrEncoder {
 
         let samples = hdr_samples(pixels.format())?;
         let bytes = super::contiguous_bytes(&pixels)?;
-        let encoded = crate::hdr::encode::encode_hdr(&bytes, w, h, samples, stop)
+        let primaries = crate::hdr::encode::custom_primaries(pixels.format());
+        let encoded = crate::hdr::encode::encode_hdr(&bytes, w, h, samples, primaries, stop)
             .map_err(zencodec::CodecError::of)?;
         Ok(EncodeOutput::new(encoded, ImageFormat::Hdr))
     }
@@ -270,6 +271,21 @@ fn hdr_samples(desc: &PixelFormat) -> Result<HdrSamples, At<zencodec::CodecError
         desc if desc == &PixelFormat::RGBF32_LINEAR => Ok(HdrSamples::LinearF32),
         desc if desc == &crate::PixelLayout::XYZF32_RADIANCE => Ok(HdrSamples::XyzF32),
         desc if desc == &PixelFormat::RGB8_SRGB => Ok(HdrSamples::SrgbU8),
+        desc if desc.layout() == zenpixels::SampleLayout::RGBF32
+            && desc.packing().is_full()
+            && matches!(
+                desc.color(),
+                zenpixels::ColorSpace::RgbCustom {
+                    transfer: zenpixels::Transfer::Linear,
+                    range: zenpixels::SignalRange::Full,
+                    alpha: zenpixels::AlphaMode::None,
+                    diffuse_white: None,
+                    ..
+                }
+            ) =>
+        {
+            Ok(HdrSamples::LinearF32)
+        }
         _ => Err(BitmapError::from(zencodec::UnsupportedOperation::PixelFormat).into()),
     }
 }
@@ -437,7 +453,7 @@ impl HdrDecodeJob {
                 limits: limits.clone(),
                 alloc_pref: self.alloc_pref,
                 width: 0,
-                exposure: 1.0,
+                correction: None,
                 reverse_x: false,
                 scanline: Vec::new(),
             },
@@ -474,12 +490,10 @@ impl<'a> zencodec::decode::DecodeJob<'a> for HdrDecodeJob {
 
     fn output_info(&self, data: &[u8]) -> Result<OutputInfo, Self::Error> {
         let header = crate::hdr::decode::parse_header(data).map_err(zencodec::CodecError::of)?;
-        Ok(OutputInfo::full_decode(
-            header.width,
-            header.height,
-            header.layout().default_format(),
+        Ok(
+            OutputInfo::full_decode(header.width, header.height, header.pixel_format())
+                .with_alpha(false),
         )
-        .with_alpha(false))
     }
 
     #[cfg(feature = "inventory")]
@@ -579,7 +593,7 @@ impl<'a> zencodec::decode::DecodeJob<'a> for HdrDecodeJob {
             HdrStreamSource::Rows {
                 data,
                 pos: header.offset,
-                exposure: header.exposure,
+                correction: header.correction,
                 reverse_x: header.orientation.reverse_x,
                 scanline,
                 row,
@@ -596,7 +610,7 @@ impl<'a> zencodec::decode::DecodeJob<'a> for HdrDecodeJob {
             HdrStreamSource::Frame(bytes)
         };
 
-        let format = header.layout().default_format();
+        let format = header.pixel_format();
         let conversion = super::decode_selection::DecodeRowConversion::new(
             &format,
             preferred,
@@ -643,7 +657,7 @@ fn hdr_info(header: HdrHeader) -> ImageInfo {
         .with_alpha(false)
         .with_bit_depth(32)
         .with_channel_count(3);
-    if header.xyze {
+    if header.xyze || header.primaries.is_some() {
         info
     } else {
         info.with_cicp(zencodec::Cicp::new(1, 8, 0, true))
@@ -657,7 +671,7 @@ struct HdrStrips {
     limits: Option<Limits>,
     alloc_pref: AllocPref,
     width: u32,
-    exposure: f64,
+    correction: Option<[f64; 3]>,
     reverse_x: bool,
     /// New-style RLE scratch, `4 * width` bytes, reused across steps.
     scanline: Vec<u8>,
@@ -705,7 +719,7 @@ impl super::strips::StripFormat for HdrStrips {
         limits::check_output_size(out_bytes, lim)?;
         let body = if header.orientation.streams_top_down() {
             self.width = width;
-            self.exposure = header.exposure;
+            self.correction = header.correction;
             self.reverse_x = header.orientation.reverse_x;
             self.scanline =
                 crate::alloc_util::alloc_zeroed(self.alloc_pref, false, width as usize * 4)?;
@@ -719,7 +733,7 @@ impl super::strips::StripFormat for HdrStrips {
         Ok(Some(super::strips::Geometry {
             width,
             height,
-            format: header.layout().default_format(),
+            format: header.pixel_format(),
             info: hdr_info(header),
             body,
         }))
@@ -747,7 +761,7 @@ impl super::strips::StripFormat for HdrStrips {
                 w,
                 &mut self.scanline,
                 row,
-                self.exposure,
+                self.correction.as_ref(),
             )?;
             if self.reverse_x {
                 row.as_chunks_mut::<12>().0.reverse();
@@ -803,14 +817,10 @@ fn decode_hdr_native(
     let header = crate::hdr::decode::parse_header(data).map_err(zencodec::CodecError::of)?;
     let bytes = crate::hdr::decode_with_header(data, &header, limits, alloc_pref, stop)
         .map_err(zencodec::CodecError::of)?;
-    let pixels = zenpixels::PixelBuf::from_bytes(
-        bytes,
-        header.width,
-        header.height,
-        header.layout().default_format(),
-    )
-    .map_err(super::buffer_err_to_bitmap)
-    .map_err(zencodec::CodecError::of)?;
+    let pixels =
+        zenpixels::PixelBuf::from_bytes(bytes, header.width, header.height, header.pixel_format())
+            .map_err(super::buffer_err_to_bitmap)
+            .map_err(zencodec::CodecError::of)?;
     Ok(DecodeOutput::new(pixels, hdr_info(header)))
 }
 
@@ -836,7 +846,7 @@ enum HdrStreamSource<'a> {
     Rows {
         data: Cow<'a, [u8]>,
         pos: usize,
-        exposure: f64,
+        correction: Option<[f64; 3]>,
         reverse_x: bool,
         scanline: Vec<u8>,
         row: Vec<u8>,
@@ -861,7 +871,7 @@ impl zencodec::decode::StreamingDecode for HdrStreamingDecoder<'_> {
             HdrStreamSource::Rows {
                 data,
                 pos,
-                exposure,
+                correction,
                 reverse_x,
                 scanline,
                 row,
@@ -872,7 +882,7 @@ impl zencodec::decode::StreamingDecode for HdrStreamingDecoder<'_> {
                     self.width as usize,
                     scanline,
                     row,
-                    *exposure,
+                    correction.as_ref(),
                 )
                 .map_err(zencodec::CodecError::of)?;
                 if *reverse_x {

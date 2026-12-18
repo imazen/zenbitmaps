@@ -896,3 +896,100 @@ fn assert_hdr_decoder_paths(file: &[u8], expected: &[u8]) {
     drive_from_slice(&mut *decoder, file, &mut sink, None, 7).unwrap();
     assert_eq!(sink.bytes(), expected);
 }
+
+const CORRECTED_P3: &[u8] = b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\nPRIMARIES=0.68 0.32 0.265 0.69 0.15 0.06 0.3127 0.329\nEXPOSURE=2\nCOLORCORR=2 4 8\nCOLORCORR=1 0.5 2\n\n-Y 1 +X 1\n\x80\x40\x20\x81";
+
+#[test]
+fn rgbe_preserves_custom_primaries_and_reverses_color_correction() {
+    use zenpixels::{AlphaMode, ColorSpace, CustomPrimaries, SignalRange, Transfer};
+    let primaries =
+        CustomPrimaries::new((0.68, 0.32), (0.265, 0.69), (0.15, 0.06), (0.3127, 0.329)).unwrap();
+    let decoded = decode_hdr(CORRECTED_P3, Unstoppable).unwrap();
+    assert_eq!(
+        decoded.pixel_format().color(),
+        &ColorSpace::rgb_custom(
+            primaries,
+            Transfer::Linear,
+            SignalRange::Full,
+            AlphaMode::None,
+            None
+        ),
+    );
+    assert_eq!(decoded.layout, PixelLayout::RgbF32);
+    let expected = [257.0f32 / 1024.0, 129.0 / 1024.0, 65.0 / 8192.0].map(f32::to_ne_bytes);
+    assert_eq!(decoded.pixels(), expected.as_flattened());
+}
+
+#[test]
+fn hdr_rejects_invalid_primaries_and_color_correction() {
+    for header in [
+        "FORMAT=32-bit_rle_rgbe\nPRIMARIES=0.4 0.5\n",
+        "FORMAT=32-bit_rle_rgbe\nPRIMARIES=0.4 0.5 0.4 0.5 0.4 0.5 0.3 0.3\n",
+        "FORMAT=32-bit_rle_rgbe\nCOLORCORR=2 1\n",
+        "FORMAT=32-bit_rle_rgbe\nCOLORCORR=1 -1 1\n",
+        "FORMAT=32-bit_rle_rgbe\nEXPOSURE=1e300\nCOLORCORR=1 1e300 1\n",
+        "FORMAT=32-bit_rle_xyze\nCOLORCORR=1 2 1\n",
+    ] {
+        let file = [
+            format!("#?RADIANCE\n{header}\n-Y 1 +X 1\n").as_bytes(),
+            &[128, 64, 32, 129],
+        ]
+        .concat();
+        assert!(decode_hdr(&file, Unstoppable).is_err());
+    }
+}
+
+#[cfg(feature = "zencodec")]
+#[test]
+fn zencodec_keeps_custom_rgbe_color_through_every_path() {
+    use std::borrow::Cow;
+    use zencodec::decode::{Decode, DecodeJob, DecoderConfig, StreamingDecode};
+    use zencodec::encode::{EncodeDeclaration, EncodeJob, Encoder, EncoderConfig, RowEncoder};
+    use zencodec_io::{CollectSink, drive_from_slice};
+
+    let native = decode_hdr(CORRECTED_P3, Unstoppable).unwrap();
+    let format = native.pixel_format();
+    let job = || HdrDecoderConfig::new().job();
+    assert_eq!(
+        job().output_info(CORRECTED_P3).unwrap().native_format,
+        format
+    );
+    let full = job()
+        .decoder(Cow::Borrowed(CORRECTED_P3), &[])
+        .unwrap()
+        .decode()
+        .unwrap();
+    assert_eq!(full.pixel_format(), &format);
+    assert_eq!(
+        full.pixels().as_contiguous_bytes().unwrap(),
+        native.pixels()
+    );
+    assert!(full.info().source_color.cicp.is_none());
+
+    let mut stream = job()
+        .streaming_decoder(Cow::Borrowed(CORRECTED_P3), &[])
+        .unwrap();
+    let (_, row) = stream.next_batch().unwrap().unwrap();
+    assert_eq!(row.format(), &format);
+    assert_eq!(row.as_contiguous_bytes().unwrap(), native.pixels());
+
+    let mut inc = job().dyn_incremental_decoder(&[]).unwrap();
+    let mut sink = CollectSink::new();
+    let (info, _) = drive_from_slice(&mut *inc, CORRECTED_P3, &mut sink, None, 7).unwrap();
+    assert_eq!(info.native_format, format);
+    assert_eq!(sink.bytes(), native.pixels());
+
+    // Use sample values already on the RGBE grid for an exact encode test.
+    let edge = [257.0f32 / 256.0, 129.0 / 256.0, 65.0 / 256.0].map(f32::to_ne_bytes);
+    let view = zenpixels::PixelView::new(edge.as_flattened(), 1, 1, 12, &format).unwrap();
+    let job = || HdrEncoderConfig::new().job();
+    let output = job().encoder().unwrap().encode(view.clone()).unwrap();
+    let mut rows = job()
+        .row_encoder(&EncodeDeclaration::new(1, 1, format.clone()))
+        .unwrap();
+    rows.push_rows(view).unwrap();
+    assert_eq!(rows.finish().unwrap().data(), output.data());
+    let decoded = decode_hdr(output.data(), Unstoppable).unwrap();
+    assert_eq!(decoded.pixel_format(), format);
+    assert_eq!(decoded.pixels(), edge.as_flattened());
+}

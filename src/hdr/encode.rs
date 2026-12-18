@@ -3,6 +3,7 @@
 use alloc::{boxed::Box, vec::Vec};
 use enough::Stop;
 use whereat::at;
+use zenpixels::CustomPrimaries;
 
 use crate::error::{BitmapError, UnsupportedKind};
 use crate::pixel::PixelLayout;
@@ -42,13 +43,28 @@ impl HdrSamples {
 ///
 /// Accepts `RgbF32` (12 bytes/pixel, 3×f32) or `Rgb8` (converted via /255.0).
 /// The header and resolution line [`encode_hdr`] writes; scanlines follow.
-pub(crate) fn write_header(out: &mut Vec<u8>, width: u32, height: u32, samples: HdrSamples) {
+pub(crate) fn write_header(
+    out: &mut Vec<u8>,
+    width: u32,
+    height: u32,
+    samples: HdrSamples,
+    primaries: Option<&CustomPrimaries>,
+) {
     out.extend_from_slice(b"#?RADIANCE\n");
     if samples == HdrSamples::XyzF32 {
         out.extend_from_slice(b"FORMAT=32-bit_rle_xyze\n\n");
     } else {
         out.extend_from_slice(b"FORMAT=32-bit_rle_rgbe\n");
-        out.extend_from_slice(b"PRIMARIES=0.64 0.33 0.30 0.60 0.15 0.06 0.3127 0.3290\n\n");
+        if let Some(primaries) = primaries {
+            let (rx, ry) = primaries.red().xy();
+            let (gx, gy) = primaries.green().xy();
+            let (bx, by) = primaries.blue().xy();
+            let (wx, wy) = primaries.white_point().xy();
+            let line = alloc::format!("PRIMARIES={rx} {ry} {gx} {gy} {bx} {by} {wx} {wy}\n\n");
+            out.extend_from_slice(line.as_bytes());
+        } else {
+            out.extend_from_slice(b"PRIMARIES=0.64 0.33 0.30 0.60 0.15 0.06 0.3127 0.3290\n\n");
+        }
     }
     let res_line = alloc::format!("-Y {height} +X {width}\n");
     out.extend_from_slice(res_line.as_bytes());
@@ -59,6 +75,7 @@ pub(crate) fn encode_hdr(
     width: u32,
     height: u32,
     samples: HdrSamples,
+    primaries: Option<&CustomPrimaries>,
     stop: &dyn Stop,
 ) -> crate::Result<Vec<u8>> {
     let w = width as usize;
@@ -79,13 +96,21 @@ pub(crate) fn encode_hdr(
     let est_size = 64 + w * h * 4;
     let mut out = Vec::with_capacity(est_size);
 
-    write_header(&mut out, width, height, samples);
+    write_header(&mut out, width, height, samples, primaries);
 
     stop.check().map_err(|r| at!(BitmapError::from(r)))?;
 
     let mut scratch = EncodeScratch::new(w, h, samples);
     write_hdr_rows_with_scratch(pixels, w, h, samples, &mut scratch, &mut out, stop)?;
     Ok(out)
+}
+
+#[cfg(feature = "zencodec")]
+pub(crate) fn custom_primaries(format: &zenpixels::PixelFormat) -> Option<&CustomPrimaries> {
+    match format.color() {
+        zenpixels::ColorSpace::RgbCustom { primaries, .. } => Some(primaries),
+        _ => None,
+    }
 }
 
 #[derive(Default)]
@@ -472,9 +497,9 @@ mod tests {
                 .flat_map(|row| (0..stride).map(move |i| (i + row) as u8))
                 .collect();
             let samples = HdrSamples::SrgbU8;
-            let full = encode_hdr(&pixels, width, 6, samples, &Unstoppable).unwrap();
+            let full = encode_hdr(&pixels, width, 6, samples, None, &Unstoppable).unwrap();
             let mut rows = Vec::new();
-            write_header(&mut rows, width, 6, HdrSamples::LinearF32);
+            write_header(&mut rows, width, 6, samples, None);
             let mut scratch = EncodeScratch::new(width as usize, 6, samples);
             for row in pixels.chunks_exact(stride) {
                 append_rows_with_scratch(

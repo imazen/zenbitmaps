@@ -189,9 +189,9 @@ and reference-test status by variant.
 
 **Radiance HDR** (`hdr` feature):
 - RGBE and XYZE with new-style per-channel RLE. Decode accepts all axis orders and directions.
-- Decodes to linear `RgbF32` or photometric CIE `XyzF32` (Y in cd/m²).
+- Decodes to linear `RgbF32` or photometric CIE `XyzF32` (Y in cd/m²). RGBE retains explicit primaries and reverses chained exposure and RGB color corrections.
 - RGBE↔f32 via IEEE 754 bit manipulation (no libm, no unsafe)
-- Encodes from `RgbF32`, `Rgb8`, or `XyzF32`.
+- Encodes from `RgbF32`, `Rgb8`, or `XyzF32`. The zencodec encoder writes explicit custom primaries for matching linear RGB views.
 - Magic: `#?RADIANCE` / `#?RGBE`
 
 ## Zero-copy decoding

@@ -38,12 +38,12 @@ pub(crate) fn decode_with_alloc_pref<'a>(
 ) -> crate::Result<DecodeOutput<'a>> {
     let header = decode::parse_header(data)?;
     let pixels = decode_with_header(data, &header, limits, alloc_pref, stop)?;
-    Ok(DecodeOutput::owned(
-        pixels,
-        header.width,
-        header.height,
-        header.layout(),
-    ))
+    let decoded = DecodeOutput::owned(pixels, header.width, header.height, header.layout());
+    Ok(if header.primaries.is_some() {
+        decoded.with_pixel_format(header.pixel_format())
+    } else {
+        decoded
+    })
 }
 
 pub(crate) fn decode_with_header(
@@ -81,6 +81,7 @@ pub(crate) fn encode(
         width,
         height,
         encode::HdrSamples::from_raw_layout(layout)?,
+        None,
         stop,
     )
 }

@@ -48,7 +48,7 @@ impl<'a> DecodeOutput<'a> {
         PixelBuf::from_bytes(self.pixels.into_owned(), self.width, self.height, format)
     }
 
-    #[cfg(any(feature = "bmp", feature = "qoi"))]
+    #[cfg(any(feature = "bmp", feature = "hdr", feature = "qoi"))]
     pub(crate) fn with_pixel_format(mut self, format: PixelFormat) -> Self {
         self.format = Some(format);
         self
