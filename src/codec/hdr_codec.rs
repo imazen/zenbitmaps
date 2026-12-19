@@ -762,6 +762,7 @@ impl super::strips::StripFormat for HdrStrips {
                 &mut self.scanline,
                 row,
                 self.correction.as_ref(),
+                stop,
             )?;
             if self.reverse_x {
                 row.as_chunks_mut::<12>().0.reverse();
@@ -883,6 +884,7 @@ impl zencodec::decode::StreamingDecode for HdrStreamingDecoder<'_> {
                     scanline,
                     row,
                     correction.as_ref(),
+                    &self.pulse,
                 )
                 .map_err(zencodec::CodecError::of)?;
                 if *reverse_x {
