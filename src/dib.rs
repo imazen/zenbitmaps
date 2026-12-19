@@ -52,7 +52,7 @@ impl Compression {
     fn dimensions(self, payload: &[u8], _stop: &dyn Stop) -> Result<(u32, u32)> {
         match self {
             #[cfg(feature = "dib-jpeg")]
-            Self::Jpeg => jpeg::probe(payload, _stop).map(|(dimensions, _)| dimensions),
+            Self::Jpeg => jpeg::probe(payload, _stop).map(|header| header.dimensions),
             #[cfg(feature = "dib-png")]
             Self::Png => crate::embedded::png_dimensions(payload),
             #[cfg(not(all(feature = "dib-png", feature = "dib-jpeg")))]
@@ -227,15 +227,25 @@ mod jpeg {
     use crate::decode::buffer_error;
     use crate::embedded::{bad_data, max_memory, max_pixels};
 
-    pub(super) fn probe(payload: &[u8], stop: &dyn Stop) -> Result<((u32, u32), bool)> {
+    pub(super) struct Header {
+        pub(super) dimensions: (u32, u32),
+        gray: bool,
+        has_icc: bool,
+    }
+
+    pub(super) fn probe(payload: &[u8], stop: &dyn Stop) -> Result<Header> {
         use zenjpeg::container::MarkerKind;
         if !payload.starts_with(&[0xff, 0xd8]) {
             return Err(bad_header("expected JPEG signature"));
         }
+        let mut has_icc = false;
         for marker in zenjpeg::container::iter(payload) {
             stop_check(stop)?;
             match marker.kind {
-                MarkerKind::Sof(_) => {
+                MarkerKind::App(2) if marker.payload.starts_with(b"ICC_PROFILE\0") => {
+                    has_icc = true;
+                }
+                MarkerKind::Sof(0 | 1 | 2 | 3 | 9 | 10) => {
                     let &[precision, h1, h2, w1, w2, components] = marker
                         .payload
                         .first_chunk()
@@ -248,7 +258,17 @@ mod jpeg {
                     }
                     let width = u32::from(u16::from_be_bytes([w1, w2]));
                     let height = u32::from(u16::from_be_bytes([h1, h2]));
-                    return Ok(((width, height), components == 1));
+                    return Ok(Header {
+                        dimensions: (width, height),
+                        gray: components == 1,
+                        has_icc,
+                    });
+                }
+                MarkerKind::Sof(_) => {
+                    return Err(at!(BitmapError::UnsupportedVariant(
+                        crate::UnsupportedKind::Feature,
+                        "unsupported embedded JPEG frame type".into()
+                    )));
                 }
                 MarkerKind::Sos | MarkerKind::Eoi => break,
                 _ => {}
@@ -264,7 +284,11 @@ mod jpeg {
         stop: &dyn Stop,
     ) -> Result<PixelBuf> {
         stop_check(stop)?;
-        let (dimensions, gray) = probe(payload, stop)?;
+        let Header {
+            dimensions,
+            gray,
+            has_icc,
+        } = probe(payload, stop)?;
         dimensions_match(expected, dimensions, limits)?;
         let (output, layout, signature) = if gray {
             (JpegFormat::Gray, SampleLayout::GRAY8, b"GRAY")
@@ -281,15 +305,22 @@ mod jpeg {
             .num_threads(1)
             .output_format(output)
             .preserve(PreserveConfig::none().icc(IccPreserve::All));
-        let mut decoded = decoder
-            .decode(payload, stop)
-            .map_err(|error| match error.kind() {
-                ErrorKind::Cancelled(reason) => at!(BitmapError::from(*reason)),
-                ErrorKind::ResourceLimitExceeded { .. } | ErrorKind::ImageTooLarge { .. } => {
-                    at!(BitmapError::LimitExceeded(alloc::format!("{error}")))
-                }
-                _ => bad_data(error),
-            })?;
+        let map_error = |error: zenjpeg::decoder::Error| match error.kind() {
+            ErrorKind::Cancelled(reason) => at!(BitmapError::from(*reason)),
+            ErrorKind::ResourceLimitExceeded { .. } | ErrorKind::ImageTooLarge { .. } => {
+                at!(BitmapError::LimitExceeded(alloc::format!("{error}")))
+            }
+            _ => bad_data(error),
+        };
+        // XYB is converted to sRGB during decode. Resolve that before pixels
+        // and preserved segments occupy the decode budget.
+        let is_xyb = if has_icc && !gray {
+            stop_check(stop)?;
+            decoder.read_info(payload).map_err(map_error)?.is_xyb()
+        } else {
+            false
+        };
+        let mut decoded = decoder.decode(payload, stop).map_err(map_error)?;
         if decoded.dimensions() != expected || decoded.format() != output {
             return Err(bad_data("embedded JPEG returned an unexpected raster"));
         }
@@ -309,8 +340,7 @@ mod jpeg {
                 .ok_or_else(|| bad_data("invalid embedded JPEG ICC profile"))?;
             check_output_size(pixels.len().saturating_add(profile.len()), limits)?;
             stop_check(stop)?;
-            // The JPEG decoder converts XYB into sRGB before returning samples.
-            if !decoder.read_info(payload).map_err(bad_data)?.is_xyb() {
+            if !is_xyb {
                 let color = ColorSpace::icc(
                     Arc::from(profile),
                     if gray { 1 } else { 3 },

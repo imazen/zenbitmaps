@@ -223,6 +223,20 @@ mod dib {
 
     #[cfg(feature = "dib-jpeg")]
     #[test]
+    fn compressed_dib_header_refuses_unsupported_jpeg_frame_types() {
+        use zenjpeg::container::MarkerKind;
+
+        let frame = zenjpeg::container::iter(JPEG)
+            .find(|marker| matches!(marker.kind, MarkerKind::Sof(_)))
+            .unwrap();
+        let mut jpeg = JPEG.to_vec();
+        jpeg[frame.offset + 1] = 0xc5;
+        let error = compressed_dib_header(Compression::Jpeg, &jpeg, None, Unstoppable).unwrap_err();
+        assert!(matches!(error.error(), BitmapError::UnsupportedVariant(..)));
+    }
+
+    #[cfg(feature = "dib-jpeg")]
+    #[test]
     fn jpeg_rejects_an_incomplete_icc_profile() {
         let mut corrupt = JPEG.to_vec();
         let start = corrupt
