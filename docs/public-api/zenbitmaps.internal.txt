@@ -9,14 +9,16 @@
 
 ## summary
 #
+#   inherent methods                            1
 #   re-exports                                  4
 #   trait roster entries (type × trait)         7
 #
 # per-module pub lines:
-#   (root)                            4
+#   (root)                            5
 
-## items (4 lines)
+## items (5 lines)
 
+pub fn PamInfo::assert_fields_are_eq(&self)
 pub use Bgr
 pub use Bgra
 pub use Rgb

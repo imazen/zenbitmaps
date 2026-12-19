@@ -179,3 +179,58 @@ fn pam_inventory_accounts_for_both_bytes_of_each_deep_sample() {
             .is_some_and(|detail| detail.contains("output size 4 bytes exceeds memory limit 3"))
     }));
 }
+
+#[test]
+fn pam_header_whitespace_is_shared_by_display_and_code_decoders() {
+    let data =
+        b"P7\nWIDTH\t2\nHEIGHT\t1\nDEPTH\t1\nMAXVAL\t255\nTUPLTYPE\tGRAYSCALE\nENDHDR\n\x45\x83";
+    let info = zenbitmaps::inspect_pam(data).unwrap();
+    assert_eq!(info.tuple_type(), "GRAYSCALE");
+    assert_eq!(decode(data, Unstoppable).unwrap().pixels(), &[0x45, 0x83]);
+    let (codes_info, codes) = zenbitmaps::decode_pam_codes(data, None, Unstoppable).unwrap();
+    assert_eq!(codes_info, info);
+    assert_eq!(codes.as_view().row(0), &[0x45, 0x83]);
+}
+
+#[test]
+fn pam_named_tuple_keeps_exact_codes_and_joins_tuple_lines() {
+    use zenpixels::{ChannelOrder, ColorSpace};
+
+    let data = b"P7\nWIDTH 1\nHEIGHT 1\nDEPTH 5\nMAXVAL 1023\nTUPLTYPE\tMULTI SPECTRAL\nTUPLTYPE calibrated v2\nENDHDR\n\x00\0\x00\x64\x01\x01\x02\0\x03\xff";
+    let (info, codes) = zenbitmaps::decode_pam_codes(data, None, Unstoppable).unwrap();
+    assert_eq!(info.depth(), 5);
+    assert_eq!(info.maxval(), 1023);
+    assert_eq!(info.tuple_type(), "MULTI SPECTRAL calibrated v2");
+    assert_eq!(info.raster_offset(), data.len() - 10);
+    assert_eq!(codes.format().order(), ChannelOrder::Generic(5));
+    assert!(matches!(
+        codes.format().color(),
+        ColorSpace::Untagged { .. }
+    ));
+    assert_eq!(
+        codes.as_view().row(0),
+        [0u16, 100, 257, 512, 1023]
+            .map(u16::to_ne_bytes)
+            .as_flattened(),
+    );
+    let encoded = zenbitmaps::encode_pam_codes(
+        codes.as_view(),
+        info.maxval(),
+        info.tuple_type(),
+        Unstoppable,
+    )
+    .unwrap();
+    let (encoded_info, encoded_codes) =
+        zenbitmaps::decode_pam_codes(&encoded, None, Unstoppable).unwrap();
+    assert_eq!(encoded_info.tuple_type(), info.tuple_type());
+    assert_eq!(encoded_codes.as_view().row(0), codes.as_view().row(0));
+    assert_eq!(
+        &encoded[encoded_info.raster_offset()..],
+        &data[info.raster_offset()..]
+    );
+    assert!(
+        zenbitmaps::encode_pam_codes(codes.as_view(), 1022, info.tuple_type(), Unstoppable)
+            .is_err()
+    );
+    assert!(zenbitmaps::decode_pam_codes(&data[..data.len() - 1], None, Unstoppable).is_err());
+}

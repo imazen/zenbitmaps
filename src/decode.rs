@@ -9,7 +9,6 @@ use whereat::at;
 
 use crate::pixel::PixelLayout;
 
-#[cfg(feature = "bmp")]
 pub(crate) fn buffer_error(error: whereat::At<BufferError>) -> crate::At<crate::BitmapError> {
     let detail = alloc::format!("{error}");
     whereat::at!(match error.error() {
