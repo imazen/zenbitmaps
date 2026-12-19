@@ -37,3 +37,32 @@ fn os2_array_keeps_members_and_display_attributes() {
     assert!(BmpArray::parse(&invalid, Unstoppable).is_err());
     assert!(array.decode(2, None, Unstoppable).is_err());
 }
+
+#[test]
+fn os2_array_bounds_implicit_palettes_by_the_next_header() {
+    let mut bytes = Vec::new();
+    for (next, raster) in [(46u32, 92u32), (0, 96)] {
+        bytes.extend_from_slice(b"BA");
+        bytes.extend_from_slice(&40u32.to_le_bytes());
+        bytes.extend_from_slice(&next.to_le_bytes());
+        bytes.extend_from_slice(&[0; 4]);
+        bytes.extend_from_slice(b"BM");
+        bytes.extend_from_slice(&26u32.to_le_bytes());
+        bytes.extend_from_slice(&[0; 4]);
+        bytes.extend_from_slice(&raster.to_le_bytes());
+        bytes.extend_from_slice(&12u32.to_le_bytes());
+        bytes.extend_from_slice(&[2, 0, 1, 0, 1, 0, 8, 0]);
+        bytes.extend_from_slice(&[30, 20, 10, 60, 50, 40]);
+    }
+    bytes.extend_from_slice(&[0, 1, 0, 0, 1, 0, 0, 0]);
+    let array = BmpArray::parse(&bytes, Unstoppable).unwrap();
+    for (index, expected) in [[10, 20, 30, 40, 50, 60], [40, 50, 60, 10, 20, 30]]
+        .into_iter()
+        .enumerate()
+    {
+        assert_eq!(
+            array.decode(index, None, Unstoppable).unwrap().row(0),
+            expected
+        );
+    }
+}

@@ -1099,13 +1099,17 @@ pub fn inspect_bmp_color_reference(
     data: &[u8],
     stop: impl Stop,
 ) -> Result<Option<BmpColorReference<'_>>> {
+    #[cfg(any(feature = "dib-png", feature = "dib-jpeg"))]
+    if let Some(reference) = dib::inspect_embedded_bmp_reference(data, &stop)? {
+        return Ok(reference);
+    }
     let header = bmp::decode::parse_bmp_header_with_stop(data, limits::DEFAULT_MAX_PIXELS, &stop)?;
     Ok(header.color.reference(data))
 }
 
 /// Resolve calibrated or linked BMP color through a caller-supplied ICC profile.
-/// Never opens the file named in a linked profile. If the resolver returns no
-/// profile, the corresponding pixels retain their untagged descriptor.
+/// Never opens the file named in a linked profile. A missing profile leaves
+/// ordinary BMP pixels untagged. Compressed DIBs require a resolved profile.
 #[cfg(feature = "bmp")]
 pub fn decode_bmp_resolving_color(
     data: &[u8],

@@ -186,21 +186,14 @@ pub(crate) fn parse_header_with_options(
         return Err(at!(BitmapError::UnrecognizedFormat));
     }
 
-    let mut pos = memchr_newline(data).ok_or_else(|| {
-        at!(BitmapError::InvalidHeader(
-            "HDR header: no newline found".into()
-        ))
-    })? + 1;
+    let truncated = || at!(BitmapError::UnexpectedEof);
+    let mut pos = memchr_newline(data).ok_or_else(truncated)? + 1;
     let mut xyze = None;
     let mut primaries = None;
     let mut exposure = 1.0_f64;
     let mut color_correction = [1.0_f64; 3];
     loop {
-        let nl = memchr_newline(&data[pos..]).ok_or_else(|| {
-            at!(BitmapError::InvalidHeader(
-                "HDR header: missing empty line separator".into()
-            ))
-        })?;
+        let nl = memchr_newline(&data[pos..]).ok_or_else(truncated)?;
         let line = &data[pos..pos + nl];
         pos += nl + 1;
         let line = line.strip_suffix(b"\r").unwrap_or(line);
@@ -263,7 +256,7 @@ pub(crate) fn parse_header_with_options(
     } else if primaries.is_some() {
         declared_primaries
     } else {
-        rgb_primaries
+        rgb_primaries.filter(|&rgb| Some(rgb) != Primaries::Bt709.to_custom())
     };
     let factors = color_correction.map(|component| component * exposure);
     if factors
@@ -291,11 +284,7 @@ pub(crate) fn parse_header_with_options(
 
     // Now parse the resolution line: `-Y <height> +X <width>\n`
     let remaining = &data[pos..];
-    let nl = memchr_newline(remaining).ok_or_else(|| {
-        at!(BitmapError::InvalidHeader(
-            "HDR: missing resolution line".into()
-        ))
-    })?;
+    let nl = memchr_newline(remaining).ok_or_else(truncated)?;
     let res_line = core::str::from_utf8(&remaining[..nl]).map_err(|_| {
         at!(BitmapError::InvalidHeader(
             "HDR: resolution line not UTF-8".into()

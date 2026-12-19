@@ -860,6 +860,38 @@ fn tga_extension_reports_gamma_ratio_and_alpha_association() {
 
 #[cfg(feature = "zencodec")]
 #[test]
+fn tga_extension_without_gamma_retains_srgb_and_reports_opaque_storage() {
+    use zencodec::decode::{DecodeJob, DecoderConfig};
+    let mut file = tga_v2_rgba_fixture();
+    let extension = file.len() - 26 - 495;
+    file[extension + 478..extension + 482].fill(0);
+    file[extension + 494] = 0;
+    let job = zenbitmaps::TgaDecoderConfig::new()
+        .with_extension_color(true)
+        .job();
+    let info = job.probe(&file).unwrap();
+    assert_eq!(info.source_color.cicp, Some(zencodec::Cicp::SRGB));
+    assert_eq!(info.source_color.channel_count, Some(3));
+    assert!(!info.has_alpha);
+    #[cfg(feature = "inventory")]
+    {
+        use zencodec::inventory::{Disposition, PartTag};
+        let inventory = job.inventory(&file).unwrap();
+        assert!(inventory.parts().iter().any(|part| {
+            matches!(part.tag(), PartTag::Name(name) if name == "extension-area")
+                && part.disposition() == Disposition::Structure
+        }));
+        file[extension] = 1;
+        assert!(job.probe(&file).is_err());
+        assert!(job.inventory(&file).unwrap().parts().iter().any(|part| {
+            matches!(part.tag(), PartTag::Name(name) if name == "footer")
+                && part.disposition() == Disposition::Malformed
+        }));
+    }
+}
+
+#[cfg(feature = "zencodec")]
+#[test]
 fn tga_extension_color_matches_in_preflight_pull_and_incremental_paths() {
     use std::borrow::Cow;
     use zencodec::decode::{Decode, DecodeJob, DecoderConfig, StreamingDecode};

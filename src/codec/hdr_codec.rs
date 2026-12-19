@@ -710,15 +710,9 @@ impl super::strips::StripFormat for HdrStrips {
             {
                 return Ok(None);
             }
-            Err(e)
-                if matches!(
-                    e.error(),
-                    BitmapError::UnrecognizedFormat | BitmapError::UnsupportedVariant(..)
-                ) =>
-            {
-                return Err(e);
+            Err(e) if !at_end && matches!(e.error(), BitmapError::UnexpectedEof) => {
+                return Ok(None);
             }
-            Err(_) if !at_end => return Ok(None),
             Err(e) => return Err(e),
         };
         let (width, height) = (header.width, header.height);

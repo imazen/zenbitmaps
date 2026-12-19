@@ -694,8 +694,8 @@ impl<'a> BmpDecoderState<'a> {
                     // OS/2 uses 3 for Huffman and 4 for RLE24, not Windows bitfields.
                     let os2 = ihsize == 64 || is_short_os2_header(ihsize);
                     let compression = match (os2, code, bpp) {
-                        (_, 3, 1) if ihsize <= 64 => Some(BmpCompression::Huffman),
-                        (_, 4, 24) if ihsize <= 64 => Some(BmpCompression::Rle24),
+                        (_, 3, 1) if os2 || ihsize == 40 => Some(BmpCompression::Huffman),
+                        (_, 4, 24) if os2 || ihsize == 40 => Some(BmpCompression::Rle24),
                         (true, 3.., _) => None,
                         _ => BmpCompression::from_u32(code, is_permissive),
                     };
@@ -2040,7 +2040,7 @@ pub(crate) fn parse_header_for_strips(
     let file_size_field = u32::from_le_bytes([prefix[2], prefix[3], prefix[4], prefix[5]]);
     let hsize = u32::from_le_bytes([prefix[10], prefix[11], prefix[12], prefix[13]]);
     let ihsize = u32::from_le_bytes([prefix[14], prefix[15], prefix[16], prefix[17]]);
-    if !matches!(ihsize, 12 | 16 | 40 | 52 | 56 | 64 | 108 | 124) {
+    if !is_short_os2_header(ihsize) && !matches!(ihsize, 12 | 40 | 52 | 56 | 64 | 108 | 124) {
         return Err(at!(BitmapError::InvalidHeader(alloc::format!(
             "unknown BMP info header size: {ihsize}"
         ))));

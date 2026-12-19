@@ -90,7 +90,7 @@ impl<'a> BmpArray<'a> {
                 .checked_add(palette_entries * palette_word)
                 .ok_or_else(invalid)?;
             let header_end = palette_end.min(pixel_start);
-            if next != 0 && header_end > next {
+            if dib_size >= 36 && next != 0 && header_end > next {
                 return Err(invalid());
             }
             entries.try_reserve(1).map_err(|_| oom())?;
@@ -114,6 +114,21 @@ impl<'a> BmpArray<'a> {
             bounds.push(entry.raster.start);
         }
         bounds.sort_unstable();
+        for entry in &mut entries {
+            let info_start = entry.header.start + FILE_PREFIX;
+            let info_size = read_u32(data, info_start)? as usize;
+            if info_size < 36 {
+                // A palette with no count can end at another member's header
+                // or raster when the headers are packed ahead of the rasters.
+                let next = bounds.partition_point(|&offset| offset <= entry.header.start);
+                if let Some(&end) = bounds.get(next) {
+                    if end < info_start + info_size {
+                        return Err(invalid());
+                    }
+                    entry.header.end = entry.header.end.min(end);
+                }
+            }
+        }
         let mut headers = Vec::new();
         headers
             .try_reserve_exact(entries.len())
