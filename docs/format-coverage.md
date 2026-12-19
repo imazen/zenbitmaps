@@ -37,7 +37,8 @@ separate GDI DIB headers or BMP files.
 - [x] Write classic ICO bitmap entries with AND masks and embedded ICC.
 - [x] Write indexed, 24-bit RGB and wide-bitfield ICO entries with AND masks
   and check the encoded sample representation against reference readers.
-- [ ] Cover BMP V5 outer color on compressed DIBs.
+- [x] Preserve embedded BMP V5 outer ICC profiles on compressed payloads.
+- [ ] Resolve calibrated RGB and linked outer color on compressed DIBs.
 
 ## Netpbm and PFM
 
@@ -116,7 +117,7 @@ Reference: [QOI specification](https://qoiformat.org/qoi-specification.pdf).
 Present: big-endian RGBA16 read and write, including row IO, and an external
 fixture with nonzero RGB at zero alpha.
 
-- [ ] Verify complete read and write interoperability with the reference
-  tool for padded views, boundary sizes and truncated inputs.
+- [x] Verify exact RGBA16 read and write interoperability with farbfeld 4
+  for padded views, boundary sizes and truncated inputs.
 
 Reference: [farbfeld format](https://tools.suckless.org/farbfeld/).

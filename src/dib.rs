@@ -3,11 +3,13 @@
 //! GDI accepts the bitmap information header and compressed payload separately.
 //! For a file that includes the BMP file header, use [`crate::decode_bmp_raster`].
 
-use alloc::vec::Vec;
+use alloc::{sync::Arc, vec::Vec};
 use whereat::at;
-use zenpixels::PixelBuf;
+use zenpixels::{ColorSpace, PixelBuf, PixelFormat};
 
-use crate::embedded::{append, bad_header, dimensions_match, le16, le32, stop_check};
+use crate::embedded::{
+    append, bad_data, bad_header, dimensions_match, le16, le32, max_memory, stop_check,
+};
 use crate::limits::check_output_size;
 use crate::{BitmapError, Limits, Result, Stop};
 
@@ -82,6 +84,12 @@ struct Header {
     compression: Compression,
     dimensions: (u32, u32),
     payload_len: usize,
+    profile: Option<OuterProfile>,
+}
+
+struct OuterProfile {
+    range: core::ops::Range<usize>,
+    intent: Option<zenpixels::RenderingIntent>,
 }
 
 impl Header {
@@ -103,14 +111,31 @@ impl Header {
                 "invalid compressed DIB dimensions, planes or bit count",
             ));
         }
-        // A conflicting outer color description cannot silently override the
-        // compressed image's samples or be discarded.
-        if size >= 108 && !matches!(le32(data, 56), 0x7352_4742 | 0x5769_6e20) {
+        let profile = if size < 108 || matches!(le32(data, 56), 0x7352_4742 | 0x5769_6e20) {
+            None
+        } else if size == 124
+            && le32(data, 56) == crate::bmp::color::CS_EMBEDDED
+            && le32(data, 112) != 0
+            && le32(data, 116) != 0
+        {
+            let start = le32(data, 112) as usize;
+            let len = le32(data, 116) as usize;
+            let end = start
+                .checked_add(len)
+                .ok_or_else(|| bad_header("invalid DIB ICC range"))?;
+            if start < size || !(132..=crate::bmp::color::MAX_ICC_BYTES).contains(&len) {
+                return Err(bad_header("invalid DIB ICC range"));
+            }
+            Some(OuterProfile {
+                range: start..end,
+                intent: crate::bmp::color::windows_intent(le32(data, 108)),
+            })
+        } else {
             return Err(at!(BitmapError::UnsupportedVariant(
                 crate::UnsupportedKind::Feature,
-                "compressed DIB with a non-sRGB outer color description".into()
+                "unsupported compressed DIB outer color description".into()
             )));
-        }
+        };
         let payload_len = le32(data, 20) as usize;
         if payload_len == 0 {
             return Err(bad_header("missing compressed DIB payload size"));
@@ -119,15 +144,117 @@ impl Header {
             compression: Compression::from_code(le32(data, 16))?,
             dimensions: (width as u32, height.unsigned_abs()),
             payload_len,
+            profile,
         })
     }
 
-    fn decode(&self, payload: &[u8], limits: Option<&Limits>, stop: &dyn Stop) -> Result<PixelBuf> {
+    fn decode(
+        &self,
+        header_data: &[u8],
+        payload: &[u8],
+        limits: Option<&Limits>,
+        stop: &dyn Stop,
+    ) -> Result<PixelBuf> {
         let payload = payload
             .get(..self.payload_len)
             .ok_or_else(|| at!(BitmapError::UnexpectedEof))?;
-        self.compression
-            .decode(payload, self.dimensions, limits, stop)
+        let Some(outer) = &self.profile else {
+            return self
+                .compression
+                .decode(payload, self.dimensions, limits, stop);
+        };
+        let profile = header_data
+            .get(outer.range.clone())
+            .ok_or_else(|| at!(BitmapError::UnexpectedEof))?;
+        check_output_size(profile.len(), limits)?;
+        let decoder_limits = Limits {
+            max_memory_bytes: Some(max_memory(limits) - profile.len() as u64),
+            ..limits.cloned().unwrap_or_default()
+        };
+        let pixels =
+            self.compression
+                .decode(payload, self.dimensions, Some(&decoder_limits), stop)?;
+        stop_check(stop)?;
+        let format = pixels.format();
+        let gray = format.order().is_gray_family();
+        let signature = if gray { b"GRAY" } else { b"RGB " };
+        if crate::bmp::color::validated_profile(profile, signature).map(<[u8]>::len)
+            != Some(profile.len())
+        {
+            return Err(bad_data("DIB ICC does not match the decoded raster"));
+        }
+        let (profile_arc, profile_intent) = if let ColorSpace::Icc {
+            profile: inner,
+            intent,
+            ..
+        } = format.color()
+        {
+            if inner.as_ref() != profile {
+                return Err(bad_data("compressed DIB contains conflicting ICC profiles"));
+            }
+            (inner.clone(), *intent)
+        } else {
+            if payload_declares_color(self.compression, payload, stop)? {
+                return Err(bad_data(
+                    "DIB ICC conflicts with the payload color description",
+                ));
+            }
+            (Arc::from(profile), crate::bmp::color::icc_intent(profile))
+        };
+        let color = ColorSpace::icc(
+            profile_arc,
+            if gray { 1 } else { 3 },
+            format.alpha(),
+            outer.intent.unwrap_or(profile_intent),
+        );
+        let descriptor = PixelFormat::new(format.layout(), color).map_err(bad_data)?;
+        pixels
+            .relabel_format(descriptor)
+            .map_err(crate::decode::buffer_error)
+    }
+}
+
+fn payload_declares_color(
+    compression: Compression,
+    payload: &[u8],
+    stop: &dyn Stop,
+) -> Result<bool> {
+    match compression {
+        #[cfg(feature = "dib-jpeg")]
+        Compression::Jpeg => {
+            use zenjpeg::container::MarkerKind;
+            for marker in zenjpeg::container::iter(payload) {
+                stop_check(stop)?;
+                match marker.kind {
+                    MarkerKind::App(2) if marker.payload.starts_with(b"ICC_PROFILE\0") => {
+                        return Ok(true);
+                    }
+                    MarkerKind::Sos | MarkerKind::Eoi => break,
+                    _ => {}
+                }
+            }
+            Ok(false)
+        }
+        #[cfg(feature = "dib-png")]
+        Compression::Png => {
+            let mut remaining = &payload[8..];
+            while let Some((header, rest)) = remaining.split_first_chunk::<8>() {
+                stop_check(stop)?;
+                match &header[4..] {
+                    b"iCCP" | b"sRGB" | b"gAMA" | b"cHRM" | b"cICP" => return Ok(true),
+                    b"IDAT" | b"IEND" => return Ok(false),
+                    _ => {}
+                }
+                let len = u32::from_be_bytes(*header.first_chunk().expect("chunk size")) as usize;
+                remaining = len
+                    .checked_add(4)
+                    .and_then(|n| rest.get(n..))
+                    .ok_or_else(|| at!(BitmapError::UnexpectedEof))?;
+            }
+            Ok(false)
+        }
+        #[cfg(not(all(feature = "dib-png", feature = "dib-jpeg")))]
+        other => Err(other.disabled()),
     }
 }
 
@@ -140,7 +267,7 @@ pub fn decode_dib(
     stop: impl Stop,
 ) -> Result<PixelBuf> {
     stop_check(&stop)?;
-    Header::parse(header)?.decode(payload, limits, &stop)
+    Header::parse(header)?.decode(header, payload, limits, &stop)
 }
 
 pub(crate) fn decode_embedded_bmp(
@@ -162,7 +289,17 @@ pub(crate) fn decode_embedded_bmp(
         let payload = data
             .get(offset..)
             .ok_or_else(|| at!(BitmapError::UnexpectedEof))?;
-        return header.decode(payload, limits, stop).map(Some);
+        let pixel_start = offset - 14;
+        let pixel_end = pixel_start
+            .checked_add(header.payload_len)
+            .ok_or_else(|| bad_header("compressed BMP payload size overflow"))?;
+        if let Some(outer) = &header.profile
+            && outer.range.start < pixel_end
+            && outer.range.end > pixel_start
+        {
+            return Err(bad_header("DIB ICC overlaps the compressed payload"));
+        }
+        return header.decode(&data[14..], payload, limits, stop).map(Some);
     }
     Ok(None)
 }
@@ -185,7 +322,9 @@ pub fn compressed_dib_header(
     let mut header = [0; 40];
     header[..4].copy_from_slice(&40_u32.to_le_bytes());
     header[4..8].copy_from_slice(&width.to_le_bytes());
-    header[8..12].copy_from_slice(&(-height).to_le_bytes());
+    // The payload carries its own row order. Windows reserves negative
+    // heights for BI_RGB and BI_BITFIELDS.
+    header[8..12].copy_from_slice(&height.to_le_bytes());
     header[12..14].copy_from_slice(&1_u16.to_le_bytes());
     header[16..20].copy_from_slice(&compression.code().to_le_bytes());
     header[20..24].copy_from_slice(&size.to_le_bytes());
@@ -200,19 +339,83 @@ pub fn wrap_bmp(
     stop: impl Stop,
 ) -> Result<Vec<u8>> {
     let header = compressed_dib_header(compression, payload, limits, stop)?;
+    wrap(&header, payload, &[], limits)
+}
+
+/// Wrap an untagged JPEG or PNG in a V5 BMP with a matching embedded ICC profile.
+/// The compressed payload and profile are copied byte for byte.
+pub fn wrap_bmp_with_profile(
+    compression: Compression,
+    payload: &[u8],
+    profile: &[u8],
+    intent: zenpixels::RenderingIntent,
+    limits: Option<&Limits>,
+    stop: impl Stop,
+) -> Result<Vec<u8>> {
+    let base = compressed_dib_header(compression, payload, limits, &stop)?;
+    if payload_declares_color(compression, payload, &stop)? {
+        return Err(bad_data(
+            "the compressed payload already declares its color space",
+        ));
+    }
+    let gray = match compression {
+        #[cfg(feature = "dib-jpeg")]
+        Compression::Jpeg => jpeg::probe(payload, &stop)?.gray,
+        #[cfg(feature = "dib-png")]
+        Compression::Png => matches!(
+            *payload
+                .get(25)
+                .ok_or_else(|| at!(BitmapError::UnexpectedEof))?,
+            0 | 4
+        ),
+        #[cfg(not(all(feature = "dib-png", feature = "dib-jpeg")))]
+        other => return Err(other.disabled()),
+    };
+    let signature = if gray { b"GRAY" } else { b"RGB " };
+    if profile.len() > crate::bmp::color::MAX_ICC_BYTES
+        || crate::bmp::color::validated_profile(profile, signature).map(<[u8]>::len)
+            != Some(profile.len())
+    {
+        return Err(bad_data("DIB ICC does not match the compressed payload"));
+    }
+    let mut header = [0; 124];
+    header[..40].copy_from_slice(&base);
+    header[..4].copy_from_slice(&124u32.to_le_bytes());
+    header[56..60].copy_from_slice(&crate::bmp::color::CS_EMBEDDED.to_le_bytes());
+    let intent = match intent {
+        zenpixels::RenderingIntent::Saturation => 1u32,
+        zenpixels::RenderingIntent::RelativeColorimetric => 2,
+        zenpixels::RenderingIntent::Perceptual => 4,
+        zenpixels::RenderingIntent::AbsoluteColorimetric => 8,
+        _ => return Err(bad_data("unsupported BMP rendering intent")),
+    };
+    header[108..112].copy_from_slice(&intent.to_le_bytes());
+    let profile_offset = u32::try_from(payload.len())
+        .ok()
+        .and_then(|size| size.checked_add(124))
+        .ok_or_else(|| bad_header("DIB profile offset exceeds 4 GiB"))?;
+    header[112..116].copy_from_slice(&profile_offset.to_le_bytes());
+    header[116..120].copy_from_slice(&(profile.len() as u32).to_le_bytes());
+    wrap(&header, payload, profile, limits)
+}
+
+fn wrap(header: &[u8], payload: &[u8], profile: &[u8], limits: Option<&Limits>) -> Result<Vec<u8>> {
     let mut file_header = [0; 14];
+    let offset = (14 + header.len()) as u32;
     let size = u32::try_from(payload.len())
         .ok()
-        .and_then(|len| len.checked_add(54))
+        .and_then(|len| len.checked_add(offset))
+        .and_then(|len| len.checked_add(profile.len() as u32))
         .ok_or_else(|| bad_header("BMP file exceeds 4 GiB"))?;
     check_output_size(size as usize, limits)?;
     file_header[..2].copy_from_slice(b"BM");
     file_header[2..6].copy_from_slice(&size.to_le_bytes());
-    file_header[10..].copy_from_slice(&54_u32.to_le_bytes());
+    file_header[10..].copy_from_slice(&offset.to_le_bytes());
     let mut output = Vec::new();
     append(&mut output, &file_header)?;
-    append(&mut output, &header)?;
+    append(&mut output, header)?;
     append(&mut output, payload)?;
+    append(&mut output, profile)?;
     Ok(output)
 }
 
@@ -230,7 +433,7 @@ mod jpeg {
 
     pub(super) struct Header {
         pub(super) dimensions: (u32, u32),
-        gray: bool,
+        pub(super) gray: bool,
         has_icc: bool,
     }
 

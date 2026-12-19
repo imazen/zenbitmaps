@@ -390,3 +390,121 @@ fn ico_indexed_and_wide_bitfield_entries_keep_masks_and_samples() {
     let got: Vec<_> = words.iter().copied().map(u16::from_ne_bytes).collect();
     assert_eq!(got, want);
 }
+
+#[cfg(feature = "dib-png")]
+#[test]
+fn compressed_dib_v5_preserves_outer_icc_on_untagged_png() {
+    use zenbitmaps::{
+        decode_bmp_raster,
+        dib::{Compression, compressed_dib_header, decode_dib, wrap_bmp_with_profile},
+    };
+    use zenpixels::{ColorSpace, RenderingIntent};
+
+    const PROFILE_BMP: &[u8] = include_bytes!("fixtures/bmp-v5-display-p3.bmp");
+    let profile = &PROFILE_BMP[154..];
+    let mut untagged = PNG[..8].to_vec();
+    let mut chunks = &PNG[8..];
+    while let Some((header, _)) = chunks.split_first_chunk::<8>() {
+        let size = u32::from_be_bytes(*header.first_chunk().unwrap()) as usize + 12;
+        let (chunk, rest) = chunks.split_at(size);
+        if !matches!(
+            &header[4..],
+            b"iCCP" | b"gAMA" | b"cHRM" | b"sRGB" | b"cICP"
+        ) {
+            untagged.extend_from_slice(chunk);
+        }
+        chunks = rest;
+    }
+    let mut v5 = vec![0; 124];
+    let header = compressed_dib_header(Compression::Png, &untagged, None, Unstoppable).unwrap();
+    v5[..40].copy_from_slice(&header);
+    v5[..4].copy_from_slice(&124u32.to_le_bytes());
+    v5[56..60].copy_from_slice(&0x4d42_4544_u32.to_le_bytes());
+    v5[108..112].copy_from_slice(&2u32.to_le_bytes());
+    v5[112..116].copy_from_slice(&124u32.to_le_bytes());
+    v5[116..120].copy_from_slice(&(profile.len() as u32).to_le_bytes());
+    v5.extend_from_slice(profile);
+
+    let decoded = decode_dib(&v5, &untagged, None, Unstoppable).unwrap();
+    let ColorSpace::Icc {
+        profile: actual,
+        intent,
+        ..
+    } = decoded.format().color()
+    else {
+        panic!("outer profile was lost");
+    };
+    assert_eq!(actual.as_ref(), profile);
+    assert_eq!(*intent, RenderingIntent::RelativeColorimetric);
+    assert_eq!(decoded.row(0), RGBA.repeat(4));
+
+    let mut file = wrap_bmp_with_profile(
+        Compression::Png,
+        &untagged,
+        profile,
+        RenderingIntent::RelativeColorimetric,
+        None,
+        Unstoppable,
+    )
+    .unwrap();
+    assert_eq!(&file[22..26], &16i32.to_le_bytes());
+    assert_eq!(&file[138..138 + untagged.len()], &untagged);
+    assert!(file.ends_with(profile));
+    let packed = decode_bmp_raster(&file, None, Unstoppable).unwrap();
+    assert_eq!(packed.format(), decoded.format());
+    assert_eq!(packed.row(0), decoded.row(0));
+    file[126..130].copy_from_slice(&124u32.to_le_bytes());
+    assert!(decode_bmp_raster(&file, None, Unstoppable).is_err());
+
+    v5[20..24].copy_from_slice(&(PNG.len() as u32).to_le_bytes());
+    v5[124 + 67] ^= 1;
+    assert!(decode_dib(&v5, PNG, None, Unstoppable).is_err());
+}
+
+#[cfg(feature = "dib-jpeg")]
+#[test]
+fn compressed_dib_v5_preserves_outer_icc_on_jpeg() {
+    use zenbitmaps::decode_bmp_raster;
+    use zenbitmaps::dib::{Compression, wrap_bmp_with_profile};
+    use zenjpeg::container::MarkerKind;
+    use zenpixels::{ColorSpace, RenderingIntent};
+
+    let marker = zenjpeg::container::iter(JPEG)
+        .find(|marker| {
+            matches!(marker.kind, MarkerKind::App(2))
+                && marker.payload.starts_with(b"ICC_PROFILE\0")
+        })
+        .unwrap();
+    let mut untagged = JPEG.to_vec();
+    untagged.drain(marker.offset..marker.offset + marker.payload.len() + 4);
+    let profile = &include_bytes!("fixtures/bmp-v5-display-p3.bmp")[154..];
+    let wrapped = wrap_bmp_with_profile(
+        Compression::Jpeg,
+        &untagged,
+        profile,
+        RenderingIntent::RelativeColorimetric,
+        None,
+        Unstoppable,
+    )
+    .unwrap();
+    let decoded = decode_bmp_raster(&wrapped, None, Unstoppable).unwrap();
+    let ColorSpace::Icc {
+        profile: actual, ..
+    } = decoded.format().color()
+    else {
+        panic!("outer profile was lost");
+    };
+    assert_eq!(actual.as_ref(), profile);
+    assert_eq!(decoded.row(0), [96, 136, 185].repeat(8));
+    assert!(
+        wrap_bmp_with_profile(
+            Compression::Jpeg,
+            JPEG,
+            profile,
+            RenderingIntent::RelativeColorimetric,
+            None,
+            Unstoppable,
+        )
+        .is_err()
+    );
+}
