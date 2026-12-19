@@ -22,14 +22,14 @@ Pure-Rust decoder and encoder for lossless bitmap image formats: PNM (PBM, PGM, 
 |--------|---------|--------|--------|-----------|
 | **PNM** (PBM/PGM/PPM/PAM/PFM) | *(default)* | P1–P7, Pf/PF | P1–P7, Pf/PF | `P1`-`P7`/`Pf`/`PF` magic |
 | **Farbfeld** | *(default)* | ✓ | ✓ | `farbfeld` magic |
-| **BMP** | `bmp` | 1/2/4/8/16/24/32-bit, RLE, BITFIELDS | 24-bit / 32-bit | `BM` magic |
-| **ICO** | `ico` | PNG and classic DIB entries | RGBA8 PNG entries | ICO directory |
+| **BMP** | `bmp` | Indexed, truecolor, bitfields, Windows RLE, OS/2 RLE24 and Huffman | Indexed, RGB/RGBA, packed bitfields, Windows and OS/2 compression | `BM` magic |
+| **ICO** | `ico` | PNG and classic bitmap entries | RGBA8 PNG, indexed, RGB24, RGBA8 and bitfield entries | ICO directory |
 | **QOI** | `qoi` | ✓ | ✓ | `qoif` magic |
 | **TGA** | `tga` | ✓ | ✓ | header heuristic + v2 footer |
 | **Radiance HDR** | `hdr` | ✓ | ✓ | `#?RADIANCE` / `#?RGBE` |
 
-<sub>PNM decode of maxval-255 input is zero-copy — a borrowed slice into your
-buffer, no allocation. Throughput methodology and a per-machine repro command:
+<sub>Binary PGM and PPM with MAXVAL 255 can borrow samples from the input.
+Throughput methodology and a per-machine repro command:
 [benchmarks/README.md](https://github.com/imazen/zenbitmaps/blob/main/benchmarks/README.md).</sub>
 
 ## Quick start
@@ -37,21 +37,24 @@ buffer, no allocation. Throughput methodology and a per-machine repro command:
 ```toml
 [dependencies]
 zenbitmaps = "0.2"                                       # PNM + farbfeld (default)
+zenpixels = "0.6"
 # zenbitmaps = { version = "0.2", features = ["all"] }     # + BMP, QOI, TGA, HDR, SIMD, typed pixels
 ```
 
 ```rust
-use zenbitmaps::*;
-use enough::Unstoppable;
+use zenbitmaps::{PnmIntegerOptions, PnmTransfer, PnmVariant, Unstoppable};
+use zenpixels::{PixelFormat, PixelView};
 
-// Encode 2 RGB pixels to PPM (P6, maxval 255)
-let pixels = vec![255u8, 0, 0, 0, 255, 0];
-let encoded = encode_ppm(&pixels, 2, 1, PixelLayout::Rgb8, Unstoppable)?;
-
-// Decode — auto-detects the format from its magic bytes
-let decoded = decode(&encoded, Unstoppable)?;
-assert!(decoded.is_borrowed());            // zero-copy for PPM with maxval 255
-assert_eq!(decoded.pixels(), &pixels[..]);
+let samples = [255u8, 0, 0, 0, 255, 0];
+let format = PixelFormat::RGB8_SRGB;
+let view = PixelView::from_bytes(&samples, 2, 1, &format).expect("two RGB pixels");
+let ppm = zenbitmaps::encode_pnm_variant_with_options(
+    view, PnmVariant::BinaryPpm, PnmIntegerOptions::new(), Unstoppable,
+)?;
+let decoded = zenbitmaps::decode_pnm_raster(
+    &ppm, PnmTransfer::Srgb, None, Unstoppable,
+)?;
+assert_eq!(decoded.as_view().row(0), samples);
 # Ok::<(), zenbitmaps::At<zenbitmaps::BitmapError>>(())
 ```
 
@@ -63,12 +66,11 @@ and `into_owned() -> DecodeOutput<'static>` are **methods**. `PixelLayout` and
 `ImageFormat` are `#[non_exhaustive]` enums — a `match` on either needs a wildcard
 (`_ =>`) arm.
 
-**PNM encoding.** `encode_ppm` writes P6 with `MAXVAL 255` for RGB8
-and compatible 8-bit layouts, or `MAXVAL 65535` for RGB16. `encode_pgm`
-writes P5 from Gray8 or Gray16. Use `encode_pnm_variant` with a zenpixels view
-for P1 through P4, `encode_pam` for alpha, and `encode_pfm` for floating-point
-samples. The zencodec encoder selects P1 through P4 with
-`PnmEncoderConfig::with_variant`.
+**PNM options.** `PnmIntegerOptions` selects MAXVAL and transfer.
+`decode_pnm_codes` exposes exact integer codes, and `decode_pam_next_codes`
+reads sequences of arbitrary PAM tuples. `encode_pfm_view` and
+`decode_pfm_raster` expose the PFM byte order and scale convention where
+applicable.
 
 ### Output pixel layout (read `decoded.layout`)
 
@@ -155,9 +157,9 @@ and reference-test status by variant.
 - P1 (PBM ASCII), P4 (PBM binary) — 1-bit black/white
 - P2 (PGM ASCII), P5 (PGM binary) — grayscale, 8-bit and 16-bit
 - P3 (PPM ASCII), P6 (PPM binary) — RGB, 8-bit and 16-bit
-- P7 (PAM) — black-and-white, grayscale, RGB, and their alpha tuples, 8-bit and 16-bit
+- P7 (PAM) — standard display tuples and arbitrary exact-code tuples, 8-bit and 16-bit
 - PFM — floating-point grayscale and RGB (32-bit per channel)
-- Integer PNM uses the sRGB convention. PFM samples are linear.
+- Integer PNM supports explicit BT.709, sRGB and linear transfer. PFM samples are linear.
 - Decode and encode: P1–P7 and Pf/PF
 - Magic: `P1`-`P7`/`Pf`/`PF`
 
@@ -167,43 +169,45 @@ and reference-test status by variant.
 
 **BMP** (`bmp` feature):
 - All standard bit depths: 1, 2, 4, 8, 16, 24, 32
-- Compression: uncompressed, RLE4, RLE8, BITFIELDS
+- Storage includes uncompressed, RLE4, RLE8, bitfields, OS/2 RLE24 and Huffman 1D.
+- `BmpArray` reads OS/2 bitmap arrays. `encode_bmp_array` writes arrays of RGB images.
 - Palette expansion, bottom-up/top-down, grayscale detection
 - `BmpPermissiveness` levels: Strict, Standard (default), Permissive
 - Native byte order decoding via `decode_bmp_native()` (skips BGR→RGB swizzle)
-- Embedded V5 ICC profiles travel with the decoded samples. Linked profiles and unsupported color declarations produce untagged samples.
+- Embedded V5 ICC profiles travel with the samples. Inspect calibrated and linked color with `inspect_bmp_color_reference`, and supply an ICC profile with `decode_bmp_resolving_color`.
 - OS/2 Huffman 1D uses [ccitt](https://crates.io/crates/ccitt), a pure Rust T.4 codec
   that forbids unsafe code. The `bmp` feature enables it.
-- BMP encoding supports plain RGB and RGBA output. The typed zencodec encoder embeds the active RGB ICC profile in a V5 header and preserves the input sample values.
+- Writers support RGB/RGBA, explicit palettes and masks, density settings and both orientations. The zencodec writer preserves active RGB ICC profiles in V5 output.
 - Magic: `BM`
 
 **QOI** (`qoi` feature, vendored core from [rapid-qoi](https://github.com/zakarumych/rapid-qoi)):
 - RGB8 and RGBA8, lossless
-- Decode and zencodec encode retain linear or sRGB transfer signaling. The byte encoder writes the sRGB flag.
+- `encode_qoi_view` writes linear or sRGB transfer signaling. `decode_qoi_strict` validates the exact raster and end marker.
 - Row-level streaming decode via `decode_range`
 - Streaming encode via `push_rows`/`finish`
 - Magic: `qoif`
 
 **TGA** (`tga` feature):
-- Uncompressed and RLE-compressed decode (types 1–3, 9–11). Select RLE for grayscale or truecolor output via `encode_tga_view` or `TgaEncoderConfig::with_compression`.
+- Read and write raw and RLE truecolor, grayscale and indexed images.
 - Truecolor (15/16/24/32-bit), Gray8 and GrayAlpha8, and 8- or 16-bit palette indices
-- All image origins (top/bottom, left/right)
-- Decodes stored samples. TGA 2.0 extension gamma, color correction, and alpha-use metadata are not applied.
+- All four origins and legacy two-way and four-way scanline interleave
+- `decode_tga_raster` attaches TGA 2.0 gamma and alpha association. Extension and developer APIs retain auxiliary data, including color-correction tables and thumbnails.
 - Uncompressed scanlines decode directly into display order, with fused BGR/BGRA swizzling
 - Detection: header heuristic (TGA has no magic bytes)
 
 **Radiance HDR** (`hdr` feature):
-- RGBE and XYZE with new-style per-channel RLE. Decode accepts all axis orders and directions.
-- Decodes to linear `RgbF32` or photometric CIE `XyzF32` (Y in cd/m²). RGBE retains explicit primaries and reverses chained exposure and RGB color corrections.
+- RGBE and XYZE with flat and run-length storage. The decoder also accepts legacy repeat runs. Both axis orders and directions are available.
+- `decode_hdr_raster` delivers linear RGB or photometric XYZ. It reverses exposure and applies XYZ color correction in the declared or supplied RGB primaries.
 - RGBE↔f32 via IEEE 754 bit manipulation (no libm, no unsafe)
-- Encodes from `RgbF32`, `Rgb8`, or `XyzF32`. The zencodec encoder writes explicit custom primaries for matching linear RGB views.
+- `encode_hdr_view` selects file orientation and storage and writes exposure, RGB correction, view and aspect metadata.
 - Magic: `#?RADIANCE` / `#?RGBE`
 
 ## Windows icons and compressed DIBs
 
 With `ico`, use `ico::Ico::parse` to select a resolution by directory index
-and decode it to a zenpixels buffer. `ico::encode` writes one or more
-straight-alpha RGBA8 rasters as PNG icon entries.
+and decode it to a zenpixels buffer. `ico::encode_entries` writes PNG and
+classic bitmap entries in the same icon, including palette indices, packed
+bitfields, RGB and straight RGBA.
 
 The `ico` feature enables both compressed DIB codecs. To use either codec
 on its own, enable `dib-png` or `dib-jpeg` for the corresponding Windows GDI
@@ -211,16 +215,17 @@ payload.
 `dib::decode_dib` reads a separate information header and payload.
 `decode_bmp_raster` reads BMP files, including enabled compressed payloads.
 `dib::compressed_dib_header` and `dib::wrap_bmp` reuse the encoded payload.
-The compressed image supplies the active color description. Compressed DIBs
-with a custom outer color description are rejected. JPEG payloads support
-8-bit grayscale and RGB.
+An embedded ICC profile can travel in the image or the outer V5 header.
+`dib::decode_dib_resolving_color` resolves calibrated and linked color
+through a caller-supplied ICC profile. JPEG payloads support 8-bit grayscale
+and RGB.
 
 These features use the optional AGPL-3.0-only-or-commercial zenpng and zenjpeg
 dependencies. Select each feature as needed.
 
 ## Zero-copy decoding
 
-PNM files with maxval=255 (the common case) decode to a borrowed slice into your input buffer. No allocation, no copy. Formats requiring transformation (BMP row flip, farbfeld endian swap, 16-bit, non-255 maxval, PFM) allocate.
+Binary PGM and PPM with MAXVAL 255 can decode into a borrowed slice of the input buffer. Formats requiring transformation (BMP row flip, farbfeld endian swap, 16-bit, non-255 maxval, PFM) allocate.
 
 With the `rgb` feature, `as_pixels()` gives you a zero-copy typed view:
 
