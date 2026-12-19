@@ -1,0 +1,28 @@
+# zenbench-snapshot-v1 evidence_sha256=5805ac6d66b7ab847eb1bb3868356d4e72513024c7abab897082b7dbb87e5177
+# usage={"compare":["zenbench","compare","<BASELINE>",".zenbench/data/objects/5805ac6d66b7ab847eb1bb3868356d4e72513024c7abab897082b7dbb87e5177.json.gz"],"compare_exit":{"0":"confirmed non-inferiority","1":"confirmed regression","2":"invalid or inconclusive"},"decode":["zenbench","read",".zenbench/data/objects/5805ac6d66b7ab847eb1bb3868356d4e72513024c7abab897082b7dbb87e5177.json.gz","--format","json"],"read":["zenbench","read",".zenbench/data/objects/5805ac6d66b7ab847eb1bb3868356d4e72513024c7abab897082b7dbb87e5177.json.gz","--format","llm"],"syntax":"command argument arrays; replace <BASELINE> with a saved JSON/gzip/reference path; <INPUT> denotes a filesystem path that is not UTF-8"}
+# context={"cpu_class":"capacity1024_l332768K","cpu_set":[3],"execution":{"binary_sha256":"f2c779472a898bb697dcad1b6fd632e78eb4d0a3a69484d4328cf86a859fb619","confidence":0.95,"margin_pct":1.0,"mode":"iterate","scope":"linux-x86_64-zen4-1023x512","workload_id":"zenbitmaps-030-common-1023x512"},"testbed":{"arch":"x86_64","cpu_model":"AMD Ryzen 9 7900X 12-Core Processor","logical_cores":24,"os":"linux","physical_cores":12}}
+group,benchmark,mean_ns,mad_ns,n,scope,unreliable,mode,baseline,change_pct,lo_pct,hi_pct,verdict
+bmp/decode,candidate,231602.6878963132,678.0251860177804,30,within_process,false,iterate,,,,,unconfirmed
+bmp/decode,published,230478.24655720752,470.6497634674724,30,within_process,false,iterate,,,,,unconfirmed
+bmp/encode,candidate,237464.75249906656,634.0846105263225,30,within_process,false,iterate,,,,,unconfirmed
+bmp/encode,published,236751.54203341657,736.7816000000009,30,within_process,false,iterate,,,,,unconfirmed
+farbfeld/decode,candidate,152072.47424439533,980.7916408409525,30,within_process,false,iterate,,,,,unconfirmed
+farbfeld/decode,published,152721.2988447681,845.0493068916006,30,within_process,false,iterate,,,,,unconfirmed
+farbfeld/encode,candidate,314319.3473840048,2125.69743653841,30,within_process,false,iterate,,,,,unconfirmed
+farbfeld/encode,published,317111.527967033,1826.9460692307744,30,within_process,false,iterate,,,,,unconfirmed
+hdr/decode,candidate,861870.8777777776,32570.992300000056,30,within_process,false,iterate,,,,,unconfirmed
+hdr/decode,published,1467448.1666666665,45307.26760000006,30,within_process,false,iterate,,,,,unconfirmed
+hdr/encode,candidate,1764532.2333333334,7977.1293,30,within_process,false,iterate,,,,,unconfirmed
+hdr/encode,published,4340829.066666666,12664.3692,30,within_process,false,iterate,,,,,unconfirmed
+pnm/decode,candidate,42.452496536758495,1.357937835075983,30,within_process,false,iterate,,,,,unconfirmed
+pnm/decode,published,36.74319070457085,0.6816167586355876,30,within_process,false,iterate,,,,,unconfirmed
+pnm/encode,candidate,22793.54686235382,46.04805668587863,30,within_process,false,iterate,,,,,unconfirmed
+pnm/encode,published,22837.473511915076,49.031748982424254,30,within_process,false,iterate,,,,,unconfirmed
+qoi/decode,candidate,1024857.6083333334,3032.2876499999998,30,within_process,false,iterate,,,,,unconfirmed
+qoi/decode,published,980420.2166666664,3073.05915,30,within_process,false,iterate,,,,,unconfirmed
+qoi/encode,candidate,1465094.5888888892,7227.180799999769,30,within_process,false,iterate,,,,,unconfirmed
+qoi/encode,published,1487896.2111111109,6937.5795999998845,30,within_process,false,iterate,,,,,unconfirmed
+tga/decode,candidate,217596.64439278154,353.39777389705813,30,within_process,false,iterate,,,,,unconfirmed
+tga/decode,published,256396.29389580232,431.0395569659481,30,within_process,false,iterate,,,,,unconfirmed
+tga/encode,candidate,218780.02334043806,603.4216213846186,30,within_process,false,iterate,,,,,unconfirmed
+tga/encode,published,218754.47338641132,703.3224147726926,30,within_process,false,iterate,,,,,unconfirmed

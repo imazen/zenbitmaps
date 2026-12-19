@@ -134,3 +134,16 @@ The SIMD means use three processes and 16 paired rounds per group. Zenbench
 flagged 70 of 912 rounds for resource observations, so the means are
 exploratory. Peak benchmark RSS was 232 MiB. The scalar comparison used 18
 paired rounds in one process.
+
+## 0.3.0 comparison with 0.2.0
+
+The [release snapshot](baseline.csv) compares the two versions in the same
+binary on one Ryzen 9 7900X core. It covers encode and decode for each of the
+six bitmap codecs on a synthetic 1023×512 image. Each codec decoded identical
+sample bytes. Radiance added the explicit primaries header and kept the same
+encoded scanlines.
+
+The snapshot is exploratory. Zenbench rejected the confirmation run because
+of incomplete or noisy resource observations. In the exploratory run, TGA
+decode took 218 µs versus 256 µs, and zero-copy PNM decode took about 42 ns
+versus 37 ns.
