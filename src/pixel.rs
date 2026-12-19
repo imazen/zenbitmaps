@@ -42,9 +42,20 @@ pub enum PixelLayout {
     RgbF32,
     /// 4 channels, 16-bit RGBA (native endian).
     Rgba16,
+    /// Radiance photometric CIE XYZ, three native-endian f32 samples.
+    XyzF32,
 }
 
 impl PixelLayout {
+    pub(crate) const XYZF32_RADIANCE: zenpixels::PixelFormat = zenpixels::PixelFormat::new_const(
+        zenpixels::SampleLayout::XYZF32,
+        zenpixels::ColorSpace::xyz(
+            zenpixels::WhitePoint::E,
+            zenpixels::AlphaMode::None,
+            zenpixels::DiffuseWhite::new(1.0),
+        ),
+    );
+
     pub(crate) fn default_format(self) -> zenpixels::PixelFormat {
         use zenpixels::PixelFormat as Format;
         match self {
@@ -59,6 +70,7 @@ impl PixelLayout {
             Self::GrayF32 => Format::GRAYF32_LINEAR,
             Self::RgbF32 => Format::RGBF32_LINEAR,
             Self::Rgba16 => Format::RGBA16_SRGB,
+            Self::XyzF32 => Self::XYZF32_RADIANCE,
         }
     }
 

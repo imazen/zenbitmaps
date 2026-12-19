@@ -190,10 +190,10 @@ and reference-test status by variant.
 - Detection: header heuristic (TGA has no magic bytes)
 
 **Radiance HDR** (`hdr` feature):
-- RGBE format with new-style per-channel RLE. Decode accepts all axis orders and directions.
-- Decodes to `RgbF32` (linear float)
+- RGBE and XYZE with new-style per-channel RLE. Decode accepts all axis orders and directions.
+- Decodes to linear `RgbF32` or photometric CIE `XyzF32` (Y in cd/m²).
 - RGBE↔f32 via IEEE 754 bit manipulation (no libm, no unsafe)
-- Encodes from `RgbF32` or `Rgb8`
+- Encodes from `RgbF32`, `Rgb8`, or `XyzF32`.
 - Magic: `#?RADIANCE` / `#?RGBE`
 
 ## Zero-copy decoding

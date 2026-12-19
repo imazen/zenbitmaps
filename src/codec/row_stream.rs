@@ -48,9 +48,9 @@ impl RowFile {
                 Ok(v)
             }
             #[cfg(feature = "hdr")]
-            Self::Hdr(_) => {
+            Self::Hdr(samples) => {
                 let mut v = Vec::new();
-                crate::hdr::encode::write_header(&mut v, width, height);
+                crate::hdr::encode::write_header(&mut v, width, height, samples);
                 Ok(v)
             }
         }

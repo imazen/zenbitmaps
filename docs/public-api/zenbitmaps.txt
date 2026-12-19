@@ -6,7 +6,7 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zenbitmaps.txt 88 lines (supported surface) | zenbitmaps.features.txt 202 added (features: all,bmp,hdr,imgref,inventory,qoi,rgb,simd,std,tga,zencodec) | zenbitmaps.internal.txt 9 lines (9 hidden + 0 excluded-feature)
+# files: zenbitmaps.txt 89 lines (supported surface) | zenbitmaps.features.txt 202 added (features: all,bmp,hdr,imgref,inventory,qoi,rgb,simd,std,tga,zencodec) | zenbitmaps.internal.txt 9 lines (9 hidden + 0 excluded-feature)
 
 ## summary
 #
@@ -15,15 +15,15 @@
 #   free functions                             11
 #   inherent methods                            9
 #   struct fields                              13
-#   enum variants                              35
+#   enum variants                              36
 #   re-exports                                  3
 #   trait roster entries (type × trait)        32
 #   auto-trait-complete types                   7
 #
 # per-module pub lines:
-#   (root)                           80
+#   (root)                           81
 
-## items (80 lines)
+## items (81 lines)
 
 pub mod zenbitmaps
 pub use At
@@ -67,6 +67,7 @@ pub PixelLayout::Rgb8
 pub PixelLayout::RgbF32
 pub PixelLayout::Rgba16
 pub PixelLayout::Rgba8
+pub PixelLayout::XyzF32
 pub fn PixelLayout::bytes_per_pixel(&self) -> usize
 pub fn PixelLayout::channels(&self) -> usize
 pub fn PixelLayout::is_memory_compatible(&self, PixelLayout) -> bool
