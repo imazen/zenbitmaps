@@ -119,3 +119,36 @@ fn row_boundaries_preserve_the_retained_pulse_reason() {
         );
     }
 }
+
+#[test]
+fn declared_tga_compacts_gray_rgba_like_one_shot() {
+    let data = [30, 30, 30, 0, 40, 40, 40, 40];
+    let pixels = PixelView::new(&data, 2, 1, 8, &formats::RGBA8_SRGB).unwrap();
+    let job = || TgaEncoderConfig::new().job();
+    let direct = job().encoder().unwrap().encode(pixels.clone()).unwrap();
+    let decl = EncodeDeclaration::new(2, 1, PixelFormat::RGBA8_SRGB);
+    let mut rows = job().row_encoder(&decl).unwrap();
+    rows.push_rows(pixels).unwrap();
+    assert_eq!(direct.data()[16], 16);
+    assert_eq!(rows.finish().unwrap().data(), direct.data());
+}
+
+#[cfg(feature = "inventory")]
+#[test]
+fn tga_inventory_accounts_for_gray_alpha_pairs() {
+    use enough::Unstoppable;
+    use zenbitmaps::{PixelLayout, TgaDecoderConfig, encode_tga};
+    use zencodec::ResourceLimits;
+    use zencodec::decode::{DecodeJob, DecoderConfig};
+
+    let file = encode_tga(&[33, 19], 1, 1, PixelLayout::GrayAlpha8, Unstoppable).unwrap();
+    let inventory = TgaDecoderConfig::new()
+        .job()
+        .with_limits(ResourceLimits::none().with_max_memory(1))
+        .inventory(&file)
+        .unwrap();
+    assert!(inventory.parts().iter().any(|part| {
+        part.detail()
+            .is_some_and(|detail| detail.contains("output size 2 bytes exceeds memory limit 1"))
+    }));
+}

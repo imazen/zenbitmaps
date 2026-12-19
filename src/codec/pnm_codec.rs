@@ -712,13 +712,8 @@ impl<'a> zencodec::decode::DecodeJob<'a> for PnmDecodeJob {
                         h.format,
                         pnm::PnmFormat::Pgm | pnm::PnmFormat::Ppm | pnm::PnmFormat::Pam
                     );
-                let bpp = match h.format {
-                    pnm::PnmFormat::Pbm => Some(1),
-                    pnm::PnmFormat::Pfm => Some(h.depth as usize * 4),
-                    // Binary 8-bit data is borrowed, so the decoder skips the output-size check.
-                    _ if binary_8bit => None,
-                    _ => Some(h.depth as usize),
-                };
+                // Binary 8-bit data is borrowed, so the decoder skips the output-size check.
+                let bpp = (!binary_8bit).then(|| h.layout.bytes_per_pixel());
                 (h.width, h.height, bpp)
             })
         };

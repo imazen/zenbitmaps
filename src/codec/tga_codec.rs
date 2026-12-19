@@ -464,24 +464,21 @@ impl zencodec::encode::RowEncoder for TgaRowEncoder {
     fn finish_output(self) -> Result<OutputFinish<EncodeOutput>, Self::Error> {
         super::check_row_encoder(self.failed)?;
         self.pulse.check().map_err(BitmapError::from)?;
-        let (decl_w, decl_h, _) = self.declared;
-        if self.total_rows != decl_h {
+        let (width, height, format) = self.declared;
+        if self.total_rows != height {
             return Err(BitmapError::InvalidData("incomplete declared canvas".into()).into());
         }
-        let encoded = crate::tga::encode(
-            &self.data,
-            decl_w,
-            decl_h,
-            self.layout,
-            self.config.compression,
-            &self.pulse,
-        )
-        .map_err(zencodec::CodecError::of)?;
-        super::check_output_total(self.limits.as_ref(), encoded.len() as u64)?;
-        Ok(OutputFinish::forward(EncodeOutput::new(
-            encoded,
-            ImageFormat::Tga,
-        )))
+        let stride = width as usize * self.layout.bytes_per_pixel();
+        let pixels = PixelView::new(&self.data, width, height, stride, &format)
+            .map_err(|error| BitmapError::InvalidData(error.to_string()))?;
+        let encoder = TgaEncoder {
+            config: self.config,
+            limits: self.limits,
+            pulse: self.pulse,
+        };
+        Ok(OutputFinish::forward(zencodec::encode::Encoder::encode(
+            encoder, pixels,
+        )?))
     }
 }
 
@@ -627,17 +624,8 @@ impl<'a> zencodec::decode::DecodeJob<'a> for TgaDecodeJob {
         let limits = self.limits.as_ref().or(self.config.limits.as_ref());
         let output = || {
             crate::tga::decode::parse_header(data).ok().map(|h| {
-                let ch = if matches!(h.image_type, 3 | 11) {
-                    1
-                } else if h.pixel_depth == 32
-                    || (matches!(h.image_type, 1 | 9) && h.color_map_depth == 32)
-                    || (h.descriptor & 0x0F) > 0
-                {
-                    4
-                } else {
-                    3
-                };
-                (u32::from(h.width), u32::from(h.height), Some(ch))
+                let (_, bpp) = h.output_layout();
+                (u32::from(h.width), u32::from(h.height), Some(bpp))
             })
         };
         super::job_inventory(

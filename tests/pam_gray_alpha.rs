@@ -118,3 +118,64 @@ fn check_decode_paths(file: &[u8], format: &PixelFormat, expected: &[u8]) {
     assert_eq!(info.native_format, *format);
     assert_eq!(sink.bytes(), expected);
 }
+
+#[cfg(feature = "zencodec")]
+#[test]
+fn pam_expands_gray_alpha_without_losing_color_under_transparency() {
+    use std::borrow::Cow;
+    use zenbitmaps::PnmDecoderConfig;
+    use zencodec::decode::{Decode, DecodeJob, DecoderConfig};
+    use zencodec_io::{CollectSink, drive_from_slice};
+
+    let eight = b"P7\nWIDTH 2\nHEIGHT 1\nDEPTH 2\nMAXVAL 255\nTUPLTYPE GRAYSCALE_ALPHA\nENDHDR\n\x45\0\x19\x73";
+    let sixteen = b"P7\nWIDTH 2\nHEIGHT 1\nDEPTH 2\nMAXVAL 65535\nTUPLTYPE GRAYSCALE_ALPHA\nENDHDR\n\x45\x23\0\0\x19\x42\x73\x12";
+    let rgba16 =
+        [0x4523u16, 0x4523, 0x4523, 0, 0x1942, 0x1942, 0x1942, 0x7312].map(u16::to_ne_bytes);
+    for (file, format, samples) in [
+        (
+            &eight[..],
+            PixelFormat::BGRA8_SRGB,
+            &[0x45, 0x45, 0x45, 0, 0x19, 0x19, 0x19, 0x73][..],
+        ),
+        (
+            &sixteen[..],
+            PixelFormat::RGBA16_SRGB,
+            rgba16.as_flattened(),
+        ),
+    ] {
+        let preferences = [format.clone()];
+        let job = || PnmDecoderConfig::new().job();
+        let full = job()
+            .decoder(Cow::Borrowed(file), &preferences)
+            .unwrap()
+            .decode()
+            .unwrap();
+        assert_eq!(full.pixel_format(), &format);
+        assert_eq!(full.pixels().as_contiguous_bytes().unwrap(), samples);
+
+        let mut decoder = job().dyn_incremental_decoder(&preferences).unwrap();
+        let mut sink = CollectSink::new();
+        let (info, _) = drive_from_slice(&mut *decoder, file, &mut sink, None, 9).unwrap();
+        assert_eq!(info.native_format, format);
+        assert_eq!(sink.bytes(), samples);
+    }
+}
+
+#[cfg(feature = "inventory")]
+#[test]
+fn pam_inventory_accounts_for_both_bytes_of_each_deep_sample() {
+    use zenbitmaps::PnmDecoderConfig;
+    use zencodec::ResourceLimits;
+    use zencodec::decode::{DecodeJob, DecoderConfig};
+
+    let file = b"P7\nWIDTH 1\nHEIGHT 1\nDEPTH 2\nMAXVAL 65535\nTUPLTYPE GRAYSCALE_ALPHA\nENDHDR\n\x45\x23\0\0";
+    let inventory = PnmDecoderConfig::new()
+        .job()
+        .with_limits(ResourceLimits::none().with_max_memory(3))
+        .inventory(file)
+        .unwrap();
+    assert!(inventory.parts().iter().any(|part| {
+        part.detail()
+            .is_some_and(|detail| detail.contains("output size 4 bytes exceeds memory limit 3"))
+    }));
+}

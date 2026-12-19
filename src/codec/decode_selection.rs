@@ -16,9 +16,11 @@ const TARGETS: &[PixelFormat] = &[
     PixelFormat::RGBA8_SRGB,
     PixelFormat::BGRA8_SRGB,
     PixelFormat::GRAY8_SRGB,
+    PixelFormat::GRAYA8_SRGB,
     PixelFormat::RGB16_SRGB,
     PixelFormat::RGBA16_SRGB,
     PixelFormat::GRAY16_SRGB,
+    crate::PixelLayout::GRAYA16_SRGB,
     PixelFormat::RGBF32_LINEAR,
     PixelFormat::RGBAF32_LINEAR,
     PixelFormat::GRAYF32_LINEAR,
@@ -80,7 +82,12 @@ fn build_plan(source: &PixelFormat, target: &PixelFormat) -> Option<RowPlan> {
             .with_transfer(source.transfer()?)
             .with_range(source.color().range()?);
         if target.order().has_alpha_slot() {
-            color = color.with_alpha(AlphaMode::Opaque);
+            let alpha = if source.order().has_alpha_slot() {
+                source.alpha()
+            } else {
+                AlphaMode::Opaque
+            };
+            color = color.with_alpha(alpha);
         }
         PixelFormat::new(target.layout(), color).ok()?
     };
