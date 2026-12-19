@@ -306,6 +306,7 @@ pub(crate) fn decode_pixels(
                 &mut scanline_buf,
                 &mut column,
                 correction.as_ref(),
+                stop,
             )?;
             let x = orient(x, w, orientation.reverse_x);
             for (y, sample) in column.as_chunks::<12>().0.iter().enumerate() {
@@ -331,6 +332,7 @@ pub(crate) fn decode_pixels(
                 &mut scanline_buf,
                 row_out,
                 correction.as_ref(),
+                stop,
             )?;
             if orientation.reverse_x {
                 row_out.as_chunks_mut::<12>().0.reverse();
@@ -357,8 +359,9 @@ pub(crate) fn decode_scanline(
     scanline_buf: &mut [u8],
     row_out: &mut [u8],
     correction: Option<&[f64; 3]>,
+    stop: &dyn Stop,
 ) -> crate::Result<usize> {
-    let pos = decode_scanline_samples(data, pos, w, scanline_buf, row_out)?;
+    let pos = decode_scanline_samples(data, pos, w, scanline_buf, row_out, stop)?;
     if let Some(correction) = correction {
         for pixel in row_out.as_chunks_mut::<12>().0 {
             for (sample, factor) in pixel.as_chunks_mut::<4>().0.iter_mut().zip(correction) {
@@ -381,6 +384,7 @@ fn decode_scanline_samples(
     w: usize,
     scanline_buf: &mut [u8],
     row_out: &mut [u8],
+    stop: &dyn Stop,
 ) -> crate::Result<usize> {
     if pos + 4 > data.len() {
         return Err(at!(BitmapError::UnexpectedEof));
@@ -456,15 +460,103 @@ fn decode_scanline_samples(
         // Convert RGBE to f32 and write directly into output
         rgbe_scanline_to_f32(&scanline_buf[..w * 4], row_out);
     } else {
-        // Uncompressed: read flat RGBE quads
-        let needed = w * 4;
-        if pos + needed > data.len() {
-            return Err(at!(BitmapError::UnexpectedEof));
-        }
-        rgbe_scanline_to_f32(&data[pos..pos + needed], row_out);
-        pos += needed;
+        let scratch = &mut scanline_buf[..w * 4];
+        let (bytes, expanded) = flat_or_old_scanline(
+            &data[pos..],
+            w,
+            Some(scratch.as_chunks_mut::<4>().0),
+            || stop.check(),
+        )?;
+        let samples = if expanded {
+            scratch
+        } else {
+            &data[pos..pos + bytes]
+        };
+        rgbe_scanline_to_f32(samples, row_out);
+        pos += bytes;
     }
     Ok(pos)
+}
+
+/// Old Radiance scanlines interleave literal quads and repeats of the last
+/// literal. Successive repeat quads contribute higher bytes of the count.
+/// Flat rows can still feed the conversion kernel directly from the input.
+pub(crate) fn flat_or_old_scanline(
+    data: &[u8],
+    width: usize,
+    mut scratch: Option<&mut [[u8; 4]]>,
+    mut check: impl FnMut() -> Result<(), enough::StopReason>,
+) -> crate::Result<(usize, bool)> {
+    let max_bytes = width.checked_mul(4).ok_or_else(|| {
+        at!(BitmapError::InvalidData(
+            "HDR scanline size overflow".into()
+        ))
+    })?;
+    // A repeat count uses no more words than the number of pixels it represents.
+    let words = data[..data.len().min(max_bytes)].as_chunks::<4>().0;
+    let mut start = words.len();
+    for (i, block) in words.chunks(16_384).enumerate() {
+        if i != 0 {
+            check().map_err(|reason| at!(BitmapError::from(reason)))?;
+        }
+        if let Some(first) = block.iter().position(|quad| quad.starts_with(&[1, 1, 1])) {
+            start = i * 16_384 + first;
+            break;
+        }
+    }
+    if start == width {
+        return Ok((max_bytes, false));
+    }
+    if start == words.len() {
+        return Err(at!(BitmapError::UnexpectedEof));
+    }
+    if start == 0 {
+        return Err(at!(BitmapError::InvalidData(
+            "HDR repeat precedes first literal".into()
+        )));
+    }
+    let mut previous = words[start - 1];
+    if let Some(out) = scratch.as_deref_mut() {
+        out[..start].copy_from_slice(&words[..start]);
+    }
+    let mut col = start;
+    let mut shift = 0;
+    for (i, &quad) in words[start..].iter().enumerate() {
+        if i % 16_384 == 0 {
+            check().map_err(|reason| at!(BitmapError::from(reason)))?;
+        }
+        let count = if let [1, 1, 1, byte] = quad {
+            let count = u32::from(byte).checked_shl(shift).ok_or_else(|| {
+                at!(BitmapError::InvalidData(
+                    "HDR repeat count is too wide".into()
+                ))
+            })?;
+            shift += 8;
+            count as usize
+        } else {
+            previous = quad;
+            shift = 0;
+            1
+        };
+        if count > width - col {
+            return Err(at!(BitmapError::InvalidData(
+                "HDR repeat overflows scanline".into()
+            )));
+        }
+        if let Some(out) = scratch.as_deref_mut() {
+            for block in out[col..col + count].chunks_mut(16_384) {
+                if count > 16_384 {
+                    check().map_err(|reason| at!(BitmapError::from(reason)))?;
+                }
+                block.fill(previous);
+            }
+        }
+        col += count;
+        if col == width {
+            return Ok(((start + i + 1) * 4, true));
+        }
+    }
+    Err(at!(BitmapError::UnexpectedEof))
 }
 
 #[cfg(feature = "zencodec")]

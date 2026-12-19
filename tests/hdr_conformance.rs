@@ -1007,3 +1007,66 @@ fn rgbe_keeps_declared_rounded_white_point() {
     };
     assert_eq!(primaries.white_point().xy(), (0.313, 0.329));
 }
+
+// Radiance 6.0.4 pvalue -h -H -o -df returns this triple for every pixel.
+const REPEATED_RGBE: [f32; 3] = [257.0 / 256.0, 129.0 / 256.0, 65.0 / 256.0];
+
+#[test]
+fn legacy_rgbe_expands_repeat_digits_and_rejects_overruns() {
+    let short =
+        b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 3\n\x80\x40\x20\x81\x01\x01\x01\x02";
+    let wide = b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 257\n\x80\x40\x20\x81\x01\x01\x01\0\x01\x01\x01\x01";
+    for (width, file) in [(3, &short[..]), (257, &wide[..])] {
+        let expected = REPEATED_RGBE.map(f32::to_ne_bytes);
+        let decoded = decode_hdr(file, Unstoppable).unwrap();
+        assert_eq!(decoded.width, width);
+        assert_eq!(
+            decoded.pixels(),
+            expected.as_flattened().repeat(width as usize)
+        );
+        assert!(decode_hdr(&file[..file.len() - 1], Unstoppable).is_err());
+    }
+    let mut overflow = short.to_vec();
+    *overflow.last_mut().unwrap() = 3;
+    assert!(decode_hdr(&overflow, Unstoppable).is_err());
+    let mut no_literal = short.to_vec();
+    let first = no_literal.len() - 8;
+    no_literal[first..first + 4].copy_from_slice(&[1, 1, 1, 1]);
+    assert!(decode_hdr(&no_literal, Unstoppable).is_err());
+}
+
+#[cfg(feature = "zencodec")]
+#[test]
+fn legacy_rgbe_matches_pull_push_and_inventory() {
+    use std::borrow::Cow;
+    use zencodec::decode::{DecodeJob, DecoderConfig, StreamingDecode};
+    use zencodec_io::{CollectSink, drive_from_slice};
+
+    let row = [128, 64, 32, 129, 1, 1, 1, 2];
+    let mut file = b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 2 +X 3\n".to_vec();
+    let start = file.len();
+    file.extend_from_slice(&row.repeat(2));
+    let pixels = REPEATED_RGBE.map(f32::to_ne_bytes).as_flattened().repeat(6);
+    let job = || zenbitmaps::HdrDecoderConfig::new().job();
+    let mut pull = job().streaming_decoder(Cow::Borrowed(&file), &[]).unwrap();
+    for expected in pixels.as_chunks::<36>().0 {
+        assert_eq!(pull.next_batch().unwrap().unwrap().1.row(0), expected);
+    }
+    assert!(pull.next_batch().unwrap().is_none());
+
+    let mut decoder = job().dyn_incremental_decoder(&[]).unwrap();
+    let mut sink = CollectSink::new();
+    drive_from_slice(&mut *decoder, &file, &mut sink, None, 3).unwrap();
+    assert_eq!(sink.bytes(), pixels);
+
+    #[cfg(feature = "inventory")]
+    {
+        let inv = job().inventory(&file).unwrap();
+        assert!(inv.parts().iter().any(|part| {
+            part.range() == (start as u64..file.len() as u64)
+                && part.disposition() == zencodec::inventory::Disposition::ImageData
+        }));
+    }
+    #[cfg(not(feature = "inventory"))]
+    let _ = start;
+}

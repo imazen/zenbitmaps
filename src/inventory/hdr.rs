@@ -260,11 +260,15 @@ fn scan_rows(
                 }
             }
         } else {
-            let needed = w * 4;
-            if pos as u64 + needed > data.len() as u64 {
+            let count =
+                crate::hdr::decode::flat_or_old_scanline(&data[pos..], w as usize, None, || {
+                    control.check();
+                    control.reason().map_or(Ok(()), Err)
+                });
+            let Ok((bytes, _)) = count else {
                 return (row_start, false);
-            }
-            pos += needed as usize;
+            };
+            pos += bytes;
         }
     }
     (pos, true)

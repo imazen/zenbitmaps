@@ -78,7 +78,7 @@ Reference: [Truevision TGA 2.0 specification](https://raw.githubusercontent.com/
 
 ## Radiance picture
 
-Present: RGBE and XYZE, flat and run-length decoding, every valid axis order
+Present: RGBE and XYZE, flat and both Radiance run-length decoders, every valid axis order
 and direction, and exposure normalization. The writer emits RGBE or XYZE
 from the matching native sample format.
 
@@ -86,8 +86,8 @@ from the matching native sample format.
   pixel aspect and camera view. The decoder reverses chained RGBE
   color correction and exposure and carries explicit RGB primaries.
   The zencodec encoder writes custom RGB primaries.
-- [ ] Offer control over flat and scanline-RLE output and test the old
-  run notation against the Radiance tools.
+- [ ] Offer control over flat and scanline-RLE output.
+- [x] Verify legacy repeat digits against Radiance 6.0.4.
 
 Reference: [Radiance file formats](https://floyd.lbl.gov/radiance/refer/filefmts.pdf).
 
