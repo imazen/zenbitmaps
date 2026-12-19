@@ -20,7 +20,11 @@ use crate::tga::decode::{TgaHeader, parse_header};
 
 const SIGNATURE: &[u8; 18] = b"TRUEVISION-XFILE.\0";
 
-pub(crate) fn walk(data: &[u8], control: &super::WalkControl<'_>) -> Res<Inventory> {
+pub(crate) fn walk(
+    data: &[u8],
+    control: &super::WalkControl<'_>,
+    extension_color: bool,
+) -> Res<Inventory> {
     let len = data.len() as u64;
     let mut inv = Inventory::new(ImageFormat::Tga, len);
     if data.is_empty() {
@@ -259,15 +263,23 @@ pub(crate) fn walk(data: &[u8], control: &super::WalkControl<'_>) -> Res<Invento
                 PartKind::Block,
                 PartTag::Name("footer".into()),
                 foot..len,
-                Disposition::Skipped,
+                if extension_color {
+                    Disposition::Structure
+                } else {
+                    Disposition::Skipped
+                },
             )
             .with_label("TRUEVISION-XFILE")
-            .with_detail("TGA 2.0 footer; the decoder never reads it"),
+            .with_detail(if extension_color {
+                "locates the extension area"
+            } else {
+                "TGA 2.0 footer; the decoder never reads it"
+            }),
         )?;
         let ext_off = u64::from(u32_le(data, foot).unwrap_or(0));
         let dev_off = u64::from(u32_le(data, foot + 4).unwrap_or(0));
         if ext_off != 0 {
-            extension_area(&mut inv, data, &mut claimed, &h, ext_off)?;
+            extension_area(&mut inv, data, &mut claimed, &h, ext_off, extension_color)?;
         }
         if dev_off != 0 {
             developer_area(&mut inv, data, &mut claimed, dev_off, control)?;
@@ -284,6 +296,7 @@ fn extension_area(
     claimed: &mut Claimed,
     h: &TgaHeader,
     off: u64,
+    extension_color: bool,
 ) -> Res<()> {
     let len = data.len() as u64;
     let size = u64::from(u16_le(data, off).unwrap_or(0));
@@ -307,6 +320,19 @@ fn extension_area(
         .with_detail("author, comments, job and software strings; never read"),
     )?;
     if r.end - r.start >= 495 {
+        if extension_color {
+            for (rel, len, name) in [(478, 4, "image-gamma"), (494, 1, "attributes-type")] {
+                inv.push(
+                    Some(ext),
+                    Part::new(
+                        PartKind::Field,
+                        PartTag::Name(name.into()),
+                        off + rel..off + rel + len,
+                        Disposition::Structure,
+                    ),
+                )?;
+            }
+        }
         for (rel, n, name) in [
             (2u64, 41u64, "author"),
             (43, 324, "comments"),

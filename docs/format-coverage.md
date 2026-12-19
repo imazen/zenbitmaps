@@ -66,12 +66,12 @@ Present: uncompressed and RLE truecolor, grayscale and color-map decode,
 including all four origins, grayscale with alpha, and 16-bit palette
 indices. The writer emits raw or run-length encoded RGB, RGBA, gray, or gray
 with alpha.
-Decode currently interprets stored samples without applying the extension
-area's color and alpha declarations.
+The typed raster decoder and opt-in zencodec extension mode retain exact
+stored samples and attach extension gamma and alpha association.
 
-- [ ] Read and write v2 extension and developer areas, including attribute
-  type, gamma, aspect ratio, color correction, postage stamp, scanline table,
-  author fields, and application data. Honor alpha association explicitly.
+- [x] Read the TGA 2.0 extension and honor gamma and alpha association.
+- [ ] Write v2 extension areas and support developer data, color corrections,
+  postage stamps, scanline tables, and author fields.
 - [ ] Write raw and RLE palette files and packed truecolor variants with
   selectable origin. Check color-map entry sizes and interleave variants.
 

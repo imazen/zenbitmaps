@@ -6,7 +6,9 @@
 
 pub(crate) mod decode;
 mod encode;
+pub(crate) mod extension;
 pub use encode::TgaCompression;
+pub use extension::TgaExtension;
 
 use crate::alloc_util::AllocPref;
 use crate::decode::DecodeOutput;
@@ -59,6 +61,22 @@ pub(crate) fn decode_with_alloc_pref<'a>(
 
     let (pixels, layout) = decode::decode_pixels(data, &header, alloc_pref, stop)?;
     Ok(DecodeOutput::owned(pixels, width, height, layout))
+}
+
+pub(crate) fn decode_with_extension<'a>(
+    data: &'a [u8],
+    limits: Option<&Limits>,
+    alloc_pref: AllocPref,
+    stop: &dyn Stop,
+) -> crate::Result<DecodeOutput<'a>> {
+    if let Some(extension) = extension::inspect(data)? {
+        let decoded =
+            decode_with_alloc_pref(&data[..extension.offset()], limits, alloc_pref, stop)?;
+        let format = extension.format(decoded.layout)?;
+        Ok(decoded.with_pixel_format(format))
+    } else {
+        decode_with_alloc_pref(data, limits, alloc_pref, stop)
+    }
 }
 
 /// Encode pixels as TGA.

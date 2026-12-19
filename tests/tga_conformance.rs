@@ -816,3 +816,79 @@ fn tga_rle_configuration_agrees_in_the_row_and_one_shot_encoders() {
     }
     assert_eq!(stream.finish().unwrap().data(), expected);
 }
+
+fn tga_v2_rgba_fixture() -> Vec<u8> {
+    let pixels = [12u8, 30, 80, 128, 0, 0, 0, 0, 9, 10, 11, 255];
+    let mut file = encode_tga(&pixels, 3, 1, PixelLayout::Rgba8, Unstoppable).unwrap();
+    let offset = file.len() as u32;
+    let mut extension = [0u8; 495];
+    extension[..2].copy_from_slice(&495u16.to_le_bytes());
+    extension[474..478].copy_from_slice(&[4, 0, 3, 0]);
+    extension[478..482].copy_from_slice(&[22, 0, 10, 0]);
+    extension[494] = 4;
+    file.extend_from_slice(&extension);
+    file.extend_from_slice(&offset.to_le_bytes());
+    file.extend_from_slice(&[0; 4]);
+    file.extend_from_slice(b"TRUEVISION-XFILE.\0");
+    file
+}
+
+#[test]
+fn tga_extension_reports_gamma_ratio_and_alpha_association() {
+    use zenpixels::{AlphaMode, Gamma, Primaries, Transfer};
+
+    let file = tga_v2_rgba_fixture();
+    let extension = zenbitmaps::inspect_tga_extension(&file).unwrap().unwrap();
+    assert_eq!(extension.gamma(), Some((22, 10)));
+    assert_eq!(extension.pixel_aspect_ratio(), Some((4, 3)));
+    assert_eq!(extension.attributes_type(), 4);
+    let pixels = zenbitmaps::decode_tga_raster(&file, None, Unstoppable).unwrap();
+    assert_eq!(
+        pixels.format().transfer(),
+        Some(Transfer::Gamma(Gamma::new(2.2).unwrap()))
+    );
+    assert_eq!(
+        pixels.format().color().primaries(),
+        Some(Primaries::Unknown)
+    );
+    assert_eq!(pixels.format().alpha(), AlphaMode::Premultiplied);
+    assert_eq!(
+        pixels.as_view().row(0),
+        &[12, 30, 80, 128, 0, 0, 0, 0, 9, 10, 11, 255]
+    );
+}
+
+#[cfg(feature = "zencodec")]
+#[test]
+fn tga_extension_color_matches_in_preflight_pull_and_incremental_paths() {
+    use std::borrow::Cow;
+    use zencodec::decode::{Decode, DecodeJob, DecoderConfig, StreamingDecode};
+    use zencodec_io::{CollectSink, drive_from_slice};
+
+    let file = tga_v2_rgba_fixture();
+    let expected = zenbitmaps::decode_tga_raster(&file, None, Unstoppable).unwrap();
+    let job = || {
+        zenbitmaps::TgaDecoderConfig::new()
+            .with_extension_color(true)
+            .job()
+    };
+    assert_eq!(
+        job().output_info(&file).unwrap().native_format,
+        *expected.format()
+    );
+    let full = job()
+        .decoder(Cow::Borrowed(&file), &[])
+        .unwrap()
+        .decode()
+        .unwrap();
+    assert_eq!(full.pixel_format(), expected.format());
+    let mut rows = job().streaming_decoder(Cow::Borrowed(&file), &[]).unwrap();
+    let row = rows.next_batch().unwrap().unwrap().1;
+    assert_eq!(row.format(), expected.format());
+    assert_eq!(row.row(0), expected.as_view().row(0));
+    let mut incremental = job().dyn_incremental_decoder(&[]).unwrap();
+    let mut sink = CollectSink::new();
+    let (info, _) = drive_from_slice(&mut *incremental, &file, &mut sink, None, 5).unwrap();
+    assert_eq!(&info.native_format, expected.format());
+    assert_eq!(sink.bytes(), expected.as_view().row(0));
+}
