@@ -20,7 +20,7 @@ Pure-Rust decoder and encoder for lossless bitmap image formats: PNM (PBM, PGM, 
 
 | Format | Feature | Decode | Encode | Detection |
 |--------|---------|--------|--------|-----------|
-| **PNM** (PBM/PGM/PPM/PAM/PFM) | *(default)* | all 9 variants | P5/P6/P7/PFM | `P1`-`P7`/`Pf`/`PF` magic |
+| **PNM** (PBM/PGM/PPM/PAM/PFM) | *(default)* | P1–P7, Pf/PF | P1–P7, Pf/PF | `P1`-`P7`/`Pf`/`PF` magic |
 | **Farbfeld** | *(default)* | ✓ | ✓ | `farbfeld` magic |
 | **BMP** | `bmp` | 1/2/4/8/16/24/32-bit, RLE, BITFIELDS | 24-bit / 32-bit | `BM` magic |
 | **ICO** | `ico` | PNG and classic DIB entries | RGBA8 PNG entries | ICO directory |
@@ -148,7 +148,7 @@ match detect_format(&data) {
 
 ## Supported formats
 
-See [format conformance coverage](docs/format-coverage.md) for implementation
+See [format conformance coverage](https://github.com/imazen/zenbitmaps/blob/main/docs/format-coverage.md) for implementation
 and reference-test status by variant.
 
 **PNM family** (always available):
@@ -402,7 +402,7 @@ directly (`tracing::error!("{e}")`) records where it came from.
 | `dib-jpeg` | GDI BI_JPEG DIB decode and wrapping via zenjpeg |
 | `qoi` | QOI decode/encode (vendored rapid-qoi core, streaming, lossless) |
 | `tga` | TGA decode/encode (truecolor, grayscale, color-mapped, RLE) |
-| `hdr` | Radiance HDR decode/encode (RGBE, RLE, f32 output) |
+| `hdr` | Radiance HDR decode and encode (RGBE, XYZE, RLE, f32 output) |
 | `simd` | Runtime SIMD for channel swaps, packed 16-bit PNM byte order, and HDR RGBE conversion |
 | `rgb` | Typed pixel API (`RGB8`, `RGBA8`, `as_pixels()`, `encode_*_pixels()`) |
 | `imgref` | 2D buffer API (`ImgVec`/`ImgRef`, `as_imgref()`, `decode_into()`) — implies `rgb` |
@@ -414,22 +414,22 @@ The `zencodec` feature uses zencodec 0.2 and zenpixels 0.6. Pass an
 empty preference list for native output. Whole-image, push, incremental,
 and available pull decoders honor lossless layout preferences, preserving
 color interpretation and live alpha. `output_info()` describes native output.
-HDR and RGB PFM deliver three-channel linear F32. PNM integer samples use
-the common sRGB interpretation. Netpbm's nominal PGM and PPM transfer is
-BT.709, and these formats carry no tag that distinguishes the two.
+RGBE and RGB PFM deliver linear RGB F32. XYZE delivers photometric CIE XYZ
+F32. PNM integer samples use the common sRGB interpretation. Netpbm's nominal
+PGM and PPM transfer is BT.709, and these formats carry no tag that
+distinguishes the two.
 
-RGBE decode undoes cumulative `EXPOSURE`. Files with unspecified RGB
-primaries use the linear BT.709/D65 convention. Explicit BT.709/D65
-primaries are accepted, including the conventional rounded white point.
-XYZE, other explicit primaries, and non-unit `COLORCORR` return an
-unsupported-format error. The zencodec encoder linearizes sRGB8 before
-writing RGBE. The raw `encode_hdr` API treats RGB8 byte values as linear.
+RGBE decode reverses cumulative `EXPOSURE` and RGB `COLORCORR`. Explicit
+primaries travel with the decoded samples. Files with unspecified RGB
+primaries use the linear BT.709/D65 convention. The zencodec encoder
+linearizes sRGB8 before writing RGBE. The raw `encode_hdr` API treats RGB8
+byte values as linear.
 
-Binary PNM, farbfeld, top-down HDR rows, and QOI decode from bounded strips. PFM,
-uncompressed BMP, and bottom-up uncompressed TGA can request byte ranges.
-ASCII PNM, BMP RLE, bottom-up TGA RLE, and HDR stored bottom-up or by column need the whole input. QOI, integer
-PNM, farbfeld, and HDR can emit bytes before completion, while PFM, BMP,
-and TGA row encoders buffer the frame. A failed row push ends that
+Binary PNM, farbfeld, top-down HDR rows, and QOI decode from bounded strips.
+PFM, uncompressed BMP, and bottom-up uncompressed TGA can request byte ranges.
+ASCII PNM, BMP RLE, bottom-up TGA RLE, and HDR stored bottom-up or by column
+need the whole input. QOI, integer PNM, farbfeld, and HDR can emit bytes before
+completion, while PFM, BMP, and TGA row encoders buffer the frame. A failed row push ends that
 encoding session. Native writers accept their declared packed formats
 and refuse unsupported sample packing, color spaces, and alpha modes.
 

@@ -15,7 +15,7 @@ use alloc::vec::Vec;
 use enough::Stop;
 use whereat::at;
 
-/// Decode Radiance HDR data to RgbF32 pixels.
+/// Decode Radiance RGBE or XYZE data to native RGB or XYZ f32 pixels.
 ///
 /// Allocations use each site's default fallibility; for the zencodec path that
 /// honors [`AllocPreference`](zencodec::AllocPreference), call
@@ -68,7 +68,7 @@ pub(crate) fn decode_with_header(
     decode::decode_pixels(data, header, alloc_pref, stop)
 }
 
-/// Encode pixels as Radiance HDR (RGBE with new-style RLE).
+/// Encode pixels as Radiance RGBE or XYZE with new-style RLE.
 pub(crate) fn encode(
     pixels: &[u8],
     width: u32,
