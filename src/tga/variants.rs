@@ -1,0 +1,334 @@
+//! Configurable TGA writers for file-order rows and explicit palettes.
+
+use alloc::vec::Vec;
+use enough::Stop;
+use whereat::at;
+use zenpixels::{
+    AlphaMode, BitPacking, ChannelOrder, ColorSpace, PixelFormat, PixelView, Primaries, SampleType,
+    Transfer,
+};
+
+use crate::{BitmapError, Result, UnsupportedKind};
+
+use super::TgaCompression;
+
+/// Which corner of the image is stored first in the TGA file.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum TgaOrigin {
+    /// Bottom scanline first, left-to-right within the scanline.
+    #[default]
+    BottomLeft,
+    /// Bottom scanline first, right-to-left within the scanline.
+    BottomRight,
+    /// Top scanline first, left-to-right within the scanline.
+    TopLeft,
+    /// Top scanline first, right-to-left within the scanline.
+    TopRight,
+}
+
+impl TgaOrigin {
+    fn descriptor(self) -> u8 {
+        match self {
+            Self::BottomLeft => 0,
+            Self::BottomRight => 0x10,
+            Self::TopLeft => 0x20,
+            Self::TopRight => 0x30,
+        }
+    }
+}
+
+/// File order, compression, and optional TGA 2.0 color metadata.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TgaWriteOptions {
+    compression: TgaCompression,
+    origin: TgaOrigin,
+    gamma: Option<(u16, u16)>,
+    aspect: Option<(u16, u16)>,
+    extension: bool,
+}
+
+impl TgaWriteOptions {
+    /// Raw bottom-left output.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Set raw or run-length storage.
+    pub fn with_compression(mut self, compression: TgaCompression) -> Self {
+        self.compression = compression;
+        self
+    }
+    /// Select file order. The source view always starts at its top-left.
+    pub fn with_origin(mut self, origin: TgaOrigin) -> Self {
+        self.origin = origin;
+        self
+    }
+    /// Include TGA 2.0 metadata, even when no gamma or aspect is specified.
+    pub fn with_extension(mut self, extension: bool) -> Self {
+        self.extension = extension;
+        self
+    }
+    /// Write an exact gamma ratio. Both parts must be nonzero.
+    pub fn with_gamma(mut self, numerator: u16, denominator: u16) -> Self {
+        self.gamma = Some((numerator, denominator));
+        self
+    }
+    /// Write an exact pixel width-to-height ratio. Both parts must be nonzero.
+    pub fn with_pixel_aspect_ratio(mut self, numerator: u16, denominator: u16) -> Self {
+        self.aspect = Some((numerator, denominator));
+        self
+    }
+}
+
+struct ColorEncoding {
+    bits: u8,
+    alpha_bits: u8,
+    alpha_type: u8,
+    swizzle: bool,
+    gray: bool,
+}
+
+impl ColorEncoding {
+    fn from_pixel_format(format: &PixelFormat, options: TgaWriteOptions) -> Result<Self> {
+        if [options.gamma, options.aspect]
+            .into_iter()
+            .flatten()
+            .any(|(n, d)| n == 0 || d == 0)
+        {
+            return Err(invalid(
+                "TGA gamma and aspect ratios require nonzero components",
+            ));
+        }
+        let alpha_type = match format.alpha() {
+            AlphaMode::None => 0,
+            AlphaMode::Straight => 3,
+            AlphaMode::Premultiplied => 4,
+            _ => return Err(invalid("TGA writer needs declared alpha association")),
+        };
+        let order = format.order();
+        let (bits, alpha_bits) = match (format.sample(), format.packing(), order) {
+            (SampleType::U8, BitPacking::Full, ChannelOrder::Gray) => (8, 0),
+            (SampleType::U8, BitPacking::Full, ChannelOrder::GrayAlpha) => (16, 8),
+            (SampleType::U8, BitPacking::Full, ChannelOrder::Rgb | ChannelOrder::Bgr) => (24, 0),
+            (SampleType::U8, BitPacking::Full, ChannelOrder::Rgba | ChannelOrder::Bgra) => (32, 8),
+            (
+                SampleType::U16,
+                BitPacking::Bitfields {
+                    bits: [5, 5, 5, 0],
+                    shifts: [10, 5, 0, _],
+                },
+                ChannelOrder::Rgb,
+            ) => (15, 0),
+            (
+                SampleType::U16,
+                BitPacking::Bitfields {
+                    bits: [5, 5, 5, 1],
+                    shifts: [10, 5, 0, 15],
+                },
+                ChannelOrder::Rgba,
+            ) => (16, 1),
+            _ => {
+                return Err(invalid(
+                    "TGA writer requires native 8-bit channels or packed RGB555/ARGB1555",
+                ));
+            }
+        };
+        let color = format.color().clone().with_alpha(AlphaMode::None);
+        if options.gamma.is_some()
+            && !matches!(
+                color,
+                ColorSpace::Untagged { .. }
+                    | ColorSpace::Gray { .. }
+                    | ColorSpace::Rgb {
+                        primaries: Primaries::Unknown,
+                        ..
+                    }
+            )
+        {
+            return Err(invalid("a gamma-tagged TGA cannot carry RGB primaries"));
+        }
+        let supported = match (color, options.gamma, format.transfer()) {
+            (ColorSpace::Untagged { .. }, _, _) => true,
+            (_, None, Some(Transfer::Srgb)) => {
+                format.color().clone().with_alpha(AlphaMode::None)
+                    == if order.is_gray_family() {
+                        ColorSpace::GRAY_SRGB
+                    } else {
+                        ColorSpace::SRGB
+                    }
+            }
+            (_, Some((n, d)), Some(Transfer::Linear)) => n == d,
+            (_, Some((n, d)), Some(Transfer::Gamma(gamma))) => {
+                gamma.exponent() == f32::from(n) / f32::from(d)
+            }
+            _ => false,
+        };
+        if !supported {
+            return Err(invalid("TGA gamma must match the input transfer"));
+        }
+        Ok(Self {
+            bits,
+            alpha_bits,
+            alpha_type,
+            gray: order.is_gray_family(),
+            swizzle: format.sample() == SampleType::U8
+                && matches!(order, ChannelOrder::Rgb | ChannelOrder::Rgba),
+        })
+    }
+
+    fn write_pixel(&self, pixel: &[u8], out: &mut Vec<u8>) {
+        let at = out.len();
+        out.extend_from_slice(pixel);
+        if self.swizzle {
+            out.swap(at, at + 2);
+        } else if matches!(self.bits, 15 | 16) && !self.gray && cfg!(target_endian = "big") {
+            out.swap(at, at + 1);
+        }
+    }
+}
+
+pub(crate) fn encode(
+    pixels: PixelView<'_>,
+    palette: Option<(PixelView<'_>, u16)>,
+    options: TgaWriteOptions,
+    stop: &dyn Stop,
+) -> Result<Vec<u8>> {
+    let (width, height) = (pixels.width(), pixels.height());
+    if !(1..=u32::from(u16::MAX)).contains(&width) || !(1..=u32::from(u16::MAX)).contains(&height) {
+        return Err(at!(BitmapError::DimensionsTooLarge { width, height }));
+    }
+    let rle = options.compression == TgaCompression::RunLength;
+    let mut output = Vec::new();
+    reserve(&mut output, 18)?;
+    output.resize(18, 0);
+    output[12..14].copy_from_slice(&(width as u16).to_le_bytes());
+    output[14..16].copy_from_slice(&(height as u16).to_le_bytes());
+    let (color, image_type, pixel_bits, index_bounds) = if let Some((palette, start)) = palette {
+        let colors = palette.width();
+        let end = u32::from(start)
+            .checked_add(colors)
+            .filter(|&end| end <= 65_536)
+            .ok_or_else(|| invalid("TGA palette range exceeds 65536"))?;
+        if palette.height() != 1 || !(1..=u32::from(u16::MAX)).contains(&colors) {
+            return Err(invalid(
+                "TGA palette must have one row with 1 through 65535 entries",
+            ));
+        }
+        let color = ColorEncoding::from_pixel_format(palette.format(), options)?;
+        let index = pixels.format().layout();
+        if color.gray
+            || index.order() != ChannelOrder::Generic(1)
+            || !index.packing().is_full()
+            || !matches!(index.sample(), SampleType::U8 | SampleType::U16)
+        {
+            return Err(invalid(
+                "TGA palette images require RGB entries and generic U8/U16 indices",
+            ));
+        }
+        output[1] = 1;
+        output[3..5].copy_from_slice(&start.to_le_bytes());
+        output[5..7].copy_from_slice(&(colors as u16).to_le_bytes());
+        output[7] = color.bits;
+        let bpp = palette.format().layout().bytes_per_pixel();
+        reserve(&mut output, colors as usize * bpp)?;
+        for pixel in palette.row(0)[..colors as usize * bpp].chunks_exact(bpp) {
+            color.write_pixel(pixel, &mut output);
+        }
+        (
+            color,
+            1,
+            (index.sample().byte_size() * 8) as u8,
+            Some(u32::from(start)..end),
+        )
+    } else {
+        let color = ColorEncoding::from_pixel_format(pixels.format(), options)?;
+        let image_type = if color.gray { 3 } else { 2 };
+        let bits = color.bits;
+        (color, image_type, bits, None)
+    };
+    output[2] = image_type + if rle { 8 } else { 0 };
+    output[16] = pixel_bits;
+    let descriptor = options.origin.descriptor();
+    output[17] = descriptor | color.alpha_bits;
+    let bpp = pixels.format().layout().bytes_per_pixel();
+    let row_bytes = width as usize * bpp;
+    let mut row = Vec::new();
+    reserve(&mut row, row_bytes)?;
+    for file_y in 0..height {
+        stop.check()
+            .map_err(|reason| at!(BitmapError::from(reason)))?;
+        let source_y = if descriptor & 0x20 != 0 {
+            file_y
+        } else {
+            height - file_y - 1
+        };
+        let data = &pixels.row(source_y)[..row_bytes];
+        row.clear();
+        for x in 0..width as usize {
+            let source_x = if descriptor & 0x10 != 0 {
+                width as usize - x - 1
+            } else {
+                x
+            };
+            let pixel = &data[source_x * bpp..(source_x + 1) * bpp];
+            if let Some(bounds) = &index_bounds {
+                let code = match pixel {
+                    [byte] => u16::from(*byte),
+                    [a, b] => u16::from_ne_bytes([*a, *b]),
+                    _ => unreachable!("index format validated"),
+                };
+                if !bounds.contains(&u32::from(code)) {
+                    return Err(invalid("TGA index is outside its palette"));
+                }
+                row.extend_from_slice(&code.to_le_bytes()[..bpp]);
+            } else {
+                color.write_pixel(pixel, &mut row);
+            }
+        }
+        reserve(
+            &mut output,
+            row_bytes + if rle { width as usize } else { 0 },
+        )?;
+        if rle {
+            super::encode::write_rle_row(&row, bpp, &mut output);
+        } else {
+            output.extend_from_slice(&row);
+        }
+    }
+    if options.extension
+        || options.gamma.is_some()
+        || options.aspect.is_some()
+        || color.alpha_type == 4
+    {
+        let offset =
+            u32::try_from(output.len()).map_err(|_| invalid("TGA extension offset exceeds u32"))?;
+        let mut extension = [0u8; 495];
+        extension[..2].copy_from_slice(&495u16.to_le_bytes());
+        for (offset, ratio) in [(474, options.aspect), (478, options.gamma)] {
+            if let Some((n, d)) = ratio {
+                extension[offset..offset + 2].copy_from_slice(&n.to_le_bytes());
+                extension[offset + 2..offset + 4].copy_from_slice(&d.to_le_bytes());
+            }
+        }
+        extension[494] = color.alpha_type;
+        reserve(&mut output, 495 + 26)?;
+        output.extend_from_slice(&extension);
+        output.extend_from_slice(&offset.to_le_bytes());
+        output.extend_from_slice(&[0; 4]);
+        output.extend_from_slice(b"TRUEVISION-XFILE.\0");
+    }
+    Ok(output)
+}
+
+fn invalid(message: &'static str) -> crate::At<BitmapError> {
+    at!(BitmapError::UnsupportedVariant(
+        UnsupportedKind::Feature,
+        message.into()
+    ))
+}
+
+fn reserve(output: &mut Vec<u8>, additional: usize) -> Result<()> {
+    output
+        .try_reserve(additional)
+        .map_err(|_| at!(BitmapError::OutOfMemory("TGA output".into())))
+}

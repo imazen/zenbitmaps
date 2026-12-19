@@ -10,23 +10,23 @@
 ## summary
 #
 #   pub modules                                 2
-#   pub types (struct/enum/trait/alias)        57
+#   pub types (struct/enum/trait/alias)        59
 #   pub consts/statics                         10
-#   free functions                             52
-#   inherent methods                           32
+#   free functions                             54
+#   inherent methods                           38
 #   struct fields                               7
-#   enum variants                              13
+#   enum variants                              17
 #   re-exports                                  1
-#   trait roster entries (type × trait)       126
-#   auto-trait-complete types                  20
+#   trait roster entries (type × trait)       136
+#   auto-trait-complete types                  22
 #   auto-trait exceptions                      31
 #
 # per-module pub lines:
-#   (root)                          158
+#   (root)                          172
 #   dib                               6
 #   ico                              10
 
-## items (174 lines)
+## items (188 lines)
 
 pub mod dib
 #[non_exhaustive] pub enum dib::Compression
@@ -59,6 +59,11 @@ pub HdrCompression::RunLength
 #[non_exhaustive] pub enum TgaCompression
 pub TgaCompression::RunLength
 pub TgaCompression::Uncompressed
+#[non_exhaustive] pub enum TgaOrigin
+pub TgaOrigin::BottomLeft
+pub TgaOrigin::BottomRight
+pub TgaOrigin::TopLeft
+pub TgaOrigin::TopRight
 pub struct BmpDecodeJob
 pub struct BmpDecoder<'a>
 pub struct BmpDecoderConfig
@@ -147,6 +152,13 @@ pub fn TgaExtension<'a>::bytes(self) -> &'a [u8]
 pub fn TgaExtension<'a>::gamma(self) -> core::option::Option<(u16, u16)>
 pub fn TgaExtension<'a>::pixel_aspect_ratio(self) -> core::option::Option<(u16, u16)>
 pub struct TgaRowEncoder
+pub struct TgaWriteOptions
+pub fn TgaWriteOptions::new() -> Self
+pub fn TgaWriteOptions::with_compression(self, TgaCompression) -> Self
+pub fn TgaWriteOptions::with_extension(self, bool) -> Self
+pub fn TgaWriteOptions::with_gamma(self, u16, u16) -> Self
+pub fn TgaWriteOptions::with_origin(self, TgaOrigin) -> Self
+pub fn TgaWriteOptions::with_pixel_aspect_ratio(self, u16, u16) -> Self
 pub trait DecodePixel: core::marker::Copy + 'static + pixel_traits::private::Sealed
 pub fn DecodePixel::layout() -> PixelLayout
 pub trait EncodePixel: core::marker::Copy + 'static + pixel_traits::private::Sealed
@@ -195,7 +207,9 @@ pub fn encode_ppm_pixels<P: EncodePixel>(&[P], u32, u32, impl enough::Stop) -> R
 pub fn encode_qoi(&[u8], u32, u32, PixelLayout, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
 pub fn encode_qoi_view(zenpixels::pixel::view::PixelView<'_>, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
 pub fn encode_tga(&[u8], u32, u32, PixelLayout, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
+pub fn encode_tga_indexed(zenpixels::pixel::view::PixelView<'_>, zenpixels::pixel::view::PixelView<'_>, u16, TgaWriteOptions, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
 pub fn encode_tga_view(zenpixels::pixel::view::PixelView<'_>, TgaCompression, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
+pub fn encode_tga_with_options(zenpixels::pixel::view::PixelView<'_>, TgaWriteOptions, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
 pub fn inspect_tga_extension(&[u8]) -> Result<core::option::Option<TgaExtension<'_>>>
 pub fn probe_bmp(&[u8]) -> Result<BmpMetadata>
 pub type BGR8 = rgb::formats::bgr::Bgr<u8>
@@ -203,7 +217,7 @@ pub type BGRA8 = rgb::formats::bgra::Bgra<u8>
 pub type RGB8 = rgb::formats::rgb::Rgb<u8>
 pub type RGBA8 = rgb::formats::rgba::Rgba<u8>
 
-## trait impls (59 types)
+## trait impls (61 types)
 
 BitmapError: From<zencodec::capabilities::UnsupportedOperation>, zencodec::error::CategorizedError
 BmpDecodeJob: zencodec::traits::decoding::DecodeJob<'a>
@@ -254,7 +268,9 @@ TgaEncodeJob: zencodec::traits::encoding::EncodeJob
 TgaEncoder: zencodec::traits::encoder::Encoder
 TgaEncoderConfig: Clone, Debug, Default, zencodec::traits::encoding::EncoderConfig
 TgaExtension<'a>: Clone, Copy, Debug
+TgaOrigin: Clone, Copy, Debug, Default, Eq, PartialEq
 TgaRowEncoder: zencodec::traits::encoder::RowEncoder
+TgaWriteOptions: Clone, Copy, Debug, Default
 dib::Compression: Clone, Copy, Debug, Eq, PartialEq
 ico::Ico<'a>: Debug
 ico::IcoEntry<'a>: Clone, Debug
@@ -267,7 +283,7 @@ whereat::at::At<zencodec::error::CodecError>: From<BitmapError>
 
 ## auto traits
 
-20 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+22 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
 BmpDecodeJob: !RefUnwindSafe !UnwindSafe
 BmpDecoder<'a>: !RefUnwindSafe !UnwindSafe
 BmpEncodeJob: !RefUnwindSafe !UnwindSafe

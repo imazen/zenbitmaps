@@ -797,6 +797,32 @@ pub fn decode_tga_raster(
         })
 }
 
+#[cfg(feature = "tga")]
+pub use tga::variants::{TgaOrigin, TgaWriteOptions};
+
+/// Encode a truecolor or grayscale TGA, including RGB555 and ARGB1555 views.
+#[cfg(feature = "tga")]
+pub fn encode_tga_with_options(
+    pixels: zenpixels::PixelView<'_>,
+    options: TgaWriteOptions,
+    stop: impl Stop,
+) -> Result<alloc::vec::Vec<u8>> {
+    tga::variants::encode(pixels, None, options, &stop)
+}
+
+/// Encode indexed TGA from exact U8 or U16 generic indices and a one-row palette.
+/// `palette_start` is the first code represented by the palette.
+#[cfg(feature = "tga")]
+pub fn encode_tga_indexed(
+    indices: zenpixels::PixelView<'_>,
+    palette: zenpixels::PixelView<'_>,
+    palette_start: u16,
+    options: TgaWriteOptions,
+    stop: impl Stop,
+) -> Result<alloc::vec::Vec<u8>> {
+    tga::variants::encode(indices, Some((palette, palette_start)), options, &stop)
+}
+
 /// Encode a zenpixels view as uncompressed or run-length encoded TGA.
 ///
 /// Accepts Gray8, GrayAlpha8, RGB8, BGR8, RGBA8 and BGRA8 sRGB views.

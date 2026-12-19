@@ -156,7 +156,7 @@ fn swap_color_channels(row: &mut [u8], bpp: usize) {
     }
 }
 
-fn write_rle_row(mut row: &[u8], bpp: usize, output: &mut Vec<u8>) {
+pub(crate) fn write_rle_row(mut row: &[u8], bpp: usize, output: &mut Vec<u8>) {
     while !row.is_empty() {
         let limit = row.len().min(128 * bpp);
         let pixel = &row[..bpp];
