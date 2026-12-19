@@ -1026,6 +1026,81 @@ pub fn encode_qoi_view(
 
 // ── BMP (auto-detected, or explicit) ─────────────────────────────────
 
+#[cfg(feature = "bmp")]
+pub use bmp::{BmpCalibration, BmpColorReference};
+
+/// Read a calibrated or linked BMP color reference without loading a profile.
+#[cfg(feature = "bmp")]
+pub fn inspect_bmp_color_reference(
+    data: &[u8],
+    stop: impl Stop,
+) -> Result<Option<BmpColorReference<'_>>> {
+    let header = bmp::decode::parse_bmp_header_with_stop(data, limits::DEFAULT_MAX_PIXELS, &stop)?;
+    Ok(header.color.reference(data))
+}
+
+/// Resolve calibrated or linked BMP color through a caller-supplied ICC profile.
+/// Never opens the file named in a linked profile. If the resolver returns no
+/// profile, the corresponding pixels retain their untagged descriptor.
+#[cfg(feature = "bmp")]
+pub fn decode_bmp_resolving_color(
+    data: &[u8],
+    limits: Option<&Limits>,
+    stop: impl Stop,
+    resolve: impl FnOnce(BmpColorReference<'_>) -> Result<Option<alloc::sync::Arc<[u8]>>>,
+) -> Result<zenpixels::PixelBuf> {
+    let (mut decoded, header) = bmp::decode_with_header_and_alloc_pref(
+        data,
+        limits,
+        bmp::BmpPermissiveness::Standard,
+        alloc_util::AllocPref::CodecDefault,
+        &stop,
+    )?;
+    if let Some(reference) = header.color.reference(data)
+        && let Some(profile) = resolve(reference)?
+    {
+        stop.check()
+            .map_err(|reason| at!(BitmapError::from(reason)))?;
+        let format = decoded.pixel_format();
+        let gray = format.order().is_gray_family();
+        let signature = if gray { b"GRAY" } else { b"RGB " };
+        bmp::check_limits(limits, &header, profile.len())?;
+        if profile.len() > bmp::color::MAX_ICC_BYTES
+            || bmp::color::validated_profile(&profile, signature).map(<[u8]>::len)
+                != Some(profile.len())
+        {
+            return Err(at!(BitmapError::InvalidData(
+                "resolved BMP ICC does not match the decoded layout".into()
+            )));
+        }
+        let intent = match reference {
+            BmpColorReference::Calibrated(calibration) => calibration.intent(),
+            BmpColorReference::Linked { intent, .. } => Some(intent),
+        }
+        .and_then(bmp::color::windows_intent)
+        .unwrap_or_else(|| bmp::color::icc_intent(&profile));
+        let color =
+            zenpixels::ColorSpace::icc(profile, if gray { 1 } else { 3 }, format.alpha(), intent);
+        let format = zenpixels::PixelFormat::new(format.layout(), color)
+            .map_err(|error| at!(BitmapError::InvalidData(alloc::format!("{error}"))))?;
+        decoded = decoded.with_pixel_format(format);
+    }
+    decoded
+        .into_pixel_buf()
+        .map_err(crate::decode::buffer_error)
+}
+
+/// Write a V4/V5 calibrated or linked-color BMP with RGB8 or straight RGBA8 samples.
+/// The caller-provided reference describes the samples; no conversion is applied.
+#[cfg(feature = "bmp")]
+pub fn encode_bmp_color_reference(
+    pixels: zenpixels::PixelView<'_>,
+    reference: BmpColorReference<'_>,
+    stop: impl Stop,
+) -> Result<alloc::vec::Vec<u8>> {
+    bmp::encode::encode_color_reference(pixels, reference, &stop)
+}
+
 /// Probe BMP metadata without decoding pixels.
 ///
 /// Returns resolution (DPI), pixel layout, dimensions, and color table

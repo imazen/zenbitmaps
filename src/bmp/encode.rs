@@ -376,6 +376,118 @@ fn get_rgba(pixels: &[u8], idx: usize, layout: PixelLayout) -> crate::Result<(u8
     })
 }
 
+pub(crate) fn encode_color_reference(
+    view: zenpixels::PixelView<'_>,
+    reference: super::color::BmpColorReference<'_>,
+    stop: &dyn Stop,
+) -> crate::Result<Vec<u8>> {
+    use super::color::{BmpColorReference, CS_LINKED, MAX_ICC_BYTES};
+    use zenpixels::{AlphaMode, SampleLayout};
+
+    let reject = || {
+        at!(BitmapError::UnsupportedVariant(
+            UnsupportedKind::Feature,
+            "BMP color-reference encoding requires RGB8 or straight RGBA8".into(),
+        ))
+    };
+    let layout = match (view.format().layout(), view.format().alpha()) {
+        (SampleLayout::RGB8, AlphaMode::None) => PixelLayout::Rgb8,
+        (SampleLayout::BGR8, AlphaMode::None) => PixelLayout::Bgr8,
+        (SampleLayout::RGBA8, AlphaMode::Straight) => PixelLayout::Rgba8,
+        (SampleLayout::BGRA8, AlphaMode::Straight) => PixelLayout::Bgra8,
+        _ => return Err(reject()),
+    };
+    let alpha = layout.bytes_per_pixel() == 4;
+    let width = view.width();
+    let height = view.height();
+    let (dib_size, profile_size) = match reference {
+        BmpColorReference::Calibrated(calibration) => (
+            if calibration.intent().is_some() {
+                124
+            } else {
+                108
+            },
+            0,
+        ),
+        BmpColorReference::Linked { name, .. } => {
+            if name.is_empty() || name.contains(&0) || name.len() >= MAX_ICC_BYTES {
+                return Err(at!(BitmapError::InvalidHeader(
+                    "invalid linked BMP profile name".into()
+                )));
+            }
+            (124, name.len() + 1)
+        }
+    };
+    stop.check()
+        .map_err(|reason| at!(BitmapError::from(reason)))?;
+    let bytes = view
+        .to_contiguous_bytes()
+        .map_err(crate::decode::buffer_error)?;
+    let mut file = encode_bmp(&bytes, width, height, layout, alpha, None, stop)?;
+    let extra = dib_size - 40;
+    let raster_end = file
+        .len()
+        .checked_add(extra)
+        .ok_or_else(|| at!(BitmapError::DimensionsTooLarge { width, height }))?;
+    let file_len = raster_end
+        .checked_add(profile_size)
+        .and_then(|size| u32::try_from(size).ok())
+        .ok_or_else(|| at!(BitmapError::DimensionsTooLarge { width, height }))?;
+    file.try_reserve_exact(extra + profile_size)
+        .map_err(|_| at!(BitmapError::OutOfMemory("BMP color extension".into())))?;
+    let old_len = file.len();
+    file.resize(file_len as usize, 0);
+    file.copy_within(54..old_len, 54 + extra);
+    file[54..54 + extra].fill(0);
+    file[2..6].copy_from_slice(&file_len.to_le_bytes());
+    file[10..14].copy_from_slice(&((14 + dib_size) as u32).to_le_bytes());
+    file[14..18].copy_from_slice(&(dib_size as u32).to_le_bytes());
+    if alpha {
+        file[30..34].copy_from_slice(&3_u32.to_le_bytes());
+        for (field, mask) in file[54..70].as_chunks_mut::<4>().0.iter_mut().zip([
+            0x00ff_0000u32,
+            0x0000_ff00,
+            0x0000_00ff,
+            0xff00_0000,
+        ]) {
+            *field = mask.to_le_bytes();
+        }
+    }
+    match reference {
+        BmpColorReference::Calibrated(calibration) => {
+            for (field, value) in file[74..110]
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .zip(calibration.endpoints().into_iter().flatten())
+            {
+                *field = value.to_le_bytes();
+            }
+            for (field, value) in file[110..122]
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .zip(calibration.gamma())
+            {
+                *field = value.to_le_bytes();
+            }
+            if let Some(intent) = calibration.intent() {
+                file[122..126].copy_from_slice(&intent.to_le_bytes());
+            }
+        }
+        BmpColorReference::Linked { name, intent } => {
+            file[70..74].copy_from_slice(&CS_LINKED.to_le_bytes());
+            file[122..126].copy_from_slice(&intent.to_le_bytes());
+            file[126..130].copy_from_slice(&((raster_end - 14) as u32).to_le_bytes());
+            file[130..134].copy_from_slice(&(profile_size as u32).to_le_bytes());
+            file[raster_end..raster_end + name.len()].copy_from_slice(name);
+        }
+    }
+    stop.check()
+        .map_err(|reason| at!(BitmapError::from(reason)))?;
+    Ok(file)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

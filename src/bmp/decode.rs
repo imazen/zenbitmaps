@@ -553,10 +553,10 @@ impl<'a> BmpDecoderState<'a> {
         Ok(len.and_then(|len| self.bytes.pos.checked_add(len)))
     }
 
-    /// Walk RLE packet boundaries up to the proposed ICC offset. SizeImage
+    /// Walk RLE packet boundaries up to the proposed profile offset. SizeImage
     /// is advisory, and a `00 01` inside an absolute packet is pixel data.
     fn rle_end_before_profile(&self, stop: &dyn Stop) -> crate::Result<Option<usize>> {
-        let Some(start) = super::color::embedded_offset(self.bytes.data) else {
+        let Some(start) = super::color::profile_offset(self.bytes.data) else {
             return Ok(None);
         };
         let Some(mut remaining) = self.bytes.data.get(self.bytes.pos..start) else {

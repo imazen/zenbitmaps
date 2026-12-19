@@ -4,8 +4,8 @@ use zenpixels::{AlphaMode, ColorSpace, PixelFormat, RenderingIntent};
 
 use crate::PixelLayout;
 
+const CS_CALIBRATED: u32 = 0;
 pub(crate) const CS_EMBEDDED: u32 = 0x4D42_4544;
-#[cfg(feature = "inventory")]
 pub(crate) const CS_LINKED: u32 = 0x4C49_4E4B;
 const CS_SRGB: u32 = 0x7352_4742;
 const CS_WINDOWS: u32 = 0x5769_6E20;
@@ -18,16 +18,72 @@ fn field(data: &[u8], offset: usize) -> Option<u32> {
     ))
 }
 
-pub(super) fn embedded_offset(data: &[u8]) -> Option<usize> {
-    (field(data, 14 + 56)? == CS_EMBEDDED)
+pub(super) fn profile_offset(data: &[u8]) -> Option<usize> {
+    matches!(field(data, 14 + 56)?, CS_EMBEDDED | CS_LINKED)
         .then(|| (field(data, 14 + 112)? as usize).checked_add(14))
         .flatten()
+}
+
+/// Fixed-point endpoints and tone curves from a calibrated BMP header.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BmpCalibration {
+    endpoints: [[i32; 3]; 3],
+    gamma: [u32; 3],
+    intent: Option<u32>,
+}
+
+impl BmpCalibration {
+    /// Define RGB endpoint XYZ triples (signed 2.30) and gamma (unsigned 16.16).
+    pub const fn new(endpoints: [[i32; 3]; 3], gamma: [u32; 3]) -> Self {
+        Self {
+            endpoints,
+            gamma,
+            intent: None,
+        }
+    }
+
+    /// Preserve a V5 rendering intent as its Windows header value.
+    pub const fn with_intent(mut self, intent: u32) -> Self {
+        self.intent = Some(intent);
+        self
+    }
+
+    /// Endpoint XYZ triples in red, green, blue order.
+    pub const fn endpoints(self) -> [[i32; 3]; 3] {
+        self.endpoints
+    }
+
+    /// Gamma values in red, green, blue order.
+    pub const fn gamma(self) -> [u32; 3] {
+        self.gamma
+    }
+
+    /// V5 rendering intent, when present.
+    pub const fn intent(self) -> Option<u32> {
+        self.intent
+    }
+}
+
+/// A BMP color description that may require a caller-provided profile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum BmpColorReference<'a> {
+    /// Endpoints, tone curves and optional Windows rendering intent.
+    Calibrated(BmpCalibration),
+    /// A Windows-1252 profile name without its trailing NUL, and the V5 intent.
+    Linked { name: &'a [u8], intent: u32 },
 }
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum BmpColor {
     Srgb,
     Untagged,
+    Calibrated(BmpCalibration),
+    Linked {
+        start: usize,
+        len: usize,
+        intent: u32,
+    },
     Embedded {
         start: usize,
         len: usize,
@@ -42,26 +98,67 @@ impl BmpColor {
         }
         match field(data, 14 + 56) {
             Some(CS_SRGB | CS_WINDOWS) => Self::Srgb,
+            Some(CS_CALIBRATED) => {
+                let endpoints = core::array::from_fn(|channel| {
+                    core::array::from_fn(|axis| {
+                        field(data, 14 + 60 + (channel * 3 + axis) * 4).unwrap_or(0) as i32
+                    })
+                });
+                let gamma =
+                    core::array::from_fn(|channel| field(data, 14 + 96 + channel * 4).unwrap_or(0));
+                let intent = if dib_size == 124 {
+                    field(data, 14 + 108)
+                } else {
+                    None
+                };
+                Self::Calibrated(BmpCalibration {
+                    endpoints,
+                    gamma,
+                    intent,
+                })
+            }
+            Some(CS_LINKED) if dib_size == 124 => {
+                let start = profile_offset(data);
+                let len = field(data, 14 + 116).unwrap_or(0) as usize;
+                match (start, pixel_end) {
+                    (Some(start), Some(end))
+                        if start >= end && (2..=MAX_ICC_BYTES).contains(&len) =>
+                    {
+                        let intent = field(data, 14 + 108).unwrap_or(0);
+                        Self::Linked { start, len, intent }
+                    }
+                    _ => Self::Untagged,
+                }
+            }
             Some(CS_EMBEDDED) if dib_size == 124 => {
-                let start = embedded_offset(data);
+                let start = profile_offset(data);
                 let len = field(data, 14 + 116).unwrap_or(0) as usize;
                 match (start, pixel_end) {
                     (Some(start), Some(end))
                         if start >= end && (132..=MAX_ICC_BYTES).contains(&len) =>
                     {
-                        let intent = match field(data, 14 + 108) {
-                            Some(1) => Some(RenderingIntent::Saturation),
-                            Some(2) => Some(RenderingIntent::RelativeColorimetric),
-                            Some(4) => Some(RenderingIntent::Perceptual),
-                            Some(8) => Some(RenderingIntent::AbsoluteColorimetric),
-                            _ => None,
-                        };
+                        let intent = field(data, 14 + 108).and_then(windows_intent);
                         Self::Embedded { start, len, intent }
                     }
                     _ => Self::Untagged,
                 }
             }
             _ => Self::Untagged,
+        }
+    }
+
+    pub(crate) fn reference(self, data: &[u8]) -> Option<BmpColorReference<'_>> {
+        match self {
+            Self::Calibrated(calibrated) => Some(BmpColorReference::Calibrated(calibrated)),
+            Self::Linked { start, len, intent } => {
+                let bytes = data.get(start..start.checked_add(len)?)?;
+                let end = bytes.iter().position(|&byte| byte == 0)?;
+                (end > 0).then_some(BmpColorReference::Linked {
+                    name: &bytes[..end],
+                    intent,
+                })
+            }
+            _ => None,
         }
     }
 
@@ -101,6 +198,16 @@ impl BmpColor {
             _ => ColorSpace::untagged(sample_layout.channels() as u8, alpha),
         };
         PixelFormat::new(sample_layout, color).expect("BMP color uses the decoded sample layout")
+    }
+}
+
+pub(crate) fn windows_intent(value: u32) -> Option<RenderingIntent> {
+    match value {
+        1 => Some(RenderingIntent::Saturation),
+        2 => Some(RenderingIntent::RelativeColorimetric),
+        4 => Some(RenderingIntent::Perceptual),
+        8 => Some(RenderingIntent::AbsoluteColorimetric),
+        _ => None,
     }
 }
 
