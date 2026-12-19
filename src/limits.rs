@@ -17,18 +17,17 @@ pub const DEFAULT_MAX_PIXELS: u64 = 120_000_000;
 /// Resource limits for decode/encode operations.
 ///
 /// When no limits are provided, decoders still apply two always-on default
-/// ceilings: [`DEFAULT_MAX_MEMORY_BYTES`] (1 GiB output bytes) and
-/// [`DEFAULT_MAX_PIXELS`] (120 MP). Set `max_memory_bytes` / `max_pixels`
+/// ceilings of 1 GiB of output bytes and 120 megapixels. Set `max_memory_bytes` / `max_pixels`
 /// explicitly to raise or lower either (use `Some(u64::MAX)` to opt out).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Limits {
     pub max_width: Option<u64>,
     pub max_height: Option<u64>,
     /// Maximum pixel count (width * height).
-    /// Defaults to [`DEFAULT_MAX_PIXELS`] (120 MP) when `None`.
+    /// Defaults to 120 megapixels when `None`.
     pub max_pixels: Option<u64>,
     /// Maximum memory bytes for output buffer allocation.
-    /// Defaults to [`DEFAULT_MAX_MEMORY_BYTES`] (1 GiB) when `None`.
+    /// Defaults to 1 GiB when `None`.
     pub max_memory_bytes: Option<u64>,
 }
 

@@ -12,7 +12,9 @@ use enough::Stop;
 use zencodec::decode::{DecodeCapabilities, DecodeOutput, OutputInfo};
 use zencodec::encode::{EncodeCapabilities, EncodeOutput};
 use zencodec::{ImageFormat, ImageInfo, Metadata, ResourceLimits};
-use zenpixels::{ChannelOrder, ColorSpace, PixelBuf, PixelFormat, PixelView, SampleType};
+#[cfg(test)]
+use zenpixels::ColorSpace;
+use zenpixels::{ChannelOrder, PixelBuf, PixelFormat, PixelView, SampleType};
 
 use crate::error::BitmapError;
 use crate::limits::Limits;
@@ -103,6 +105,8 @@ pub(crate) fn trivial_decode_resources(
 // Per-format codec modules
 // ══════════════════════════════════════════════════════════════════════
 
+mod decode_selection;
+use decode_selection::negotiate_bitmap_output;
 mod operating_point;
 mod row_stream;
 mod strips;
@@ -168,77 +172,6 @@ pub use tga_codec::*;
 // Shared helpers
 // ══════════════════════════════════════════════════════════════════════
 
-const BITMAP_DECODE_TARGETS: &[PixelFormat] = &[
-    PixelFormat::RGB8_SRGB,
-    PixelFormat::RGBA8_SRGB,
-    PixelFormat::BGRA8_SRGB,
-    PixelFormat::GRAY8_SRGB,
-    PixelFormat::RGB16_SRGB,
-    PixelFormat::RGBA16_SRGB,
-    PixelFormat::GRAY16_SRGB,
-    PixelFormat::RGBF32_LINEAR,
-    PixelFormat::RGBAF32_LINEAR,
-    PixelFormat::GRAYF32_LINEAR,
-];
-
-/// Apply source-aware preferred pixel-format negotiation to a decoded bitmap.
-///
-/// Preserves high-bit-depth (e.g. Farbfeld 16-bit) and HDR float (Radiance `.hdr`)
-/// fidelity unless the caller explicitly requested an acceptable SDR reduction,
-/// and supports lossless swizzles, alpha padding (`RGB8 -> RGBA8/BGRA8`), and widening.
-pub(crate) fn negotiate_bitmap_output(
-    output: DecodeOutput,
-    preferred: &[PixelFormat],
-) -> DecodeOutput {
-    if preferred.is_empty() {
-        return output;
-    }
-    let (pixels, details) = output.into_parts();
-    let Some(target) = zencodec::decode::negotiate_decode_target(
-        pixels.format(),
-        preferred,
-        BITMAP_DECODE_TARGETS,
-        pixels.attached_claims(),
-        zencodec::decode::DecodeNegotiationPolicy::PreferLosslessThenRequested,
-    ) else {
-        return DecodeOutput::from_parts(pixels, details);
-    };
-    let source = pixels.format();
-    let policy = zenpixels_convert::ConvertPolicy::codec_fit();
-    let converted = if source.order().is_gray_family() == target.order().is_gray_family()
-        && target.sample() != SampleType::F32
-    {
-        zenpixels_convert::PixelPlan::convert_to_layout(
-            &pixels.as_view(),
-            target.layout(),
-            zenpixels::AlphaMode::Opaque,
-            &policy,
-        )
-        .unwrap_or(pixels)
-    } else {
-        let dst_fmt = if target.order().has_alpha_slot() && !source.order().has_alpha_slot() {
-            PixelFormat::new(
-                target.layout(),
-                target
-                    .color()
-                    .clone()
-                    .with_alpha(zenpixels::AlphaMode::Opaque),
-            )
-            .ok()
-        } else {
-            Some(target)
-        };
-        match dst_fmt {
-            Some(dst_fmt) => {
-                zenpixels_convert::PixelPlan::convert(&pixels.as_view(), &dst_fmt, &policy)
-                    .unwrap_or(pixels)
-            }
-            None => pixels,
-        }
-    };
-    DecodeOutput::from_parts(converted, details)
-}
-
 pub(crate) fn contiguous_bytes<'a>(
     pixels: &PixelView<'a>,
 ) -> Result<Cow<'a, [u8]>, whereat::At<zencodec::CodecError>> {
@@ -273,16 +206,18 @@ pub(crate) fn convert_limits(limits: &ResourceLimits) -> Limits {
 
 pub(crate) fn header_to_image_info(header: &crate::pnm::PnmHeader) -> ImageInfo {
     use crate::PixelLayout;
-    let has_alpha = matches!(
-        header.layout,
-        PixelLayout::Rgba8 | PixelLayout::Bgra8 | PixelLayout::Rgba16
-    );
+    let has_alpha = header
+        .layout
+        .default_format()
+        .layout()
+        .order()
+        .has_alpha_slot();
     let bit_depth: u8 = match header.layout {
         PixelLayout::GrayF32 | PixelLayout::RgbF32 => 32,
         _ if header.maxval > 255 => 16,
         _ => 8,
     };
-    // PFM is linear float; all other PNM variants are sRGB
+    // PFM is linear. For integer PNM, keep the common sRGB convention.
     let cicp = match header.layout {
         PixelLayout::GrayF32 | PixelLayout::RgbF32 => {
             zencodec::Cicp::new(1, 8, 0, true) // BT.709 primaries, Linear transfer
@@ -300,16 +235,19 @@ pub(crate) fn header_to_image_info(header: &crate::pnm::PnmHeader) -> ImageInfo 
 pub(crate) fn layout_to_pixel_format(layout: crate::PixelLayout) -> PixelFormat {
     use crate::PixelLayout;
     match layout {
-        PixelLayout::Gray8 => PixelFormat::GRAY8_SRGB,
-        PixelLayout::Gray16 => PixelFormat::GRAY16_SRGB,
-        PixelLayout::Rgb8 => PixelFormat::RGB8_SRGB,
-        PixelLayout::Rgb16 => PixelFormat::RGB16_SRGB,
-        PixelLayout::Rgba8 => PixelFormat::RGBA8_SRGB,
-        PixelLayout::GrayF32 => PixelFormat::GRAYF32_LINEAR,
-        PixelLayout::RgbF32 => PixelFormat::RGBAF32_LINEAR,
         PixelLayout::Bgr8 | PixelLayout::Bgrx8 => PixelFormat::RGB8_SRGB,
-        PixelLayout::Bgra8 => PixelFormat::BGRA8_SRGB,
-        PixelLayout::Rgba16 => PixelFormat::RGBA16_SRGB,
+        _ => layout.default_format(),
+    }
+}
+
+pub(crate) fn decoded_pixel_format(layout: crate::PixelLayout, has_alpha: bool) -> PixelFormat {
+    let format = layout_to_pixel_format(layout);
+    if !has_alpha && format.layout().order().has_alpha_slot() {
+        format
+            .with_alpha(zenpixels::AlphaMode::Opaque)
+            .expect("layout has an alpha slot")
+    } else {
+        format
     }
 }
 
@@ -322,145 +260,29 @@ fn buffer_err_to_bitmap(e: whereat::At<zenpixels::BufferError>) -> whereat::At<B
     }
 }
 
-pub(crate) fn layout_to_pixel_buffer(
-    decoded: &crate::decode::DecodeOutput<'_>,
-) -> crate::Result<PixelBuf> {
+fn layout_to_pixel_buffer(decoded: crate::decode::DecodeOutput<'_>) -> crate::Result<PixelBuf> {
     use crate::PixelLayout;
-    use rgb::AsPixels as _;
 
-    let w = decoded.width as usize;
-    let h = decoded.height as usize;
-    let bytes = decoded.pixels();
-
-    match decoded.layout {
-        PixelLayout::Gray8 => {
-            let pixels: &[rgb::Gray<u8>] = bytes.as_pixels();
-            PixelBuf::from_imgvec(
-                imgref::ImgVec::new(pixels.to_vec(), w, h),
-                ColorSpace::GRAY_SRGB,
-            )
-            .map_err(buffer_err_to_bitmap)
-        }
-        PixelLayout::Gray16 => {
-            let pixels: Vec<rgb::Gray<u16>> = bytes
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|c| rgb::Gray::new(u16::from_ne_bytes([c[0], c[1]])))
-                .collect();
-            PixelBuf::from_imgvec(imgref::ImgVec::new(pixels, w, h), ColorSpace::GRAY_SRGB)
-                .map_err(buffer_err_to_bitmap)
-        }
-        PixelLayout::Rgb8 => {
-            let pixels: &[rgb::Rgb<u8>] = bytes.as_pixels();
-            PixelBuf::from_imgvec(imgref::ImgVec::new(pixels.to_vec(), w, h), ColorSpace::SRGB)
-                .map_err(buffer_err_to_bitmap)
-        }
-        PixelLayout::Rgba8 => {
-            let pixels: &[rgb::Rgba<u8>] = bytes.as_pixels();
-            PixelBuf::from_imgvec(
-                imgref::ImgVec::new(pixels.to_vec(), w, h),
-                ColorSpace::SRGB_ALPHA,
-            )
-            .map_err(buffer_err_to_bitmap)
-        }
-        PixelLayout::GrayF32 => {
-            let pixels: Vec<rgb::Gray<f32>> = bytes
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|c| rgb::Gray::new(f32::from_ne_bytes([c[0], c[1], c[2], c[3]])))
-                .collect();
-            PixelBuf::from_imgvec(imgref::ImgVec::new(pixels, w, h), ColorSpace::GRAY_LINEAR)
-                .map_err(buffer_err_to_bitmap)
-        }
-        PixelLayout::RgbF32 => {
-            // RgbF32 → promote to RgbaF32 (PFM has no alpha concept)
-            let pixels: Vec<rgb::Rgba<f32>> = bytes
-                .as_chunks::<12>()
-                .0
-                .iter()
-                .map(|c| {
-                    let r = f32::from_ne_bytes([c[0], c[1], c[2], c[3]]);
-                    let g = f32::from_ne_bytes([c[4], c[5], c[6], c[7]]);
-                    let b = f32::from_ne_bytes([c[8], c[9], c[10], c[11]]);
-                    rgb::Rgba { r, g, b, a: 1.0 }
-                })
-                .collect();
-            PixelBuf::from_imgvec(
-                imgref::ImgVec::new(pixels, w, h),
-                ColorSpace::LINEAR_SRGB_ALPHA,
-            )
-            .map_err(buffer_err_to_bitmap)
-        }
+    let (width, height, layout) = (decoded.width, decoded.height, decoded.layout);
+    let pixels = match layout {
         PixelLayout::Bgr8 => {
-            // BGR → convert to RGB
-            let pixels: Vec<rgb::Rgb<u8>> = bytes
-                .as_chunks::<3>()
-                .0
-                .iter()
-                .map(|c| rgb::Rgb {
-                    r: c[2],
-                    g: c[1],
-                    b: c[0],
-                })
-                .collect();
-            PixelBuf::from_imgvec(imgref::ImgVec::new(pixels, w, h), ColorSpace::SRGB)
-                .map_err(buffer_err_to_bitmap)
+            let mut pixels = decoded.into_pixel_bytes();
+            for pixel in pixels.as_chunks_mut::<3>().0 {
+                pixel.swap(0, 2);
+            }
+            pixels
         }
-        PixelLayout::Bgra8 => {
-            let pixels: &[rgb::alt::BGRA<u8>] = bytes.as_pixels();
-            PixelBuf::from_imgvec(
-                imgref::ImgVec::new(pixels.to_vec(), w, h),
-                ColorSpace::SRGB_ALPHA,
-            )
-            .map_err(buffer_err_to_bitmap)
-        }
-        PixelLayout::Bgrx8 => {
-            // BGRX → convert to RGB (strip padding byte, swizzle BGR→RGB)
-            let pixels: Vec<rgb::Rgb<u8>> = bytes
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|c| rgb::Rgb {
-                    r: c[2],
-                    g: c[1],
-                    b: c[0],
-                })
-                .collect();
-            PixelBuf::from_imgvec(imgref::ImgVec::new(pixels, w, h), ColorSpace::SRGB)
-                .map_err(buffer_err_to_bitmap)
-        }
-        PixelLayout::Rgb16 => {
-            let pixels: Vec<rgb::Rgb<u16>> = bytes
-                .as_chunks::<6>()
-                .0
-                .iter()
-                .map(|c| rgb::Rgb {
-                    r: u16::from_ne_bytes([c[0], c[1]]),
-                    g: u16::from_ne_bytes([c[2], c[3]]),
-                    b: u16::from_ne_bytes([c[4], c[5]]),
-                })
-                .collect();
-            PixelBuf::from_imgvec(imgref::ImgVec::new(pixels, w, h), ColorSpace::SRGB)
-                .map_err(buffer_err_to_bitmap)
-        }
-        PixelLayout::Rgba16 => {
-            let pixels: Vec<rgb::Rgba<u16>> = bytes
-                .as_chunks::<8>()
-                .0
-                .iter()
-                .map(|c| rgb::Rgba {
-                    r: u16::from_ne_bytes([c[0], c[1]]),
-                    g: u16::from_ne_bytes([c[2], c[3]]),
-                    b: u16::from_ne_bytes([c[4], c[5]]),
-                    a: u16::from_ne_bytes([c[6], c[7]]),
-                })
-                .collect();
-            PixelBuf::from_imgvec(imgref::ImgVec::new(pixels, w, h), ColorSpace::SRGB_ALPHA)
-                .map_err(buffer_err_to_bitmap)
-        }
-    }
+        PixelLayout::Bgrx8 => decoded
+            .pixels()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .flat_map(|&[b, g, r, _]| [r, g, b])
+            .collect(),
+        _ => return decoded.into_pixel_buf().map_err(buffer_err_to_bitmap),
+    };
+    PixelBuf::from_bytes(pixels, width, height, layout_to_pixel_format(layout))
+        .map_err(buffer_err_to_bitmap)
 }
 
 /// Run an inventory walk the way the decode path treats the input under this job's settings.
@@ -528,9 +350,22 @@ pub(crate) fn job_inventory(
         if let Err(e) = crate::limits::check_dimensions(w, h, limits) {
             why = Some(e.error().to_string());
         } else if let Some(bpp) = bpp {
+            let icc_bytes = inv
+                .parts()
+                .iter()
+                .filter(|p| {
+                    p.disposition()
+                        == zencodec::inventory::Disposition::Metadata(
+                            zencodec::inventory::MetadataKind::Icc,
+                        )
+                })
+                .try_fold(0usize, |sum, p| {
+                    sum.checked_add(usize::try_from(p.range().end - p.range().start).ok()?)
+                });
             let out = (w as usize)
                 .checked_mul(h as usize)
-                .and_then(|px| px.checked_mul(bpp));
+                .and_then(|px| px.checked_mul(bpp))
+                .and_then(|pixels| pixels.checked_add(icc_bytes?));
             match out {
                 None => why = Some("output size overflows usize".into()),
                 Some(out) => {
@@ -564,7 +399,7 @@ pub(crate) fn job_inventory(
 
 #[cfg(any(feature = "bmp", feature = "qoi"))]
 pub(crate) fn decode_output_with_info_and_descriptor(
-    decoded: &crate::decode::DecodeOutput<'_>,
+    decoded: crate::decode::DecodeOutput<'_>,
     info: ImageInfo,
     descriptor: PixelFormat,
 ) -> crate::Result<DecodeOutput> {
@@ -575,16 +410,10 @@ pub(crate) fn decode_output_with_info_and_descriptor(
 }
 
 pub(crate) fn decode_output_from_internal(
-    decoded: &crate::decode::DecodeOutput<'_>,
-    format: ImageFormat,
+    decoded: crate::decode::DecodeOutput<'_>,
+    info: ImageInfo,
 ) -> crate::Result<DecodeOutput> {
-    let has_alpha = matches!(
-        decoded.layout,
-        crate::PixelLayout::Rgba8 | crate::PixelLayout::Bgra8 | crate::PixelLayout::Rgba16
-    );
-    let info = ImageInfo::new(decoded.width, decoded.height, format)
-        .with_alpha(has_alpha)
-        .with_source_encoding_details(BitmapSourceEncoding);
+    let format = info.format;
     let mut pixels = layout_to_pixel_buffer(decoded)?;
     // Evidence describes the normalized current samples, not the source maxval.
     // PFM is floating point and has no canonical integer-grid statement.
@@ -608,6 +437,57 @@ pub(crate) fn wrap_sink_error(
     err: zencodec::decode::SinkError,
 ) -> whereat::At<zencodec::CodecError> {
     BitmapError::InvalidData(err.to_string()).into()
+}
+
+/// Require a stored layout and color interpretation the file writer can carry.
+fn validate_encode_format(
+    format: &PixelFormat,
+    supported: &[PixelFormat],
+) -> Result<(), whereat::At<zencodec::CodecError>> {
+    let supported_opaque = format.alpha() == zenpixels::AlphaMode::Opaque
+        && format
+            .clone()
+            .with_alpha(zenpixels::AlphaMode::Straight)
+            .is_ok_and(|straight| supported.contains(&straight));
+    if supported.contains(format) || supported_opaque {
+        Ok(())
+    } else {
+        Err(BitmapError::from(zencodec::UnsupportedOperation::PixelFormat).into())
+    }
+}
+
+/// A logically opaque view may still contain arbitrary stored alpha. The
+/// raw writers accept it only when the stored lane already encodes opacity.
+fn validate_encode_opacity(
+    pixels: &PixelView<'_>,
+    stop: &dyn Stop,
+) -> Result<(), whereat::At<zencodec::CodecError>> {
+    let format = pixels.format();
+    if format.alpha() != zenpixels::AlphaMode::Opaque || pixels.attached_claims().all_opaque {
+        return Ok(());
+    }
+    let bpp = format.layout().bytes_per_pixel();
+    let alpha_bytes = format.sample().byte_size();
+    for y in 0..pixels.height() {
+        stop.check().map_err(BitmapError::from)?;
+        let active = &pixels.row(y)[..pixels.width() as usize * bpp];
+        if active
+            .chunks_exact(bpp)
+            .any(|pixel| pixel[bpp - alpha_bytes..].iter().any(|&v| v != 255))
+        {
+            return Err(BitmapError::from(zencodec::UnsupportedOperation::PixelFormat).into());
+        }
+    }
+    Ok(())
+}
+
+fn check_row_encoder(failed: bool) -> Result<(), whereat::At<zencodec::CodecError>> {
+    if failed {
+        return Err(
+            BitmapError::InvalidData("row encoder failed on an earlier operation".into()).into(),
+        );
+    }
+    Ok(())
 }
 
 /// Shared declaration validation for `EncodeJob::plan_encode` and `EncodeJob::row_encoder`.
@@ -635,21 +515,18 @@ pub(crate) fn validate_encode_declaration(
     Ok(())
 }
 
-/// Checked encode-policy admission for carrier-free sRGB bitmap encoders
-/// (formats with no ICC or CICP writers).
+/// Admit the checked color policy independently of unrelated encode settings.
 ///
 /// Admits [`EncodePolicy::none`](zencodec::encode::EncodePolicy::none) and any
 /// [`ColorEmitPolicy`](zencodec::ColorEmitPolicy), rejecting `strict` and any
-/// future `#[non_exhaustive]` field atomically without mutating `slot`.
+/// future `#[non_exhaustive]` field atomically.
 #[cfg(any(feature = "bmp", feature = "qoi"))]
-pub(crate) fn admit_carrier_free_encode_policy(
-    slot: &mut Option<zencodec::encode::EncodePolicy>,
+pub(crate) fn admit_color_encode_policy(
     policy: zencodec::encode::EncodePolicy,
-) -> Result<(), zencodec::UnsupportedOperation> {
+) -> Result<Option<zencodec::encode::EncodePolicy>, zencodec::UnsupportedOperation> {
     use zencodec::encode::EncodePolicy;
     if policy == EncodePolicy::none() {
-        *slot = None;
-        return Ok(());
+        return Ok(None);
     }
     let mut admitted = EncodePolicy::none();
     admitted.color = policy.color;
@@ -657,8 +534,7 @@ pub(crate) fn admit_carrier_free_encode_policy(
     if admitted != policy {
         return Err(zencodec::UnsupportedOperation::EncodePolicy);
     }
-    *slot = Some(policy);
-    Ok(())
+    Ok(Some(policy))
 }
 
 /// Validate output color representability under a checked `EncodePolicy` for
@@ -667,7 +543,7 @@ pub(crate) fn admit_carrier_free_encode_policy(
 /// Unchecked encodes (`policy == None`) are left untouched; checked encodes
 /// delegate to [`zencodec::color::resolve_color_emit`] so non-sRGB pixel
 /// formats fail loudly before output.
-#[cfg(any(feature = "bmp", feature = "qoi"))]
+#[cfg(feature = "bmp")]
 pub(crate) fn validate_carrier_free_encode_color(
     format: &PixelFormat,
     policy: Option<zencodec::encode::EncodePolicy>,
@@ -703,7 +579,7 @@ pub(crate) fn admit_carrier_free_metadata_policy(
     meta: Metadata,
     policy: zencodec::MetadataPolicy,
 ) -> Result<(), zencodec::encode::BoxedError> {
-    use zencodec::{IccRetention, Orientation};
+    use zencodec::Orientation;
     let refuse = || {
         let err: whereat::At<zencodec::CodecError> =
             BitmapError::from(zencodec::UnsupportedOperation::MetadataRetention).into();
@@ -728,14 +604,7 @@ pub(crate) fn admit_carrier_free_metadata_policy(
     }
 
     let fields = policy.fields();
-    let keeps_icc = match fields.icc {
-        IccRetention::Drop => false,
-        IccRetention::KeepNonSrgb => meta
-            .icc_profile
-            .as_deref()
-            .is_some_and(|icc| !zenpixels::icc::IccIdentification::is_common_srgb(icc)),
-        _ => meta.icc_profile.is_some(),
-    };
+    let keeps_icc = retains_icc(meta.icc_profile.as_deref(), policy);
     let keeps_orientation =
         fields.exif.orientation.keeps() && meta.orientation != Orientation::Identity;
     // QOI (colorspace=0) and BMP always signal sRGB on readback, so Cicp::SRGB
@@ -754,6 +623,16 @@ pub(crate) fn admit_carrier_free_metadata_policy(
         return Err(refuse());
     }
     Ok(())
+}
+
+#[cfg(any(feature = "bmp", feature = "qoi"))]
+fn retains_icc(profile: Option<&[u8]>, policy: zencodec::MetadataPolicy) -> bool {
+    use zencodec::IccRetention;
+    profile.is_some_and(|icc| match policy.fields().icc {
+        IccRetention::Drop => false,
+        IccRetention::KeepNonSrgb => !zenpixels::icc::IccIdentification::is_common_srgb(icc),
+        _ => true,
+    })
 }
 
 #[cfg(test)]
@@ -2339,10 +2218,10 @@ mod tests {
         assert_eq!(decoded.width(), 2);
         assert_eq!(decoded.height(), 2);
 
-        // HDR decodes to RgbaF32 (promoted from RgbF32)
+        assert!(!decoded.has_alpha());
         let buf = decoded.into_buffer();
-        let rgba_img = buf.as_view().as_imgref::<rgb::Rgba<f32>>().unwrap();
-        let result = rgba_img.buf();
+        let rgb_img = buf.as_view().as_imgref::<rgb::Rgb<f32>>().unwrap();
+        let result = rgb_img.buf();
 
         // RGBE is lossy — verify within epsilon
         let eps = 0.02;
@@ -2365,11 +2244,6 @@ mod tests {
                 "pixel {i} b: expected {}, got {}",
                 orig.b,
                 got.b
-            );
-            assert!(
-                (got.a - 1.0).abs() < f32::EPSILON,
-                "pixel {i} a: expected 1.0, got {}",
-                got.a
             );
         }
     }
@@ -2532,8 +2406,8 @@ mod tests {
         assert_eq!(decoded.height(), 2);
 
         let buf = decoded.into_buffer();
-        let rgba_img = buf.as_view().as_imgref::<rgb::Rgba<f32>>().unwrap();
-        let result = rgba_img.buf();
+        let rgb_img = buf.as_view().as_imgref::<rgb::Rgb<f32>>().unwrap();
+        let result = rgb_img.buf();
         let all_pixels: Vec<rgb::Rgb<f32>> = row0.into_iter().chain(row1).collect();
 
         let eps = 0.02;
@@ -2875,7 +2749,13 @@ mod bitmap_negotiate_tests {
         // 1. RGB8 -> RGBA8 / BGRA8 expansion succeeds with Opaque alpha.
         let rgb = PixelBuf::from_bytes(vec![10, 20, 30], 1, 1, PixelFormat::RGB8_SRGB).unwrap();
         let info = ImageInfo::new(1, 1, ImageFormat::Pnm);
-        let out = negotiate_bitmap_output(DecodeOutput::new(rgb, info), &[PixelFormat::BGRA8_SRGB]);
+        let out = negotiate_bitmap_output(
+            DecodeOutput::new(rgb, info),
+            &[PixelFormat::BGRA8_SRGB],
+            None,
+            &enough::Unstoppable,
+        )
+        .unwrap();
         assert_eq!(out.pixels().format().layout(), SampleLayout::BGRA8);
         assert_eq!(out.pixels().format().color().alpha(), AlphaMode::Opaque);
         assert_eq!(out.pixels().row(0), &[30, 20, 10, 255]);
@@ -2892,15 +2772,23 @@ mod bitmap_negotiate_tests {
         let out_ff = negotiate_bitmap_output(
             DecodeOutput::new(ff, info_ff),
             &[PixelFormat::RGBA8_SRGB, PixelFormat::RGBA16_SRGB],
-        );
+            None,
+            &enough::Unstoppable,
+        )
+        .unwrap();
         assert_eq!(out_ff.pixels().format().layout(), SampleLayout::RGBA16);
 
         // 3. Radiance HDR F32 with [RGB8_SRGB] refuses unanchored float HDR -> 8-bit SDR flattening.
         let hdr = PixelBuf::from_typed(vec![2.5f32, 1.0, 0.25], 1, 1, PixelFormat::RGBF32_LINEAR)
             .unwrap();
         let info_hdr = ImageInfo::new(1, 1, ImageFormat::Hdr);
-        let out_hdr =
-            negotiate_bitmap_output(DecodeOutput::new(hdr, info_hdr), &[PixelFormat::RGB8_SRGB]);
+        let out_hdr = negotiate_bitmap_output(
+            DecodeOutput::new(hdr, info_hdr),
+            &[PixelFormat::RGB8_SRGB],
+            None,
+            &enough::Unstoppable,
+        )
+        .unwrap();
         assert_eq!(out_hdr.pixels().format().layout(), SampleLayout::RGBF32);
     }
 }

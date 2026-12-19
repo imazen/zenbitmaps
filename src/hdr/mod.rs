@@ -1,7 +1,7 @@
 //! Radiance HDR (.hdr / RGBE) image format decoder and encoder (internal).
 //!
 //! Radiance HDR stores high dynamic range images using RGBE encoding
-//! (shared exponent). Output is always `RgbF32` (3 channels, 32-bit float).
+//! or XYZE (shared exponent). Output is native-endian linear RGB or CIE XYZ f32.
 
 pub(crate) mod decode;
 pub(crate) mod encode;
@@ -15,7 +15,7 @@ use alloc::vec::Vec;
 use enough::Stop;
 use whereat::at;
 
-/// Decode Radiance HDR data to RgbF32 pixels.
+/// Decode Radiance RGBE or XYZE data to native RGB or XYZ f32 pixels.
 ///
 /// Allocations use each site's default fallibility; for the zencodec path that
 /// honors [`AllocPreference`](zencodec::AllocPreference), call
@@ -36,7 +36,24 @@ pub(crate) fn decode_with_alloc_pref<'a>(
     alloc_pref: AllocPref,
     stop: &dyn Stop,
 ) -> crate::Result<DecodeOutput<'a>> {
-    let (width, height, offset) = decode::parse_header(data)?;
+    let header = decode::parse_header(data)?;
+    let pixels = decode_with_header(data, &header, limits, alloc_pref, stop)?;
+    let decoded = DecodeOutput::owned(pixels, header.width, header.height, header.layout());
+    Ok(if header.primaries.is_some() {
+        decoded.with_pixel_format(header.pixel_format())
+    } else {
+        decoded
+    })
+}
+
+pub(crate) fn decode_with_header(
+    data: &[u8],
+    header: &decode::HdrHeader,
+    limits: Option<&Limits>,
+    alloc_pref: AllocPref,
+    stop: &dyn Stop,
+) -> crate::Result<Vec<u8>> {
+    let (width, height) = (header.width, header.height);
     limits::check_dimensions(width, height, limits)?;
     let out_bytes = (width as usize)
         .checked_mul(height as usize)
@@ -48,16 +65,10 @@ pub(crate) fn decode_with_alloc_pref<'a>(
         })?;
     limits::check_output_size(out_bytes, limits)?;
     stop.check().map_err(|r| at!(BitmapError::from(r)))?;
-    let pixels = decode::decode_pixels(data, offset, width, height, alloc_pref, stop)?;
-    Ok(DecodeOutput::owned(
-        pixels,
-        width,
-        height,
-        PixelLayout::RgbF32,
-    ))
+    decode::decode_pixels(data, header, alloc_pref, stop)
 }
 
-/// Encode pixels as Radiance HDR (RGBE with new-style RLE).
+/// Encode pixels as Radiance RGBE or XYZE with new-style RLE.
 pub(crate) fn encode(
     pixels: &[u8],
     width: u32,
@@ -65,5 +76,12 @@ pub(crate) fn encode(
     layout: PixelLayout,
     stop: &dyn Stop,
 ) -> crate::Result<Vec<u8>> {
-    encode::encode_hdr(pixels, width, height, layout, stop)
+    encode::encode_hdr(
+        pixels,
+        width,
+        height,
+        encode::HdrSamples::from_raw_layout(layout)?,
+        None,
+        stop,
+    )
 }

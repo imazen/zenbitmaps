@@ -79,6 +79,12 @@ pub(crate) fn decode_pixels(
 ///
 /// Processes 8 u16s (16 bytes) per iteration for pipeline-friendly throughput.
 /// src and dst must have equal length and be a multiple of 2.
+#[cfg(target_endian = "big")]
+pub(crate) fn be16_to_ne_bulk(src: &[u8], dst: &mut [u8]) {
+    dst.copy_from_slice(src);
+}
+
+#[cfg(target_endian = "little")]
 #[inline]
 pub(crate) fn be16_to_ne_bulk(src: &[u8], dst: &mut [u8]) {
     debug_assert_eq!(src.len(), dst.len());

@@ -613,3 +613,206 @@ fn cancellation_encode_tga() {
         Err(BitmapError::Cancelled(_))
     ));
 }
+
+#[test]
+fn grayscale_alpha_roundtrips_native_samples_in_raw_and_rle() {
+    let pixels = [190, 1, 23, 128, 84, 0, 84, 0];
+    let raw = encode_tga(&pixels, 2, 2, PixelLayout::GrayAlpha8, Unstoppable).unwrap();
+    assert_eq!((raw[2], raw[16], raw[17]), (3, 16, 8));
+    assert_eq!(&raw[18..], &[84, 0, 84, 0, 190, 1, 23, 128]);
+    let rle = build_simple_tga(11, 2, 2, 16, 0x28, &[1, 190, 1, 23, 128, 0x81, 84, 0]);
+    for file in [raw, rle] {
+        assert_eq!(detect_format(&file), Some(ImageFormat::Tga));
+        let decoded = decode(&file, Unstoppable).unwrap();
+        assert_eq!(decoded.layout, PixelLayout::GrayAlpha8);
+        assert_eq!(decoded.pixel_format(), zenpixels::PixelFormat::GRAYA8_SRGB);
+        assert_eq!(decoded.pixels(), pixels);
+        #[cfg(feature = "zencodec")]
+        assert_tga_variant_decode_paths(&file, &decoded);
+    }
+    #[cfg(feature = "zencodec")]
+    {
+        use zencodec::encode::{EncodeDeclaration, EncodeJob, Encoder, EncoderConfig, RowEncoder};
+        let format = zenpixels::PixelFormat::GRAYA8_SRGB;
+        let view = zenpixels::PixelView::new(&pixels, 2, 2, 4, &format).unwrap();
+        let job = || TgaEncoderConfig::new().job();
+        let one = job().encoder().unwrap().encode(view.clone()).unwrap();
+        let mut rows = job()
+            .row_encoder(&EncodeDeclaration::new(2, 2, format.clone()))
+            .unwrap();
+        rows.push_rows(view).unwrap();
+        assert_eq!(rows.finish().unwrap().data(), one.data());
+        assert_eq!(
+            decode_tga(one.data(), Unstoppable).unwrap().pixels(),
+            pixels
+        );
+    }
+}
+
+#[test]
+fn tga_uses_full_16_bit_palette_indices_and_nonzero_palette_base() {
+    let palette = [12, 34, 56, 78, 80, 91, 100, 110];
+    let first = 0x102u16;
+    let second = 0x103u16;
+    let low = first.to_le_bytes();
+    let high = second.to_le_bytes();
+    let raw = [low, high, high].concat();
+    let rle = [&[0][..], &low, &[0x81], &high].concat();
+    for (kind, pixels) in [(1, raw), (9, rle)] {
+        let file = build_tga(
+            kind,
+            3,
+            1,
+            16,
+            0x28,
+            1,
+            first,
+            2,
+            32,
+            &[],
+            &palette,
+            &pixels,
+        );
+        assert_eq!(detect_format(&file), Some(ImageFormat::Tga));
+        let decoded = decode_tga(&file, Unstoppable).unwrap();
+        assert_eq!(decoded.layout, PixelLayout::Rgba8);
+        assert_eq!(
+            decoded.pixels(),
+            [56, 34, 12, 78, 100, 91, 80, 110, 100, 91, 80, 110]
+        );
+        #[cfg(feature = "zencodec")]
+        assert_tga_variant_decode_paths(&file, &decoded);
+    }
+}
+
+#[cfg(feature = "zencodec")]
+fn assert_tga_variant_decode_paths(file: &[u8], expected: &DecodeOutput<'_>) {
+    use std::borrow::Cow;
+    use zencodec::decode::{Decode, DecodeJob, DecoderConfig, StreamingDecode};
+    use zencodec_io::{CollectSink, drive_from_slice};
+
+    let job = || TgaDecoderConfig::new().job();
+    assert_eq!(
+        job().output_info(file).unwrap().native_format,
+        expected.pixel_format()
+    );
+    let decoded = job()
+        .decoder(Cow::Borrowed(file), &[])
+        .unwrap()
+        .decode()
+        .unwrap();
+    assert_eq!(decoded.pixel_format(), &expected.pixel_format());
+    assert_eq!(
+        decoded.pixels().as_contiguous_bytes().unwrap(),
+        expected.pixels()
+    );
+
+    let mut pull = job().streaming_decoder(Cow::Borrowed(file), &[]).unwrap();
+    let mut pixels = Vec::new();
+    while let Some((_, row)) = pull.next_batch().unwrap() {
+        assert_eq!(row.format(), &expected.pixel_format());
+        pixels.extend_from_slice(row.as_contiguous_bytes().unwrap());
+    }
+    assert_eq!(pixels, expected.pixels());
+
+    let mut inc = job().dyn_incremental_decoder(&[]).unwrap();
+    let mut sink = CollectSink::new();
+    let (info, _) = drive_from_slice(&mut *inc, file, &mut sink, None, 7).unwrap();
+    assert_eq!(info.native_format, expected.pixel_format());
+    assert_eq!(sink.bytes(), expected.pixels());
+}
+
+#[test]
+fn tga_rle_writer_stops_packets_at_rows_and_128_pixels() {
+    let first: Vec<u8> = (0..129).map(|index| index as u8).collect();
+    let samples = [first.as_slice(), &[73; 129]].concat();
+    let format = zenpixels::PixelFormat::GRAY8_SRGB;
+    let view = zenpixels::PixelView::new(&samples, 129, 2, 129, &format).unwrap();
+    let encoded = encode_tga_view(view, TgaCompression::RunLength, Unstoppable).unwrap();
+    assert_eq!((encoded[2], encoded[16]), (11, 8));
+    let body = &encoded[18..];
+    // Bottom-up order, starting with 128 repeated gray samples then one singleton.
+    assert_eq!(&body[..4], &[0xff, 73, 0, 73]);
+    assert_eq!(body[4], 127);
+    assert_eq!(&body[5..133], &first[..128]);
+    assert_eq!(&body[133..], &[0, 128]);
+    assert_eq!(decode_tga(&encoded, Unstoppable).unwrap().pixels(), samples);
+    let alternating = [10, 20, 20, 30];
+    let mixed = zenpixels::PixelView::new(&alternating, 4, 1, 4, &format).unwrap();
+    let encoded = encode_tga_view(mixed, TgaCompression::RunLength, Unstoppable).unwrap();
+    assert_eq!(&encoded[18..], &[0, 10, 0x81, 20, 0, 30]);
+}
+
+#[test]
+fn tga_rle_writer_preserves_rgb_under_zero_alpha_and_native_bgra() {
+    let rgba = [11, 31, 97, 0, 11, 31, 97, 0, 45, 81, 181, 50, 0, 0, 0, 127];
+    let bgra = [97, 31, 11, 0, 97, 31, 11, 0, 181, 81, 45, 50, 0, 0, 0, 127];
+    let mut files = Vec::new();
+    for (bytes, format) in [
+        (rgba, zenpixels::PixelFormat::RGBA8_SRGB),
+        (bgra, zenpixels::PixelFormat::BGRA8_SRGB),
+    ] {
+        let view = zenpixels::PixelView::new(&bytes, 3, 1, 16, &format).unwrap();
+        let raw = encode_tga_view(view.clone(), TgaCompression::Uncompressed, Unstoppable).unwrap();
+        let encoded = encode_tga_view(view, TgaCompression::RunLength, Unstoppable).unwrap();
+        assert_eq!((raw[2], encoded[2]), (2, 10));
+        assert_eq!(
+            decode_tga(&encoded, Unstoppable).unwrap().pixels(),
+            &rgba[..12]
+        );
+        assert_eq!(decode_tga(&raw, Unstoppable).unwrap().pixels(), &rgba[..12]);
+        files.push(encoded);
+    }
+    assert_eq!(files[0], files[1]);
+    let rgb_format = zenpixels::PixelFormat::RGB8_SRGB;
+    let bgr_format = zenpixels::PixelFormat::BGR8_SRGB;
+    let p3_format = zenpixels::PixelFormat::RGB8_DISPLAY_P3;
+    let rgb = zenpixels::PixelView::new(&[11, 31, 97], 1, 1, 3, &rgb_format).unwrap();
+    let bgr = zenpixels::PixelView::new(&[97, 31, 11], 1, 1, 3, &bgr_format).unwrap();
+    let p3 = zenpixels::PixelView::new(&[11, 31, 97], 1, 1, 3, &p3_format).unwrap();
+    assert_eq!(
+        encode_tga_view(rgb, TgaCompression::RunLength, Unstoppable).unwrap(),
+        encode_tga_view(bgr, TgaCompression::RunLength, Unstoppable).unwrap()
+    );
+    assert!(encode_tga_view(p3, TgaCompression::RunLength, Unstoppable).is_err());
+}
+
+#[cfg(feature = "zencodec")]
+#[test]
+fn tga_rle_configuration_agrees_in_the_row_and_one_shot_encoders() {
+    use zencodec::encode::{EncodeDeclaration, EncodeJob, Encoder, EncoderConfig, RowEncoder};
+    use zencodec::estimate::ImageCharacteristics;
+    let rgba = [11, 31, 97, 0, 11, 31, 97, 0, 45, 81, 181, 50, 0, 0, 0, 127];
+    let format = zenpixels::PixelFormat::RGBA8_SRGB;
+    let pixels = zenpixels::PixelView::new(&rgba, 2, 2, 8, &format).unwrap();
+    let expected = encode_tga_view(pixels.clone(), TgaCompression::RunLength, Unstoppable).unwrap();
+    let raw = TgaEncoderConfig::new();
+    let rle = raw.clone().with_compression(TgaCompression::RunLength);
+    let characteristics = ImageCharacteristics::new(2, 2, format.clone());
+    assert_ne!(
+        raw.try_resolve_operating_point(&characteristics)
+            .unwrap()
+            .resolved_fingerprint(),
+        rle.try_resolve_operating_point(&characteristics)
+            .unwrap()
+            .resolved_fingerprint()
+    );
+    let direct = rle
+        .clone()
+        .job()
+        .encoder()
+        .unwrap()
+        .encode(pixels.clone())
+        .unwrap();
+    assert_eq!(direct.data(), expected);
+    let mut stream = rle
+        .job()
+        .row_encoder(&EncodeDeclaration::new(2, 2, format.clone()))
+        .unwrap();
+    for row in rgba.as_chunks::<8>().0 {
+        stream
+            .push_rows(zenpixels::PixelView::new(row, 2, 1, 8, &format).unwrap())
+            .unwrap();
+    }
+    assert_eq!(stream.finish().unwrap().data(), expected);
+}

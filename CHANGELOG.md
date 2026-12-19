@@ -6,6 +6,31 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+- Add zenpixels APIs for PNG and bitmap entries in Windows icons and for
+  optional BI_PNG and BI_JPEG Windows DIB payloads. The `ico` feature enables
+  both compressed DIB codecs.
+- Preserve BMP V5 ICC profiles during decode and write them when encoding
+  tagged pixels.
+- Encode plain and packed Netpbm variants and preserve grayscale and bilevel
+  PAM alpha tuples.
+- Decode both Radiance RGBE and XYZE in any valid axis order. Apply exposure
+  and RGB color correction, and preserve explicit RGB primaries. Encode linear
+  RGB F32 or native XYZ F32.
+- Decode grayscale-alpha TGA and 16-bit palette indices. Encode grayscale and
+  truecolor TGA run-length scanlines.
+- Preserve QOI transfer signaling on typed encode and retain full QOI pixel
+  state during RGB decode.
+- Apply lossless decode preferences consistently across whole-image and row APIs.
+  Charge negotiated buffers to the memory limit and preserve the source transfer.
+- Report native F32 output for RGB PFM and HDR. RGBE encoding linearizes
+  typed sRGB8 input.
+- Validate encode sample packing, color and alpha before writing. PNM BGRA8
+  writes PAM with alpha, and row encoders cannot finish after a failed push.
+- Respect BMP DIB boundaries and external alpha masks. Decode palette-free
+  RLE8 as grayscale and reject unsupported RLE depth combinations.
+- Use published zenpng 0.2.0, lock zenpixels-convert 0.6.2 in the root and
+  fuzz builds, and correct the Rust CodeQL initialization mode.
+
 ## [0.2.0] - 2026-12-09
 
 - Release against published crates.io `zenpixels 0.6`, `zenpixels-convert 0.6.1`, `zencodec 0.2`, `garb 0.3.0`, `enough 0.4.5`, and `whereat 0.1.5`, dropping all `[patch.crates-io]` git pins.

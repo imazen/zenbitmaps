@@ -188,6 +188,17 @@ mod qoi;
 #[cfg(feature = "bmp")]
 mod bmp;
 
+#[cfg(any(feature = "ico", feature = "dib-png", feature = "dib-jpeg"))]
+mod embedded;
+
+/// Multi-image Windows icon containers.
+#[cfg(feature = "ico")]
+pub mod ico;
+
+/// Windows JPEG and PNG bitmap payloads.
+#[cfg(any(feature = "dib-png", feature = "dib-jpeg"))]
+pub mod dib;
+
 #[cfg(feature = "rgb")]
 mod pixel_traits;
 
@@ -320,7 +331,6 @@ pub fn detect_format(data: &[u8]) -> Option<ImageFormat> {
     }
 
     // TGA: no reliable magic bytes, so this MUST be last.
-    // False positive rate ~1 in 5.6M on random data (header heuristic).
     // TGA v2 footer ("TRUEVISION-XFILE.\0" at EOF-26) is checked first
     // as a definitive signal when the full file is available.
     if data.len() >= 18 {
@@ -353,15 +363,21 @@ pub fn detect_format(data: &[u8]) -> Option<ImageFormat> {
         {
             // Validate pixel_depth per image type
             let depth_ok = match image_type {
-                1 | 9 => pixel_depth == 8 && color_map_type == 1,
+                1 | 9 => matches!(pixel_depth, 8 | 16) && color_map_type == 1,
                 2 | 10 => matches!(pixel_depth, 15 | 16 | 24 | 32),
-                3 | 11 => pixel_depth == 8,
+                3 | 11 => pixel_depth == 8 || (pixel_depth, alpha_bits) == (16, 8),
                 _ => false,
             };
-            // Alpha bits should not exceed pixel depth
-            let alpha_ok = match pixel_depth {
-                32 => alpha_bits <= 8,
-                16 => alpha_bits <= 1,
+            // A mapped pixel carries the palette entry's attributes.
+            let attr_depth = if matches!(image_type, 1 | 9) {
+                data[7]
+            } else {
+                pixel_depth
+            };
+            let alpha_ok = match (image_type, attr_depth) {
+                (3 | 11, 16) => alpha_bits == 8,
+                (_, 32) => alpha_bits <= 8,
+                (_, 16) => alpha_bits <= 1,
                 _ => alpha_bits == 0,
             };
             // For color-mapped images, validate color map depth
@@ -448,6 +464,20 @@ fn decode_dispatch<'a>(
 }
 
 // ── PNM encode ───────────────────────────────────────────────────────
+
+pub use pnm::variants::PnmVariant;
+
+/// Encode a zenpixels view as plain PBM/PGM/PPM or packed PBM.
+///
+/// Pass sRGB Gray8/Gray16 for PBM or PGM and sRGB RGB8/RGB16 for PPM.
+/// PBM requires every sample to be either black (zero) or full-scale white.
+pub fn encode_pnm_variant(
+    pixels: zenpixels::PixelView<'_>,
+    variant: PnmVariant,
+    stop: impl Stop,
+) -> Result<alloc::vec::Vec<u8>> {
+    pnm::variants::encode(pixels, variant, &stop)
+}
 
 /// Encode pixels as PPM (P6, binary RGB).
 pub fn encode_ppm(
@@ -547,6 +577,47 @@ pub fn decode_tga_with_limits<'a>(
     tga::decode(data, Some(limits), &stop)
 }
 
+#[cfg(feature = "tga")]
+pub use tga::TgaCompression;
+
+/// Encode a zenpixels view as uncompressed or run-length encoded TGA.
+///
+/// Accepts Gray8, GrayAlpha8, RGB8, BGR8, RGBA8 and BGRA8 sRGB views.
+/// View rows are supplied in display order. Alpha, when present, is straight.
+#[cfg(feature = "tga")]
+pub fn encode_tga_view(
+    pixels: zenpixels::PixelView<'_>,
+    compression: TgaCompression,
+    stop: impl Stop,
+) -> Result<alloc::vec::Vec<u8>> {
+    let format = pixels.format();
+    let layout = tga::native_layout(format)
+        .filter(|layout| &layout.default_format() == format)
+        .ok_or_else(|| {
+            at!(BitmapError::UnsupportedVariant(
+                UnsupportedKind::Feature,
+                "TGA requires a native sRGB pixel format".into()
+            ))
+        })?;
+    stop.check()
+        .map_err(|reason| at!(BitmapError::from(reason)))?;
+    let bytes = pixels.to_contiguous_bytes().map_err(|error| {
+        let message = alloc::string::ToString::to_string(&error);
+        match error.error() {
+            zenpixels::BufferError::AllocationFailed => at!(BitmapError::OutOfMemory(message)),
+            _ => at!(BitmapError::InvalidData(message)),
+        }
+    })?;
+    tga::encode(
+        &bytes,
+        pixels.width(),
+        pixels.height(),
+        layout,
+        compression,
+        &stop,
+    )
+}
+
 /// Encode pixels as TGA.
 ///
 /// Accepts `Gray8`, `Rgb8`, `Rgba8`, `Bgr8`, `Bgra8` input layouts.
@@ -559,7 +630,14 @@ pub fn encode_tga(
     layout: PixelLayout,
     stop: impl Stop,
 ) -> Result<alloc::vec::Vec<u8>> {
-    tga::encode(pixels, width, height, layout, &stop)
+    tga::encode(
+        pixels,
+        width,
+        height,
+        layout,
+        TgaCompression::Uncompressed,
+        &stop,
+    )
 }
 
 // ── HDR encode/decode ────────────────────────────────────────────────
@@ -618,7 +696,7 @@ pub fn decode_qoi_with_limits<'a>(
     qoi::decode(data, Some(limits), &stop)
 }
 
-/// Encode pixels as QOI.
+/// Encode sRGB pixels as QOI.
 ///
 /// Accepts `Rgb8`, `Rgba8`, `Bgr8`, `Bgra8` input layouts.
 #[cfg(feature = "qoi")]
@@ -629,7 +707,7 @@ pub fn encode_qoi(
     layout: PixelLayout,
     stop: impl Stop,
 ) -> Result<alloc::vec::Vec<u8>> {
-    qoi::encode(pixels, width, height, layout, &stop)
+    qoi::encode(pixels, width, height, layout, false, &stop)
 }
 
 // ── BMP (auto-detected, or explicit) ─────────────────────────────────
@@ -642,6 +720,25 @@ pub fn encode_qoi(
 #[cfg(feature = "bmp")]
 pub fn probe_bmp(data: &[u8]) -> Result<BmpMetadata> {
     bmp::probe(data)
+}
+
+/// Decode a BMP file to a zenpixels raster with its active color description.
+#[cfg(feature = "bmp")]
+pub fn decode_bmp_raster(
+    data: &[u8],
+    limits: Option<&Limits>,
+    stop: impl Stop,
+) -> Result<zenpixels::PixelBuf> {
+    #[cfg(any(feature = "dib-png", feature = "dib-jpeg"))]
+    {
+        embedded::stop_check(&stop)?;
+        if let Some(pixels) = dib::decode_embedded_bmp(data, limits, &stop)? {
+            return Ok(pixels);
+        }
+    }
+    bmp::decode(data, limits, &stop)?
+        .into_pixel_buf()
+        .map_err(decode::buffer_error)
 }
 
 /// Decode BMP data to pixels.

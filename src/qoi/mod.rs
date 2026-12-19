@@ -71,7 +71,13 @@ pub(crate) fn decode_with_header_and_alloc_pref<'a>(
     } else {
         PixelLayout::Rgb8
     };
-    Ok((DecodeOutput::owned(pixels, width, height, layout), hdr))
+    let decoded = DecodeOutput::owned(pixels, width, height, layout);
+    let decoded = if hdr.is_linear {
+        decoded.with_pixel_format(hdr.pixel_format())
+    } else {
+        decoded
+    };
+    Ok((decoded, hdr))
 }
 
 /// Encode pixels as QOI.
@@ -80,7 +86,8 @@ pub(crate) fn encode(
     width: u32,
     height: u32,
     layout: PixelLayout,
+    linear: bool,
     stop: &dyn Stop,
 ) -> crate::Result<Vec<u8>> {
-    encode::encode_qoi(pixels, width, height, layout, stop)
+    encode::encode_qoi(pixels, width, height, layout, linear, stop)
 }

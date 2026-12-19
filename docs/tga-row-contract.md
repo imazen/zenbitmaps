@@ -1,21 +1,17 @@
 # TGA declared row contract
 
-`Encoder::begin(width, height, descriptor)` retains the canvas and returns
-`OutputTiming::AT_FINISH`. It checks representable dimensions, descriptor,
-configured dimensions and cancellation before changing the encoder. A refused
-begin permits retry. Once admitted, another begin or one-shot encode refuses.
+`EncodeJob::row_encoder(&declaration)` validates the declared canvas and
+descriptor before accepting rows. The row plan retains the full frame and
+reports `OutputTiming::AT_FINISH`. Each strip must match the declared width
+and descriptor, and the total row count must match the declared height at
+finish. A failed push ends the session. Start a new row encoder to retry
+with a corrected strip.
 
-Each strip must match width and descriptor, and cannot exceed the declared
-height. Finish rejects missing rows. The legacy begin-free row path remains
-available and enforces consistent strips. Both paths copy only visible pixels
-from strided input. Empty canvases retain the native format's behavior rather
-than inventing a new nonempty requirement.
-
-The accumulator reserves fallibly and checks dimensions and accumulated payload
-limits before appending. This is full-raster buffering, not streaming output or
-a proven whole-operation memory bound. Vector capacity and native output memory
-are separate from retained payload. Stored Pulse is checked at begin, push and
-finish; original cancellation reasons survive the shared error envelope.
+The accumulator reserves fallibly, checks the accumulated pixel payload
+against the configured limits, and copies active row bytes from strided
+input. Encoded output and vector capacity are separate from the retained
+payload. Admission, row pushes, and finish honor the retained Pulse and
+preserve its cancellation reason.
 
 ## Qualification, 2026-10-29
 

@@ -606,3 +606,56 @@ fn streaming_transcode_keeps_output_bounded() {
     // One 64-row strip of noise is at most 64 * 256 * 5 bytes encoded.
     assert!(peak <= 64 * 256 * 5 + 14, "{peak} bytes pending");
 }
+
+#[test]
+fn qoi_roundtrips_linear_transfer_through_every_encode_path() {
+    use zencodec::ColorEmitPolicy;
+    use zencodec::encode::EncodePolicy;
+    use zenpixels::Transfer;
+
+    let policy = EncodePolicy::none().with_color(ColorEmitPolicy::Balanced);
+    for (format, pixels, expected, channels) in [
+        (
+            PixelFormat::RGB8_SRGB,
+            &[12, 24, 180, 180, 24, 12][..],
+            &[12, 24, 180, 180, 24, 12][..],
+            3,
+        ),
+        (
+            PixelFormat::RGBA8_SRGB,
+            &[12, 24, 180, 0, 180, 24, 12, 255][..],
+            &[12, 24, 180, 0, 180, 24, 12, 255][..],
+            4,
+        ),
+        (
+            PixelFormat::BGRA8_SRGB,
+            &[180, 24, 12, 0, 12, 24, 180, 255][..],
+            &[12, 24, 180, 0, 180, 24, 12, 255][..],
+            4,
+        ),
+    ] {
+        let format = format.with_transfer(Transfer::Linear).unwrap();
+        assert!(QoiEncoderConfig::supported_pixel_formats().contains(&format));
+        let view = PixelView::new(pixels, 1, 2, channels, &format).unwrap();
+        let declaration = EncodeDeclaration::new(1, 2, format.clone());
+        let job = || {
+            QoiEncoderConfig::new()
+                .job()
+                .try_with_policy(policy)
+                .unwrap()
+        };
+        assert!(job().plan_encode(&declaration).is_ok());
+        let output = job().encoder().unwrap().encode(view.clone()).unwrap();
+        assert_eq!(&output.data()[12..14], &[channels as u8, 1]);
+        let mut rows = job().row_encoder(&declaration).unwrap();
+        for row in pixels.chunks_exact(channels) {
+            rows.push_rows(PixelView::new(row, 1, 1, channels, &format).unwrap())
+                .unwrap();
+        }
+        let streamed = rows.finish().unwrap();
+        assert_eq!(streamed.data(), output.data());
+        let decoded = zenbitmaps::decode_qoi(output.data(), enough::Unstoppable).unwrap();
+        assert_eq!(decoded.pixel_format().transfer(), Some(Transfer::Linear));
+        assert_eq!(decoded.pixels(), expected);
+    }
+}

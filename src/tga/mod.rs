@@ -6,6 +6,7 @@
 
 pub(crate) mod decode;
 mod encode;
+pub use encode::TgaCompression;
 
 use crate::alloc_util::AllocPref;
 use crate::decode::DecodeOutput;
@@ -42,17 +43,7 @@ pub(crate) fn decode_with_alloc_pref<'a>(
 
     limits::check_dimensions(width, height, limits)?;
 
-    // Estimate output size for memory limit check
-    let out_channels: usize = if matches!(header.image_type, 3 | 11) {
-        1
-    } else if header.pixel_depth == 32
-        || (matches!(header.image_type, 1 | 9) && header.color_map_depth == 32)
-        || (header.descriptor & 0x0F) > 0
-    {
-        4
-    } else {
-        3
-    };
+    let (_, out_channels) = header.output_layout();
     let out_bytes = (width as usize)
         .checked_mul(height as usize)
         .and_then(|px| px.checked_mul(out_channels))
@@ -76,7 +67,21 @@ pub(crate) fn encode(
     width: u32,
     height: u32,
     layout: PixelLayout,
+    compression: TgaCompression,
     stop: &dyn Stop,
 ) -> crate::Result<Vec<u8>> {
-    encode::encode_tga(pixels, width, height, layout, stop)
+    encode::encode_tga(pixels, width, height, layout, compression, stop)
+}
+
+pub(crate) fn native_layout(format: &zenpixels::PixelFormat) -> Option<PixelLayout> {
+    use zenpixels::{ChannelOrder, SampleType};
+    Some(match (format.sample(), format.layout().order()) {
+        (SampleType::U8, ChannelOrder::Gray) => PixelLayout::Gray8,
+        (SampleType::U8, ChannelOrder::GrayAlpha) => PixelLayout::GrayAlpha8,
+        (SampleType::U8, ChannelOrder::Rgb) => PixelLayout::Rgb8,
+        (SampleType::U8, ChannelOrder::Bgr) => PixelLayout::Bgr8,
+        (SampleType::U8, ChannelOrder::Rgba) => PixelLayout::Rgba8,
+        (SampleType::U8, ChannelOrder::Bgra) => PixelLayout::Bgra8,
+        _ => return None,
+    })
 }

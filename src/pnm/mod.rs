@@ -5,6 +5,7 @@
 
 pub(crate) mod decode;
 pub(crate) mod encode;
+pub(crate) mod variants;
 
 use crate::alloc_util::AllocPref;
 use crate::decode::DecodeOutput;
@@ -74,7 +75,16 @@ pub(crate) fn decode_with_alloc_pref<'a>(
     }
 
     let header = decode::parse_header(data)?;
+    decode_with_header(data, &header, limits, alloc_pref, stop)
+}
 
+pub(crate) fn decode_with_header<'a>(
+    data: &'a [u8],
+    header: &PnmHeader,
+    limits: Option<&Limits>,
+    alloc_pref: AllocPref,
+    stop: &dyn Stop,
+) -> crate::Result<DecodeOutput<'a>> {
     limits::check_dimensions(header.width, header.height, limits)?;
 
     stop.check()
@@ -100,9 +110,9 @@ pub(crate) fn decode_with_alloc_pref<'a>(
             })?;
             limits::check_output_size(out_bytes, limits)?;
             let pixels = if is_ascii {
-                decode::decode_ascii_pbm(pixel_data, &header, alloc_pref, stop)?
+                decode::decode_ascii_pbm(pixel_data, header, alloc_pref, stop)?
             } else {
-                decode::decode_p4_bitpacked(pixel_data, &header, alloc_pref, stop)?
+                decode::decode_p4_bitpacked(pixel_data, header, alloc_pref, stop)?
             };
             Ok(DecodeOutput::owned(
                 pixels,
@@ -123,7 +133,7 @@ pub(crate) fn decode_with_alloc_pref<'a>(
                     })
                 })?;
             limits::check_output_size(out_bytes, limits)?;
-            let pixels = decode::decode_pfm(pixel_data, &header, alloc_pref, stop)?;
+            let pixels = decode::decode_pfm(pixel_data, header, alloc_pref, stop)?;
             Ok(DecodeOutput::owned(
                 pixels,
                 header.width,
@@ -144,7 +154,7 @@ pub(crate) fn decode_with_alloc_pref<'a>(
                         })
                     })?;
                 limits::check_output_size(out_bytes, limits)?;
-                let pixels = decode::decode_ascii_samples(pixel_data, &header, alloc_pref, stop)?;
+                let pixels = decode::decode_ascii_samples(pixel_data, header, alloc_pref, stop)?;
                 Ok(DecodeOutput::owned(
                     pixels,
                     header.width,
@@ -190,7 +200,7 @@ pub(crate) fn decode_with_alloc_pref<'a>(
                     limits::check_output_size(out_bytes, limits)?;
                     let pixels = decode::decode_integer_transform(
                         pixel_data,
-                        &header,
+                        header,
                         expected_src,
                         alloc_pref,
                         stop,
@@ -241,7 +251,7 @@ pub(crate) fn decode_with_alloc_pref<'a>(
                 limits::check_output_size(out_bytes, limits)?;
                 let pixels = decode::decode_integer_transform(
                     pixel_data,
-                    &header,
+                    header,
                     expected_src,
                     alloc_pref,
                     stop,

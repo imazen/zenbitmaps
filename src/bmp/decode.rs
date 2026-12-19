@@ -251,13 +251,15 @@ pub(crate) struct BmpHeader {
     pub width: u32,
     pub height: u32,
     pub layout: PixelLayout,
+    pub color: super::color::BmpColor,
     /// Whether the decoded output carries a real alpha channel. An Rgba16
     /// decode without an alpha mask is opaque.
     #[cfg_attr(not(feature = "zencodec"), allow(dead_code))]
     pub has_alpha: bool,
     /// Bits per pixel as declared in the BMP header.
     #[cfg_attr(not(feature = "zencodec"), allow(dead_code))]
-    pub bpp: u16,
+    #[cfg(feature = "zencodec")]
+    pub bit_depth: u8,
     pub x_pels_per_meter: u32,
     pub y_pels_per_meter: u32,
     /// Color table entries (BGRA order, up to 256 entries).
@@ -275,6 +277,14 @@ pub(crate) struct BmpHeader {
 /// dimensions (pass `u64::MAX` for metadata-only probing that must not reject
 /// on size; the decode path passes the caller's resolved [`crate::Limits`]).
 pub(crate) fn parse_bmp_header(data: &[u8], max_pixels: u64) -> crate::Result<BmpHeader> {
+    parse_bmp_header_with_stop(data, max_pixels, &enough::Unstoppable)
+}
+
+pub(crate) fn parse_bmp_header_with_stop(
+    data: &[u8],
+    max_pixels: u64,
+    stop: &dyn Stop,
+) -> crate::Result<BmpHeader> {
     // Header probing uses Permissive to avoid rejecting files before
     // the caller has chosen a permissiveness level. No output buffer is
     // allocated here, so the alloc preference is irrelevant — pass the default.
@@ -285,7 +295,7 @@ pub(crate) fn parse_bmp_header(data: &[u8], max_pixels: u64) -> crate::Result<Bm
         AllocPref::CodecDefault,
     );
     dec.decode_headers()?;
-    dec.to_header(true)
+    dec.to_header(true, stop)
 }
 
 /// What the header parse established, for the inventory walker.
@@ -332,6 +342,7 @@ pub(crate) fn decode_bmp_pixels_with_header(
 ) -> crate::Result<(Vec<u8>, BmpHeader)> {
     let mut dec = BmpDecoderState::new(data, permissiveness, max_pixels, alloc_pref);
     dec.decode_headers()?;
+    let header = dec.to_header(false, stop)?;
 
     // Output buffer sized from the (untrusted) header dimensions → default
     // fallible.
@@ -339,9 +350,9 @@ pub(crate) fn decode_bmp_pixels_with_header(
     let mut buf = alloc_util::alloc_zeroed(alloc_pref, true, output_size)?;
 
     stop.check().map_err(|r| at!(BitmapError::from(r)))?;
+    dec.bound_rle_to_pixel_data(&header);
     dec.decode_into::<false>(&mut buf, stop)?;
 
-    let header = dec.to_header(false)?;
     Ok((buf, header))
 }
 
@@ -356,9 +367,10 @@ pub(crate) fn decode_bmp_pixels_native(
     max_pixels: u64,
     alloc_pref: AllocPref,
     stop: &dyn Stop,
-) -> crate::Result<(Vec<u8>, PixelLayout)> {
+) -> crate::Result<(Vec<u8>, BmpHeader)> {
     let mut dec = BmpDecoderState::new(data, permissiveness, max_pixels, alloc_pref);
     dec.decode_headers()?;
+    let mut header = dec.to_header(false, stop)?;
 
     // Output buffer sized from the (untrusted) header dimensions → default
     // fallible.
@@ -366,9 +378,10 @@ pub(crate) fn decode_bmp_pixels_native(
     let mut buf = alloc_util::alloc_zeroed(alloc_pref, true, output_size)?;
 
     stop.check().map_err(|r| at!(BitmapError::from(r)))?;
+    dec.bound_rle_to_pixel_data(&header);
     dec.decode_into::<true>(&mut buf, stop)?;
 
-    let layout = match dec.pix_fmt {
+    header.layout = match dec.pix_fmt {
         BmpPixelFormat::Rgba => PixelLayout::Bgra8,
         BmpPixelFormat::Rgba16 => PixelLayout::Rgba16,
         BmpPixelFormat::Rgb | BmpPixelFormat::Pal8 => PixelLayout::Bgr8,
@@ -381,7 +394,7 @@ pub(crate) fn decode_bmp_pixels_native(
         }
     };
 
-    Ok((buf, layout))
+    Ok((buf, header))
 }
 
 // ── Internal decoder state ──────────────────────────────────────────
@@ -458,7 +471,7 @@ impl<'a> BmpDecoderState<'a> {
         }
     }
 
-    fn to_header(&self, include_palette: bool) -> crate::Result<BmpHeader> {
+    fn to_header(&self, include_palette: bool, stop: &dyn Stop) -> crate::Result<BmpHeader> {
         let layout = match self.pix_fmt {
             BmpPixelFormat::Rgba => PixelLayout::Rgba8,
             BmpPixelFormat::Rgba16 => PixelLayout::Rgba16,
@@ -486,21 +499,107 @@ impl<'a> BmpDecoderState<'a> {
         };
 
         let has_alpha = match self.pix_fmt {
+            BmpPixelFormat::Rgba | BmpPixelFormat::Rgba16
+                if self.comp == BmpCompression::Bitfields =>
+            {
+                self.rgb_bitfields[3] != 0
+            }
             BmpPixelFormat::Rgba => true,
-            BmpPixelFormat::Rgba16 => self.rgb_bitfields[3] != 0,
             _ => false,
         };
+        #[cfg(feature = "zencodec")]
+        let bit_depth = match self.comp {
+            BmpCompression::Bitfields => self.rgb_bitfields[..3]
+                .iter()
+                .map(|mask| mask.count_ones() as u8)
+                .max()
+                .filter(|&bits| bits > 0)
+                .unwrap_or(8),
+            BmpCompression::Rgb if self.depth == 16 => 5,
+            _ => 8,
+        };
 
+        let pixel_end = if self.ihsize == 124 {
+            self.pixel_end(stop)?
+        } else {
+            None
+        };
         Ok(BmpHeader {
             width: self.width as u32,
             height: self.height as u32,
             layout,
+            color: super::color::BmpColor::parse(self.bytes.data, self.ihsize, pixel_end),
             has_alpha,
-            bpp: self.depth,
+            #[cfg(feature = "zencodec")]
+            bit_depth,
             x_pels_per_meter: self.x_pels_per_meter,
             y_pels_per_meter: self.y_pels_per_meter,
             color_table,
         })
+    }
+
+    fn pixel_end(&self, stop: &dyn Stop) -> crate::Result<Option<usize>> {
+        let len = match self.comp {
+            BmpCompression::Rle4 | BmpCompression::Rle8 => {
+                return self.rle_end_before_profile(stop);
+            }
+            BmpCompression::Rgb | BmpCompression::Bitfields => self
+                .width
+                .checked_mul(usize::from(self.depth))
+                .and_then(|bits| bits.div_ceil(32).checked_mul(4))
+                .and_then(|stride| stride.checked_mul(self.height)),
+            _ => None,
+        };
+        Ok(len.and_then(|len| self.bytes.pos.checked_add(len)))
+    }
+
+    /// Walk RLE packet boundaries up to the proposed ICC offset. SizeImage
+    /// is advisory, and a `00 01` inside an absolute packet is pixel data.
+    fn rle_end_before_profile(&self, stop: &dyn Stop) -> crate::Result<Option<usize>> {
+        let Some(start) = super::color::embedded_offset(self.bytes.data) else {
+            return Ok(None);
+        };
+        let Some(mut remaining) = self.bytes.data.get(self.bytes.pos..start) else {
+            return Ok(None);
+        };
+        let mut packets = 0usize;
+        while let Some(([count, code], payload)) = remaining.split_first_chunk::<2>() {
+            if packets.is_multiple_of(1024) {
+                stop.check()
+                    .map_err(|reason| at!(BitmapError::from(reason)))?;
+            }
+            packets += 1;
+            let skip = match (*count, *code) {
+                (0, 1) => return Ok(Some(start - payload.len())),
+                (0, 2) => 2,
+                (0, n @ 3..=255) => {
+                    let bytes = if self.depth == 4 {
+                        usize::from(n).div_ceil(2)
+                    } else {
+                        usize::from(n)
+                    };
+                    bytes.next_multiple_of(2)
+                }
+                _ => 0,
+            };
+            let Some(rest) = payload.get(skip..) else {
+                return Ok(None);
+            };
+            remaining = rest;
+        }
+        Ok(None)
+    }
+
+    fn bound_rle_to_pixel_data(&mut self, header: &BmpHeader) {
+        if matches!(self.comp, BmpCompression::Rle4 | BmpCompression::Rle8)
+            && let super::color::BmpColor::Embedded { start, .. } = header.color
+            && header
+                .color
+                .profile(self.bytes.data, header.layout)
+                .is_some()
+        {
+            self.bytes.data = &self.bytes.data[..start];
+        }
     }
 
     #[allow(unused_assignments)]
@@ -553,6 +652,7 @@ impl<'a> BmpDecoderState<'a> {
 
         let (width, height, planes, bpp, compression);
         let mut color_used: u32 = 0;
+        let mut external_alpha = false;
         match ihsize {
             12 => {
                 // OS/2 BMPv1
@@ -568,7 +668,20 @@ impl<'a> BmpDecoderState<'a> {
                 planes = self.bytes.get_u16_le_err()?;
                 bpp = self.bytes.get_u16_le_err()?;
                 compression = if ihsize >= 40 {
-                    match BmpCompression::from_u32(self.bytes.get_u32_le_err()?, is_permissive) {
+                    let code = self.bytes.get_u32_le_err()?;
+                    external_alpha = ihsize == 40 && code == 6;
+                    if external_alpha && hsize < 70 {
+                        return Err(at!(BitmapError::InvalidHeader(
+                            "BMP pixel offset overlaps external alpha mask".into()
+                        )));
+                    }
+                    // OS/2 uses 3 for Huffman and 4 for RLE24, not Windows bitfields.
+                    let compression = if ihsize == 64 && code > 2 {
+                        None
+                    } else {
+                        BmpCompression::from_u32(code, is_permissive)
+                    };
+                    match compression {
                         Some(c) => c,
                         None => {
                             return Err(at!(BitmapError::UnsupportedVariant(
@@ -633,31 +746,23 @@ impl<'a> BmpDecoderState<'a> {
                     // Bitfield masks: embedded in header for ihsize >= 52
                     // (BITMAPV2INFOHEADER+), or external (after 40-byte header)
                     // when compression is BI_BITFIELDS.
-                    if ihsize >= 52 || compression == BmpCompression::Bitfields {
+                    if matches!(ihsize, 52 | 56 | 108 | 124)
+                        || (ihsize == 40 && compression == BmpCompression::Bitfields)
+                    {
                         self.rgb_bitfields[0] = self.bytes.get_u32_le_err()?;
                         self.rgb_bitfields[1] = self.bytes.get_u32_le_err()?;
                         self.rgb_bitfields[2] = self.bytes.get_u32_le_err()?;
                     }
 
-                    let mut _colorspace_type: u32 = 0;
-
-                    if ihsize > 40 {
-                        // Alpha mask (V4+)
+                    if external_alpha || matches!(ihsize, 56 | 108 | 124) {
                         self.rgb_bitfields[3] = self.bytes.get_u32_le_err()?;
-                        _colorspace_type = self.bytes.get_u32_le_err()?;
-
-                        // Color primaries (9 fixed-point values) + gamma (3)
-                        self.bytes.skip(4 * 9)?; // primaries
-                        self.bytes.skip(4 * 3)?; // gamma
                     }
 
-                    if ihsize > 108 {
-                        // BMP v5: intent, ICC profile data/size, reserved
-                        let _intent = self.bytes.get_u32_le_err()?;
-                        let _profile_data = self.bytes.get_u32_le_err()?;
-                        let _profile_size = self.bytes.get_u32_le_err()?;
-                        // Skip reserved
-                        self.bytes.skip(4)?;
+                    match ihsize {
+                        64 => self.bytes.skip(24)?,  // OS/2 2.x extension fields
+                        108 => self.bytes.skip(52)?, // V4 color space, endpoints and gamma
+                        124 => self.bytes.skip(68)?, // V4 fields plus V5 profile and intent
+                        _ => {}
                     }
                 }
             }
@@ -712,6 +817,18 @@ impl<'a> BmpDecoderState<'a> {
         if bpp == 0 {
             return Err(at!(BitmapError::InvalidHeader(
                 "BMP bit depth is zero".into()
+            )));
+        }
+
+        if matches!(compression, BmpCompression::Rle4 | BmpCompression::Rle8)
+            && !matches!(
+                (compression, bpp),
+                (BmpCompression::Rle4, 4) | (BmpCompression::Rle8, 8)
+            )
+        {
+            return Err(at!(BitmapError::UnsupportedVariant(
+                UnsupportedKind::Feature,
+                alloc::format!("unsupported BMP {compression:?} depth {bpp}")
             )));
         }
 
@@ -955,6 +1072,11 @@ impl<'a> BmpDecoderState<'a> {
             if self.pix_fmt == BmpPixelFormat::Pal8 {
                 self.expand_palette(&scanline_data, buf, false)?;
                 self.flip_vertically = true;
+            } else {
+                // RLE8 without a color table is grayscale. The RLE walker
+                // already placed the rows in display order.
+                buf.copy_from_slice(&scanline_data);
+                self.flip_vertically = false;
             }
         } else {
             match self.depth {
@@ -974,19 +1096,45 @@ impl<'a> BmpDecoderState<'a> {
                         if (self.rgb_bitfields == [0; 4] || self.comp != BmpCompression::Bitfields)
                             && self.depth == 32
                         {
-                            for (row_idx, out) in buf.rchunks_exact_mut(pad_size).enumerate() {
+                            let opaque = self.comp == BmpCompression::Bitfields;
+                            for row_idx in 0..self.height {
                                 if row_idx % 16 == 0 {
                                     stop.check().map_err(|r| at!(BitmapError::from(r)))?;
                                 }
+                                let y = if self.flip_vertically {
+                                    self.height - 1 - row_idx
+                                } else {
+                                    row_idx
+                                };
+                                let out = &mut buf[y * pad_size..(y + 1) * pad_size];
+                                let end = self.bytes.pos.saturating_add(pad_size);
+                                if let Some(src) = self.bytes.data.get(self.bytes.pos..end) {
+                                    self.bytes.pos = end;
+                                    if PRESERVE_BGRA {
+                                        out.copy_from_slice(src);
+                                    } else {
+                                        crate::swizzle::swap_rb_4_into(src, out);
+                                    }
+                                    if opaque {
+                                        for pixel in out.as_chunks_mut::<4>().0 {
+                                            pixel[3] = 255;
+                                        }
+                                    }
+                                    continue;
+                                }
+                                // Retain per-pixel padding and cursor semantics for truncated rows.
                                 for a in out.as_chunks_mut::<4>().0.iter_mut() {
                                     let mut pixels = self.bytes.read_fixed_bytes_or_zero::<4>();
                                     if !PRESERVE_BGRA {
                                         pixels.swap(0, 2);
                                     }
+                                    if opaque {
+                                        pixels[3] = 255;
+                                    }
                                     a.copy_from_slice(&pixels);
                                 }
                             }
-                            self.image_in_bgra = true;
+                            return Ok(());
                         } else if self.pix_fmt == BmpPixelFormat::Rgba16 {
                             let masks = self.rgb_bitfields;
                             let in_px = usize::from(self.depth / 8);
@@ -1768,6 +1916,7 @@ pub(crate) fn parse_header_for_strips(
     permissiveness: BmpPermissiveness,
     limits: Option<&crate::limits::Limits>,
     alloc_pref: AllocPref,
+    stop: &dyn Stop,
 ) -> crate::Result<Option<BmpStripPlan>> {
     if prefix.len() < 2 {
         return if at_end {
@@ -1883,7 +2032,7 @@ pub(crate) fn parse_header_for_strips(
         Vec::new()
     };
 
-    let header = dec.to_header(false)?;
+    let header = dec.to_header(false, stop)?;
     Ok(Some(BmpStripPlan {
         header,
         data_offset,
@@ -1951,16 +2100,11 @@ impl BmpStripPlan {
                 Ok(())
             }
             32 if self.rgb_bitfields == [0; 4] || self.comp != BmpCompression::Bitfields => {
-                for (s, d) in src_row[..self.width * 4]
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .zip(dst_row.as_chunks_mut::<4>().0.iter_mut())
-                {
-                    d[0] = s[2];
-                    d[1] = s[1];
-                    d[2] = s[0];
-                    d[3] = s[3];
+                crate::swizzle::swap_rb_4_into(&src_row[..self.width * 4], dst_row);
+                if self.comp == BmpCompression::Bitfields {
+                    for pixel in dst_row.as_chunks_mut::<4>().0 {
+                        pixel[3] = 255;
+                    }
                 }
                 Ok(())
             }

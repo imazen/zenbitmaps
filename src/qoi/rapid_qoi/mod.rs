@@ -384,6 +384,15 @@ pub(crate) enum Colors {
 }
 
 impl Colors {
+    pub(crate) const fn from_flags(alpha: bool, linear: bool) -> Self {
+        match (alpha, linear) {
+            (false, false) => Self::Srgb,
+            (true, false) => Self::SrgbLinA,
+            (false, true) => Self::Rgb,
+            (true, true) => Self::Rgba,
+        }
+    }
+
     /// Returns `true` if color space has alpha channel.
     /// Returns `false` otherwise.
     #[inline]

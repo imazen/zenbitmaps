@@ -430,7 +430,10 @@ fn write_pam_rows(
                 }
             }
         }
-        PixelLayout::Gray16 | PixelLayout::Rgb16 | PixelLayout::Rgba16 => {
+        PixelLayout::Gray16
+        | PixelLayout::GrayAlpha16
+        | PixelLayout::Rgb16
+        | PixelLayout::Rgba16 => {
             write_deep_rows(pixels, w, h, layout.channels(), out, stop)?;
         }
         _ => {
@@ -458,15 +461,22 @@ fn write_deep_rows(
     out: &mut Vec<u8>,
     stop: &dyn Stop,
 ) -> crate::Result<()> {
-    let samples = w * h * channels;
-    let band = w.saturating_mul(channels).saturating_mul(16).max(1);
-    for start in (0..samples).step_by(band) {
+    let bytes = w * h * channels * 2;
+    let band = w
+        .saturating_mul(channels)
+        .saturating_mul(16)
+        .clamp(1, 512 * 1024)
+        * 2;
+    for src in pixels[..bytes].chunks(band) {
         stop.check()
             .map_err(|r| whereat::at!(BitmapError::from(r)))?;
-        for i in start..start.saturating_add(band).min(samples) {
-            let off = i * 2;
-            let val = u16::from_ne_bytes([pixels[off], pixels[off + 1]]);
-            out.extend_from_slice(&val.to_be_bytes());
+        #[cfg(target_endian = "big")]
+        out.extend_from_slice(src);
+        #[cfg(target_endian = "little")]
+        {
+            let start = out.len();
+            out.resize(start + src.len(), 0);
+            crate::swizzle::copy_be16(src, &mut out[start..]);
         }
     }
     Ok(())
@@ -478,6 +488,8 @@ fn pam_params(layout: PixelLayout) -> crate::Result<(u32, &'static str, u32)> {
     Ok(match layout {
         PixelLayout::Gray8 => (1, "GRAYSCALE", 255),
         PixelLayout::Gray16 => (1, "GRAYSCALE", 65535),
+        PixelLayout::GrayAlpha8 => (2, "GRAYSCALE_ALPHA", 255),
+        PixelLayout::GrayAlpha16 => (2, "GRAYSCALE_ALPHA", 65535),
         PixelLayout::Rgb16 => (3, "RGB", 65535),
         PixelLayout::Rgba16 => (4, "RGB_ALPHA", 65535),
         PixelLayout::Rgb8 => (3, "RGB", 255),

@@ -30,13 +30,33 @@ static QOI_DECODE_CAPS: DecodeCapabilities = DecodeCapabilities::new()
     .with_enforces_max_input_bytes(true)
     .with_inventory(cfg!(feature = "inventory"));
 
+const QOI_LINEAR_RGB: PixelFormat = PixelFormat::new_const(
+    zenpixels::SampleLayout::RGB8,
+    zenpixels::ColorSpace::LINEAR_SRGB,
+);
+const QOI_LINEAR_RGBA: PixelFormat = PixelFormat::new_const(
+    zenpixels::SampleLayout::RGBA8,
+    zenpixels::ColorSpace::LINEAR_SRGB_ALPHA,
+);
+
 static QOI_ENCODE_FORMATS: &[PixelFormat] = &[
     PixelFormat::RGB8_SRGB,
     PixelFormat::RGBA8_SRGB,
     PixelFormat::BGRA8_SRGB,
+    QOI_LINEAR_RGB,
+    QOI_LINEAR_RGBA,
+    PixelFormat::new_const(
+        zenpixels::SampleLayout::BGRA8,
+        zenpixels::ColorSpace::LINEAR_SRGB_ALPHA,
+    ),
 ];
 
-static QOI_DECODE_FORMATS: &[PixelFormat] = &[PixelFormat::RGB8_SRGB, PixelFormat::RGBA8_SRGB];
+static QOI_DECODE_FORMATS: &[PixelFormat] = &[
+    PixelFormat::RGB8_SRGB,
+    PixelFormat::RGBA8_SRGB,
+    QOI_LINEAR_RGB,
+    QOI_LINEAR_RGBA,
+];
 
 // ══════════════════════════════════════════════════════════════════════
 // QOI codec
@@ -46,7 +66,7 @@ static QOI_DECODE_FORMATS: &[PixelFormat] = &[PixelFormat::RGB8_SRGB, PixelForma
 
 /// Encoding configuration for QOI format.
 ///
-/// Accepts Rgb8, Rgba8, Bgra8 input layouts.
+/// Accepts RGB8, RGBA8 and BGRA8 with either sRGB or linear sRGB transfer.
 #[derive(Clone, Debug)]
 pub struct QoiEncoderConfig {
     limits: ResourceLimits,
@@ -111,7 +131,6 @@ impl zencodec::encode::EncoderConfig for QoiEncoderConfig {
             config: self,
             limits: None,
             pulse: zencodec::SharedPulse::default(),
-            policy: None,
         }
     }
 }
@@ -123,7 +142,6 @@ pub struct QoiEncodeJob {
     config: QoiEncoderConfig,
     limits: Option<ResourceLimits>,
     pulse: zencodec::SharedPulse,
-    policy: Option<zencodec::encode::EncodePolicy>,
 }
 
 fn qoi_channels(desc: &PixelFormat) -> Result<(usize, bool), At<zencodec::CodecError>> {
@@ -156,11 +174,7 @@ impl QoiEncodeJob {
     fn build_plan(&self, decl: &EncodeDeclaration) -> Result<EncodePlan, At<zencodec::CodecError>> {
         let limits = self.effective_limits();
         super::validate_encode_declaration(decl, limits.as_ref(), &self.pulse)?;
-        super::validate_carrier_free_encode_color(
-            &decl.pixel_format,
-            self.policy,
-            &QOI_ENCODE_CAPS,
-        )?;
+        super::validate_encode_format(&decl.pixel_format, QOI_ENCODE_FORMATS)?;
         let _ = qoi_channels(&decl.pixel_format)?;
         let plan = EncodePlan::rows(OutputTiming::streaming(0))
             .with_retention(InputRetention::bounded_strip(0));
@@ -186,11 +200,12 @@ impl zencodec::encode::EncodeJob for QoiEncodeJob {
         self
     }
 
+    // Every accepted pixel format maps to an exact native QOI transfer flag.
     fn try_set_policy(
         &mut self,
         policy: zencodec::encode::EncodePolicy,
     ) -> Result<(), zencodec::UnsupportedOperation> {
-        super::admit_carrier_free_encode_policy(&mut self.policy, policy)
+        super::admit_color_encode_policy(policy).map(|_| ())
     }
 
     fn try_set_metadata_policy(
@@ -223,7 +238,6 @@ impl zencodec::encode::EncodeJob for QoiEncodeJob {
             config: self.config,
             limits: self.limits,
             pulse: self.pulse,
-            policy: self.policy,
         })
     }
 
@@ -240,13 +254,16 @@ impl zencodec::encode::EncodeJob for QoiEncodeJob {
         out.extend_from_slice(&width.to_be_bytes());
         out.extend_from_slice(&height.to_be_bytes());
         out.push(channels as u8);
-        out.push(0); // sRGB colour space, as the one-shot path writes
+        out.push(u8::from(
+            declaration.pixel_format.transfer() == Some(zenpixels::Transfer::Linear),
+        ));
         let len = out.len();
 
         let row_enc = QoiRowEncoder {
             limits: self.limits,
             pulse: self.pulse,
             plan,
+            failed: false,
             state: QoiStreamState {
                 out,
                 index: [[0; 4]; 64],
@@ -284,7 +301,6 @@ pub struct QoiEncoder {
     config: QoiEncoderConfig,
     limits: Option<ResourceLimits>,
     pulse: zencodec::SharedPulse,
-    policy: Option<zencodec::encode::EncodePolicy>,
 }
 
 impl QoiEncoder {
@@ -304,19 +320,22 @@ impl QoiEncoder {
     }
 
     fn encode_inner(self, pixels: PixelView<'_>) -> Result<EncodeOutput, At<zencodec::CodecError>> {
-        super::validate_carrier_free_encode_color(pixels.format(), self.policy, &QOI_ENCODE_CAPS)?;
+        if pixels.format() == &PixelFormat::RGB8_SRGB || pixels.format() == &QOI_LINEAR_RGB {
+            // RGB8 has no alpha or high bits to compact, and QOI requires RGB.
+            return self.encode_native_pixels(pixels);
+        }
         // Bit-exact load-bearing narrowing (dead alpha / chroma-free /
         // replicated-low-bits) before format mapping — see
         // `super::reduce_for_raw_encode`. QOI has no grayscale layout, so
         // the predicate forbids the →Gray narrowing (chroma-free RGB stays
         // RGB) while still allowing dead-alpha and bit-depth reductions.
+        if !pixels.format().packing().is_full()
+            || pixels.format().alpha() == zenpixels::AlphaMode::Premultiplied
+        {
+            return Err(BitmapError::from(zencodec::UnsupportedOperation::PixelFormat).into());
+        }
         let reduced = super::reduce_for_raw_encode(&pixels, |d| {
-            matches!(
-                (d.layout().sample(), d.layout().order()),
-                (SampleType::U8, ChannelOrder::Rgb)
-                    | (SampleType::U8, ChannelOrder::Rgba)
-                    | (SampleType::U8, ChannelOrder::Bgra)
-            )
+            super::validate_encode_format(d, QOI_ENCODE_FORMATS).is_ok()
         });
         // The reduced buffer and caller view have independent borrow lifetimes.
         // Dispatch separately instead of unifying the invariant raster lifetimes.
@@ -339,6 +358,8 @@ impl QoiEncoder {
             limits.check(w, h).map_err(zencodec::CodecError::of)?;
         }
 
+        super::validate_encode_format(desc, QOI_ENCODE_FORMATS)?;
+        super::validate_encode_opacity(&pixels, stop)?;
         let bytes = super::contiguous_bytes(&pixels)?;
         let layout = match (desc.layout().sample(), desc.layout().order()) {
             (SampleType::U8, ChannelOrder::Rgb) => crate::PixelLayout::Rgb8,
@@ -349,8 +370,9 @@ impl QoiEncoder {
             }
         };
 
-        let encoded =
-            crate::qoi::encode(&bytes, w, h, layout, stop).map_err(zencodec::CodecError::of)?;
+        let linear = desc.transfer() == Some(zenpixels::Transfer::Linear);
+        let encoded = crate::qoi::encode(&bytes, w, h, layout, linear, stop)
+            .map_err(zencodec::CodecError::of)?;
         Ok(EncodeOutput::new(encoded, ImageFormat::Qoi))
     }
 }
@@ -401,6 +423,7 @@ pub struct QoiRowEncoder {
     limits: Option<ResourceLimits>,
     pulse: zencodec::SharedPulse,
     plan: EncodePlan,
+    failed: bool,
     state: QoiStreamState,
     /// Bytes handed out through `consume_output` / `take_output` (whole-file output limit).
     sent: u64,
@@ -492,60 +515,66 @@ impl zencodec::encode::RowEncoder for QoiRowEncoder {
     }
 
     fn push_rows(&mut self, rows: PixelView<'_>) -> Result<(), Self::Error> {
-        self.pulse
-            .check()
-            .map_err(|r| At::<zencodec::CodecError>::from(BitmapError::from(r)))?;
-        let total_rows = self
-            .state
-            .validate_strip(rows.width(), rows.height(), rows.format())?;
-        let row_bytes = self.state.width as usize * self.state.channels;
+        super::check_row_encoder(self.failed)?;
+        let result = (|| {
+            self.pulse
+                .check()
+                .map_err(|r| At::<zencodec::CodecError>::from(BitmapError::from(r)))?;
+            let total_rows =
+                self.state
+                    .validate_strip(rows.width(), rows.height(), rows.format())?;
+            super::validate_encode_opacity(&rows, &self.pulse)?;
+            let row_bytes = self.state.width as usize * self.state.channels;
 
-        if self.state.needs_swizzle {
-            self.state.swizzle_buf.clear();
-            let strip_bytes = row_bytes * rows.height() as usize;
-            if self.state.swizzle_buf.capacity() < strip_bytes {
-                self.state.swizzle_buf.reserve(strip_bytes);
-            }
-            if let Some(bytes) = rows.as_contiguous_bytes() {
-                self.state.swizzle_buf.extend_from_slice(bytes);
+            if self.state.needs_swizzle {
+                self.state.swizzle_buf.clear();
+                let strip_bytes = row_bytes * rows.height() as usize;
+                if self.state.swizzle_buf.capacity() < strip_bytes {
+                    self.state.swizzle_buf.reserve(strip_bytes);
+                }
+                if let Some(bytes) = rows.as_contiguous_bytes() {
+                    self.state.swizzle_buf.extend_from_slice(bytes);
+                } else {
+                    for y in 0..rows.height() {
+                        self.state
+                            .swizzle_buf
+                            .extend_from_slice(&rows.row(y)[..row_bytes]);
+                    }
+                }
+                crate::swizzle::swap_rb_4(&mut self.state.swizzle_buf);
+                let px_count = self.state.swizzle_buf.len() / 4;
+                let worst = px_count * 5 + 8;
+                let needed = self.state.len + worst;
+                if self.state.out.len() < needed {
+                    let new_len = needed
+                        .max(self.state.out.len().saturating_mul(2))
+                        .max(self.state.out.capacity());
+                    self.state.out.resize(new_len, 0);
+                }
+                let dst = &mut self.state.out[self.state.len..self.state.len + worst];
+                let written = encode_strip::<4>(
+                    &mut self.state.index,
+                    &mut self.state.px_rgba,
+                    &mut self.state.run,
+                    &self.state.swizzle_buf,
+                    dst,
+                )
+                .map_err(At::<zencodec::CodecError>::from)?;
+                self.state.len += written;
+            } else if let Some(bytes) = rows.as_contiguous_bytes() {
+                self.state.encode_packed_rgba_or_rgb(bytes)?;
             } else {
                 for y in 0..rows.height() {
                     self.state
-                        .swizzle_buf
-                        .extend_from_slice(&rows.row(y)[..row_bytes]);
+                        .encode_packed_rgba_or_rgb(&rows.row(y)[..row_bytes])?;
                 }
             }
-            crate::swizzle::swap_rb_4(&mut self.state.swizzle_buf);
-            let px_count = self.state.swizzle_buf.len() / 4;
-            let worst = px_count * 5 + 8;
-            let needed = self.state.len + worst;
-            if self.state.out.len() < needed {
-                let new_len = needed
-                    .max(self.state.out.len().saturating_mul(2))
-                    .max(self.state.out.capacity());
-                self.state.out.resize(new_len, 0);
-            }
-            let dst = &mut self.state.out[self.state.len..self.state.len + worst];
-            let written = encode_strip::<4>(
-                &mut self.state.index,
-                &mut self.state.px_rgba,
-                &mut self.state.run,
-                &self.state.swizzle_buf,
-                dst,
-            )
-            .map_err(At::<zencodec::CodecError>::from)?;
-            self.state.len += written;
-        } else if let Some(bytes) = rows.as_contiguous_bytes() {
-            self.state.encode_packed_rgba_or_rgb(bytes)?;
-        } else {
-            for y in 0..rows.height() {
-                self.state
-                    .encode_packed_rgba_or_rgb(&rows.row(y)[..row_bytes])?;
-            }
-        }
-        self.state.rows = total_rows;
-        let total = self.sent + self.pending_output().len() as u64;
-        super::check_output_total(self.limits.as_ref(), total)
+            self.state.rows = total_rows;
+            let total = self.sent + self.pending_output().len() as u64;
+            super::check_output_total(self.limits.as_ref(), total)
+        })();
+        self.failed = result.is_err();
+        result
     }
 
     /// Zero-allocation in-place BGRA→RGBA swizzle before encoding straight
@@ -554,44 +583,56 @@ impl zencodec::encode::RowEncoder for QoiRowEncoder {
         &mut self,
         mut rows: zenpixels::PixelViewMut<'_>,
     ) -> Result<(), Self::Error> {
-        self.pulse
-            .check()
-            .map_err(|r| At::<zencodec::CodecError>::from(BitmapError::from(r)))?;
-        let total_rows = self
-            .state
-            .validate_strip(rows.width(), rows.height(), rows.format())?;
-        let row_bytes = self.state.width as usize * self.state.channels;
+        super::check_row_encoder(self.failed)?;
+        let result = (|| {
+            self.pulse
+                .check()
+                .map_err(|r| At::<zencodec::CodecError>::from(BitmapError::from(r)))?;
+            let total_rows =
+                self.state
+                    .validate_strip(rows.width(), rows.height(), rows.format())?;
+            super::validate_encode_opacity(&rows.as_view(), &self.pulse)?;
+            let row_bytes = self.state.width as usize * self.state.channels;
 
-        if self.state.needs_swizzle {
-            if let Some(bytes) = rows.as_contiguous_bytes_mut() {
-                crate::swizzle::swap_rb_4(bytes);
+            if self.state.needs_swizzle {
+                if let Some(bytes) = rows.as_contiguous_bytes_mut() {
+                    crate::swizzle::swap_rb_4(bytes);
+                    self.state.encode_packed_rgba_or_rgb(bytes)?;
+                } else {
+                    for y in 0..rows.height() {
+                        let row = &mut rows.row_mut(y)[..row_bytes];
+                        crate::swizzle::swap_rb_4(row);
+                        self.state.encode_packed_rgba_or_rgb(row)?;
+                    }
+                }
+            } else if let Some(bytes) = rows.as_view().as_contiguous_bytes() {
                 self.state.encode_packed_rgba_or_rgb(bytes)?;
             } else {
-                for y in 0..rows.height() {
-                    let row = &mut rows.row_mut(y)[..row_bytes];
-                    crate::swizzle::swap_rb_4(row);
-                    self.state.encode_packed_rgba_or_rgb(row)?;
+                let view = rows.as_view();
+                for y in 0..view.height() {
+                    self.state
+                        .encode_packed_rgba_or_rgb(&view.row(y)[..row_bytes])?;
                 }
             }
-        } else if let Some(bytes) = rows.as_view().as_contiguous_bytes() {
-            self.state.encode_packed_rgba_or_rgb(bytes)?;
-        } else {
-            let view = rows.as_view();
-            for y in 0..view.height() {
-                self.state
-                    .encode_packed_rgba_or_rgb(&view.row(y)[..row_bytes])?;
-            }
-        }
-        self.state.rows = total_rows;
-        let total = self.sent + self.pending_output().len() as u64;
-        super::check_output_total(self.limits.as_ref(), total)
+            self.state.rows = total_rows;
+            let total = self.sent + self.pending_output().len() as u64;
+            super::check_output_total(self.limits.as_ref(), total)
+        })();
+        self.failed = result.is_err();
+        result
     }
 
     fn pending_output(&self) -> &[u8] {
+        if self.failed {
+            return &[];
+        }
         &self.state.out[self.state.drained..self.state.len]
     }
 
     fn consume_output(&mut self, n: usize) {
+        if self.failed {
+            return;
+        }
         self.sent += n.min(self.pending_output().len()) as u64;
         let st = &mut self.state;
         st.drained = (st.drained + n).min(st.len);
@@ -607,6 +648,9 @@ impl zencodec::encode::RowEncoder for QoiRowEncoder {
     }
 
     fn take_output(&mut self, into: &mut Vec<u8>) {
+        if self.failed {
+            return;
+        }
         let n = self.pending_output().len();
         if n == 0 {
             return;
@@ -625,6 +669,7 @@ impl zencodec::encode::RowEncoder for QoiRowEncoder {
     }
 
     fn finish_output(self) -> Result<OutputFinish<EncodeOutput>, Self::Error> {
+        super::check_row_encoder(self.failed)?;
         use crate::qoi::rapid_qoi::{QOI_OP_RUN, QOI_PADDING};
 
         self.pulse
@@ -760,20 +805,6 @@ fn qoi_cicp(is_linear: bool) -> zencodec::Cicp {
     }
 }
 
-fn qoi_descriptor(has_alpha: bool, is_linear: bool) -> PixelFormat {
-    let base = if has_alpha {
-        PixelFormat::RGBA8_SRGB
-    } else {
-        PixelFormat::RGB8_SRGB
-    };
-    if is_linear {
-        base.with_transfer(zenpixels::Transfer::Linear)
-            .expect("RGB/RGBA linear transfer is valid")
-    } else {
-        base
-    }
-}
-
 fn qoi_image_info(hdr: &crate::qoi::decode::QoiHeaderInfo) -> ImageInfo {
     ImageInfo::new(hdr.width, hdr.height, ImageFormat::Qoi)
         .with_alpha(hdr.has_alpha)
@@ -808,7 +839,7 @@ impl<'a> zencodec::decode::DecodeJob<'a> for QoiDecodeJob {
 
     fn output_info(&self, data: &[u8]) -> Result<OutputInfo, Self::Error> {
         let hdr = crate::qoi::decode::parse_header(data).map_err(zencodec::CodecError::of)?;
-        let desc = qoi_descriptor(hdr.has_alpha, hdr.is_linear);
+        let desc = hdr.pixel_format();
         Ok(OutputInfo::full_decode(hdr.width, hdr.height, desc).with_alpha(hdr.has_alpha))
     }
 
@@ -874,7 +905,7 @@ impl<'a> zencodec::decode::DecodeJob<'a> for QoiDecodeJob {
     fn streaming_decoder(
         self,
         data: Cow<'a, [u8]>,
-        _preferred: &[PixelFormat],
+        preferred: &[PixelFormat],
     ) -> Result<QoiStreamingDecoder<'a>, Self::Error> {
         if let Some(max) = self.max_input_bytes
             && data.len() as u64 > max
@@ -904,11 +935,18 @@ impl<'a> zencodec::decode::DecodeJob<'a> for QoiDecodeJob {
         )
         .map_err(zencodec::CodecError::of)?;
 
-        let descriptor = qoi_descriptor(has_alpha, hdr_info.is_linear);
+        let descriptor = hdr_info.pixel_format();
         let info = qoi_image_info(&hdr_info);
 
+        let conversion = super::decode_selection::DecodeRowConversion::new(
+            &descriptor,
+            preferred,
+            width,
+            1,
+            limits.as_ref(),
+        )?;
         QoiStreamingDecoder::create(
-            data, info, descriptor, width, height, has_alpha, row_bytes, self.pulse,
+            data, info, descriptor, width, height, has_alpha, row_bytes, self.pulse, conversion,
         )
     }
 
@@ -938,19 +976,20 @@ impl QoiDecodeJob {
     /// Create an incremental (sans-I/O) decoder.
     pub fn into_incremental_decoder(
         self,
-        _preferred: &[PixelFormat],
+        preferred: &[PixelFormat],
     ) -> Result<QoiIncrementalDecoder, At<zencodec::CodecError>> {
         let limits = self.limits.or(self.config.limits);
         Ok(QoiIncrementalDecoder {
             pos: 0,
             info: None,
             descriptor: None,
+            preferred: preferred.to_vec(),
+            conversion: None,
             width: 0,
             height: 0,
             has_alpha: false,
             row_bytes: 0,
-            state_rgb: crate::qoi::decode::QoiDecodeState::<3>::new(),
-            state_rgba: crate::qoi::decode::QoiDecodeState::<4>::new(),
+            state: crate::qoi::decode::QoiDecodeState::new(),
             next_row: 0,
             done: None,
             failed: false,
@@ -980,13 +1019,14 @@ pub struct QoiIncrementalDecoder {
     pos: u64,
     info: Option<ImageInfo>,
     descriptor: Option<PixelFormat>,
+    preferred: Vec<PixelFormat>,
+    conversion: Option<super::decode_selection::DecodeRowConversion>,
     width: u32,
     height: u32,
     has_alpha: bool,
     row_bytes: usize,
 
-    state_rgb: crate::qoi::decode::QoiDecodeState<3>,
-    state_rgba: crate::qoi::decode::QoiDecodeState<4>,
+    state: crate::qoi::decode::QoiDecodeState,
 
     next_row: u32,
     done: Option<zencodec::decode::OutputInfo>,
@@ -1036,14 +1076,23 @@ impl QoiIncrementalDecoder {
         )
         .map_err(|e| zencodec::decode::StepError::Codec(zencodec::CodecError::of(e)))?;
 
-        let descriptor = qoi_descriptor(has_alpha, hdr.is_linear);
+        let descriptor = hdr.pixel_format();
         self.info = Some(qoi_image_info(&hdr));
         self.width = width;
         self.height = height;
         self.has_alpha = has_alpha;
         self.row_bytes = row_bytes;
         self.descriptor = Some(descriptor.clone());
-        sink.begin(width, height, descriptor)
+        self.conversion = super::decode_selection::DecodeRowConversion::new(
+            &descriptor,
+            &self.preferred,
+            width,
+            height,
+            self.limits.as_ref(),
+        )
+        .map_err(zencodec::decode::StepError::Codec)?;
+        let output = self.conversion.as_ref().map_or(&descriptor, |c| c.format());
+        sink.begin(width, height, output.clone())
             .map_err(zencodec::decode::StepError::Sink)
     }
 
@@ -1104,7 +1153,8 @@ impl QoiIncrementalDecoder {
 
         if self.next_row >= height {
             sink.finish().map_err(zencodec::decode::StepError::Sink)?;
-            let info = zencodec::decode::OutputInfo::full_decode(width, height, desc.clone())
+            let output = self.conversion.as_ref().map_or(desc, |c| c.format());
+            let info = zencodec::decode::OutputInfo::full_decode(width, height, output.clone())
                 .with_alpha(self.has_alpha);
             self.done = Some(info.clone());
             return Ok(Progress::new(0, Event::Done(info)));
@@ -1127,24 +1177,26 @@ impl QoiIncrementalDecoder {
         }
 
         let y = self.next_row;
-        let mut used = 0usize;
-        {
-            let mut dst = sink
-                .provide_next_buffer(zencodec::decode::RowStrip::new(y, width, rows), desc)
-                .map_err(zencodec::decode::StepError::Sink)?;
-            for r in 0..rows {
-                let out = &mut dst.row_mut(r)[..row_bytes];
-                let decoded = if self.has_alpha {
-                    self.state_rgba.decode_into(&here[used..], out)
-                } else {
-                    self.state_rgb.decode_into(&here[used..], out)
-                };
-                match decoded {
-                    Ok(c) => used += c,
-                    Err(()) => return Err(codec(BitmapError::UnexpectedEof)),
+        let used = super::decode_selection::decode_rows(
+            self.conversion.as_mut(),
+            sink,
+            zencodec::decode::RowStrip::new(y, width, rows),
+            desc,
+            (&self.pulse, pulse),
+            |dst| {
+                let mut used = 0;
+                for r in 0..rows {
+                    let out = &mut dst.row_mut(r)[..row_bytes];
+                    let decoded = if self.has_alpha {
+                        self.state.decode_into::<4>(&here[used..], out)
+                    } else {
+                        self.state.decode_into::<3>(&here[used..], out)
+                    };
+                    used += decoded.map_err(|()| codec(BitmapError::UnexpectedEof))?;
                 }
-            }
-        }
+                Ok(used)
+            },
+        )?;
         self.advance(used)?;
         self.next_row += rows;
         Ok(Progress::new(
@@ -1189,7 +1241,10 @@ impl zencodec::decode::IncrementalDecode for QoiIncrementalDecoder {
     }
 
     fn output_pixel_format(&self) -> Option<PixelFormat> {
-        self.descriptor.clone()
+        self.conversion
+            .as_ref()
+            .map(|c| c.format().clone())
+            .or_else(|| self.descriptor.clone())
     }
 
     fn access_pattern(&self) -> zencodec::source::AccessPattern {
@@ -1233,10 +1288,10 @@ impl zencodec::decode::Decode for QoiDecoder<'_> {
         )
         .map_err(zencodec::CodecError::of)?;
         let info = qoi_image_info(&hdr);
-        let descriptor = qoi_descriptor(hdr.has_alpha, hdr.is_linear);
-        let output = decode_output_with_info_and_descriptor(&decoded, info, descriptor)
+        let descriptor = hdr.pixel_format();
+        let output = decode_output_with_info_and_descriptor(decoded, info, descriptor)
             .map_err(zencodec::CodecError::of)?;
-        Ok(super::negotiate_bitmap_output(output, &self.preferred))
+        super::negotiate_bitmap_output(output, &self.preferred, limits, stop)
     }
 }
 
@@ -1244,6 +1299,7 @@ impl zencodec::decode::Decode for QoiDecoder<'_> {
 
 /// Streaming scanline-batch QOI decoder.
 pub struct QoiStreamingDecoder<'a> {
+    conversion: Option<super::decode_selection::DecodeRowConversion>,
     data: Cow<'a, [u8]>,
     info: ImageInfo,
     descriptor: PixelFormat,
@@ -1253,8 +1309,7 @@ pub struct QoiStreamingDecoder<'a> {
     row_buf: Vec<u8>,
     current_row: u32,
     byte_offset: usize,
-    state_rgb: crate::qoi::decode::QoiDecodeState<3>,
-    state_rgba: crate::qoi::decode::QoiDecodeState<4>,
+    state: crate::qoi::decode::QoiDecodeState,
     pulse: zencodec::SharedPulse,
 }
 
@@ -1269,8 +1324,10 @@ impl<'a> QoiStreamingDecoder<'a> {
         has_alpha: bool,
         row_bytes: usize,
         pulse: zencodec::SharedPulse,
+        conversion: Option<super::decode_selection::DecodeRowConversion>,
     ) -> Result<Self, At<zencodec::CodecError>> {
         Ok(Self {
+            conversion,
             data,
             info,
             descriptor,
@@ -1280,8 +1337,7 @@ impl<'a> QoiStreamingDecoder<'a> {
             row_buf: alloc::vec![0u8; row_bytes],
             current_row: 0,
             byte_offset: 14, // skip QOI header
-            state_rgb: crate::qoi::decode::QoiDecodeState::<3>::new(),
-            state_rgba: crate::qoi::decode::QoiDecodeState::<4>::new(),
+            state: crate::qoi::decode::QoiDecodeState::new(),
             pulse,
         })
     }
@@ -1306,14 +1362,14 @@ impl zencodec::decode::StreamingDecode for QoiStreamingDecoder<'_> {
 
         if self.has_alpha {
             let consumed = self
-                .state_rgba
-                .decode_into(encoded, &mut self.row_buf)
+                .state
+                .decode_into::<4>(encoded, &mut self.row_buf)
                 .map_err(|()| At::<zencodec::CodecError>::from(BitmapError::UnexpectedEof))?;
             self.byte_offset += consumed;
         } else {
             let consumed = self
-                .state_rgb
-                .decode_into(encoded, &mut self.row_buf)
+                .state
+                .decode_into::<3>(encoded, &mut self.row_buf)
                 .map_err(|()| At::<zencodec::CodecError>::from(BitmapError::UnexpectedEof))?;
             self.byte_offset += consumed;
         }
@@ -1326,6 +1382,10 @@ impl zencodec::decode::StreamingDecode for QoiStreamingDecoder<'_> {
                 At::<zencodec::CodecError>::from(BitmapError::InvalidData(inner.to_string()))
             })?;
 
+        let slice = match &mut self.conversion {
+            Some(conversion) => conversion.pull(slice, &self.pulse)?,
+            None => slice,
+        };
         Ok(Some((y, slice)))
     }
 

@@ -22,8 +22,12 @@ pub enum ImageFormat {
 pub enum PixelLayout {
     /// Single channel, 8-bit grayscale.
     Gray8,
+    /// Two 8-bit channels, grayscale and straight alpha.
+    GrayAlpha8,
     /// Single channel, 16-bit grayscale (native endian).
     Gray16,
+    /// Two native-endian 16-bit channels, grayscale and straight alpha.
+    GrayAlpha16,
     /// 3 channels, 8-bit RGB.
     Rgb8,
     /// 3 channels, 16-bit RGB (native endian).
@@ -42,30 +46,58 @@ pub enum PixelLayout {
     RgbF32,
     /// 4 channels, 16-bit RGBA (native endian).
     Rgba16,
+    /// Radiance photometric CIE XYZ, three native-endian f32 samples.
+    XyzF32,
 }
 
 impl PixelLayout {
+    pub(crate) const XYZF32_RADIANCE: zenpixels::PixelFormat = zenpixels::PixelFormat::new_const(
+        zenpixels::SampleLayout::XYZF32,
+        zenpixels::ColorSpace::xyz(
+            zenpixels::WhitePoint::E,
+            zenpixels::AlphaMode::None,
+            zenpixels::DiffuseWhite::new(1.0),
+        ),
+    );
+
+    pub(crate) const GRAYA16_SRGB: zenpixels::PixelFormat = zenpixels::PixelFormat::new_const(
+        zenpixels::SampleLayout::GRAYA16,
+        zenpixels::ColorSpace::gray(
+            zenpixels::Transfer::Srgb,
+            zenpixels::SignalRange::Full,
+            zenpixels::AlphaMode::Straight,
+            None,
+        ),
+    );
+
+    pub(crate) fn default_format(self) -> zenpixels::PixelFormat {
+        use zenpixels::PixelFormat as Format;
+        match self {
+            Self::Gray8 => Format::GRAY8_SRGB,
+            Self::GrayAlpha8 => Format::GRAYA8_SRGB,
+            Self::Gray16 => Format::GRAY16_SRGB,
+            Self::GrayAlpha16 => Self::GRAYA16_SRGB,
+            Self::Rgb8 => Format::RGB8_SRGB,
+            Self::Rgb16 => Format::RGB16_SRGB,
+            Self::Rgba8 => Format::RGBA8_SRGB,
+            Self::Bgr8 => Format::BGR8_SRGB,
+            Self::Bgra8 => Format::BGRA8_SRGB,
+            Self::Bgrx8 => Format::BGRX8_SRGB,
+            Self::GrayF32 => Format::GRAYF32_LINEAR,
+            Self::RgbF32 => Format::RGBF32_LINEAR,
+            Self::Rgba16 => Format::RGBA16_SRGB,
+            Self::XyzF32 => Self::XYZF32_RADIANCE,
+        }
+    }
+
     /// Bytes per pixel for this layout.
     pub fn bytes_per_pixel(&self) -> usize {
-        match self {
-            Self::Gray8 => 1,
-            Self::Gray16 => 2,
-            Self::Rgb8 | Self::Bgr8 => 3,
-            Self::Rgba8 | Self::Bgra8 | Self::Bgrx8 => 4,
-            Self::GrayF32 => 4,
-            Self::RgbF32 => 12,
-            Self::Rgb16 => 6,
-            Self::Rgba16 => 8,
-        }
+        self.default_format().layout().bytes_per_pixel()
     }
 
     /// Number of channels.
     pub fn channels(&self) -> usize {
-        match self {
-            Self::Gray8 | Self::Gray16 | Self::GrayF32 => 1,
-            Self::Rgb8 | Self::Rgb16 | Self::Bgr8 | Self::RgbF32 => 3,
-            Self::Rgba8 | Self::Bgra8 | Self::Bgrx8 | Self::Rgba16 => 4,
-        }
+        self.default_format().layout().channels()
     }
 
     /// Whether this layout has the same memory representation as `other`.

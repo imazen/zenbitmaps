@@ -5,8 +5,8 @@
 //! bytes), optional external bitfield masks (40-byte header with
 //! `BI_BITFIELDS`), the colour table (paletted images), then the pixel array
 //! at `max(bfOffBits, position after the header fields)`. An embedded or
-//! linked ICC profile (V5 header) is located by its own offset and is never
-//! read. The start of the pixel array comes from the decoder itself
+//! linked ICC profile (V5 header) is located by its own offset. The start of
+//! the pixel array comes from the decoder itself
 //! ([`crate::bmp::decode::header_trace`]); its end is computed from the
 //! stride or, for RLE, by a dry run of the RLE control flow.
 
@@ -23,11 +23,10 @@ use super::{
     u32_le,
 };
 use crate::bmp::BmpPermissiveness;
+use crate::bmp::color::{BmpColor, CS_EMBEDDED, CS_LINKED};
 use crate::bmp::decode::header_trace;
 
 const KNOWN_HEADER_SIZES: [u32; 8] = [12, 16, 40, 52, 56, 64, 108, 124];
-const CS_EMBEDDED: u32 = 0x4D42_4544; // 'MBED'
-const CS_LINKED: u32 = 0x4C49_4E4B; // 'LINK'
 
 struct Field {
     /// Offset inside the info header.
@@ -215,7 +214,8 @@ pub(crate) fn walk(
     } else {
         Disposition::Dropped
     };
-    let colour_note = "parsed and dropped; the zencodec path reports sRGB".to_string();
+    let colour_note =
+        "V4/V5 colour declaration; calibrated endpoints and gamma are not applied".to_string();
 
     let mut fields: Vec<Field> = Vec::new();
     if os2 {
@@ -272,13 +272,13 @@ pub(crate) fn walk(
             }
         });
         fields.push(field(36, 4, "colors-important", Disposition::Dropped));
-        if ihsize >= 52 {
+        if matches!(ihsize, 52 | 56 | 108 | 124) {
             fields.push(Field {
                 detail: masks_detail(),
                 ..field(40, 12, "masks", masks_disposition)
             });
         }
-        if ihsize >= 56 {
+        if matches!(ihsize, 56 | 108 | 124) {
             fields.push(Field {
                 detail: masks_detail(),
                 ..field(52, 4, "alpha-mask", masks_disposition)
@@ -298,7 +298,7 @@ pub(crate) fn walk(
         } else if ihsize == 64 {
             fields.push(Field {
                 detail: Some("OS/2 2.x extension fields, not read".into()),
-                ..field(56, 8, "os2-extension", Disposition::Dropped)
+                ..field(40, 24, "os2-extension", Disposition::Dropped)
             });
         }
         if ihsize >= 124 {
@@ -358,10 +358,6 @@ pub(crate) fn walk(
         }
     };
     let pixel_start = trace.pixel_start as u64;
-    // Overreads of the 52/56/64-byte headers: the decoder reads the V4 colour
-    // block after the header, whatever is there.
-    let overreads = matches!(ihsize, 52 | 56 | 64);
-
     // ── external masks (40-byte header with BITFIELDS) ────────────────
     let mut cursor_after_header = dib_end;
     let mut notes: Vec<String> = Vec::new();
@@ -384,6 +380,22 @@ pub(crate) fn walk(
                 )
                 .with_detail(masks_detail().unwrap_or_else(|| "external bitfield masks".into())),
             )?;
+        }
+        if comp_raw == 6
+            && let Some(alpha) = clip(r.end, 4, len)
+        {
+            cursor_after_header = alpha.end;
+            if trace.palette_entries.is_none() && claimed.try_claim(&alpha) {
+                inv.push(
+                    None,
+                    Part::new(
+                        PartKind::Field,
+                        PartTag::Name("alpha-mask".into()),
+                        alpha,
+                        masks_disposition,
+                    ),
+                )?;
+            }
         }
     }
 
@@ -488,7 +500,7 @@ pub(crate) fn walk(
             );
             let end = rle.end;
             rle_pads = rle.pads;
-            let mut detail = match rle.stop {
+            let detail = match rle.stop {
                 RleStop::Marker => None,
                 RleStop::Ended => {
                     Some("RLE data ends without the end-of-bitmap marker".to_string())
@@ -497,15 +509,8 @@ pub(crate) fn walk(
             };
             let disposition = if let RleStop::Rejected(_) = rle.stop {
                 Disposition::Malformed
-            } else if paletted {
-                Disposition::ImageData
             } else {
-                let d = "RLE stream parsed for validity only: without a colour table the decoder discards the decoded pixels and the output is zero-filled";
-                detail = Some(match detail {
-                    Some(x) => format!("{x}; {d}"),
-                    None => d.to_string(),
-                });
-                Disposition::Dropped
+                Disposition::ImageData
             };
             (end, disposition, detail)
         } else {
@@ -582,8 +587,22 @@ pub(crate) fn walk(
         if matches!(cs, CS_EMBEDDED | CS_LINKED) {
             let start = 14 + off;
             match clip(start, size, len) {
-                Some(r) => {
+                Some(mut r) => {
                     let linked = cs == CS_LINKED;
+                    let truncated = r.end - r.start < size;
+                    let layout = if bpp == 8 && !paletted {
+                        crate::PixelLayout::Gray8
+                    } else {
+                        crate::PixelLayout::Rgb8
+                    };
+                    let pixel_end = pixel_part
+                        .as_ref()
+                        .filter(|part| part.disposition() == Disposition::ImageData)
+                        .and_then(|part| usize::try_from(part.range().end).ok());
+                    let retained = BmpColor::parse(data, ihsize, pixel_end).profile(data, layout);
+                    if let Some(profile) = retained {
+                        r.end = r.start + profile.len() as u64;
+                    }
                     let mut p = Part::new(
                         PartKind::Block,
                         PartTag::Name(
@@ -595,21 +614,40 @@ pub(crate) fn walk(
                             .into(),
                         ),
                         r.clone(),
-                        Disposition::Skipped,
+                        if retained.is_some() {
+                            Disposition::Metadata(MetadataKind::Icc)
+                        } else {
+                            Disposition::Skipped
+                        },
                     );
                     p = if linked {
                         p.with_label(label(cstr(slice(data, &r))))
                             .with_detail("linked profile path; never opened or reported")
+                    } else if retained.is_some() {
+                        p.with_detail("embedded ICC profile retained with the decoded samples")
                     } else {
                         p.with_detail(
-                            "embedded ICC profile; not read, the zencodec path reports sRGB",
+                            "embedded ICC profile could not be retained; output colour is unknown",
                         )
                     };
-                    if r.end - r.start < size {
+                    if truncated {
                         p = p.with_detail("profile extends past the end of the file");
                     }
                     if claimed.try_claim(&r) {
                         inv.push(None, p)?;
+                        if retained.is_some() {
+                            for id in inv.children(Some(dib_id)) {
+                                if let Some(field) = inv.get(id)
+                                    && matches!(field.range().start, 70 | 122 | 126 | 130)
+                                {
+                                    inv.set_disposition(id, Disposition::Structure);
+                                    inv.set_detail(
+                                        id,
+                                        "used to interpret the embedded ICC profile",
+                                    );
+                                }
+                            }
+                        }
                     } else {
                         notes.push(format!(
                             "the {} profile named by the header at {}..{} overlaps other parts and is not reported separately",
@@ -659,44 +697,7 @@ pub(crate) fn walk(
         }
     }
 
-    // ── 52-byte header: the decoder reads the alpha mask just past the header ──
     let before = pixel_start.min(len);
-    if ihsize == 52
-        && let Some(r) = clip(dib_end, 4, before)
-        && claimed.try_claim(&r)
-    {
-        inv.push(
-            None,
-            Part::new(
-                PartKind::Field,
-                PartTag::Name("alpha-mask".into()),
-                r,
-                masks_disposition,
-            )
-            .with_detail(
-                masks_detail()
-                    .map(|d| format!("read past the 52-byte header (over-read); {d}"))
-                    .unwrap_or_else(|| "read past the 52-byte header (over-read)".into()),
-            ),
-        )?;
-    }
-
-    // ── holes ────────────────────────────────────────────────────────
-    if overreads {
-        // The V4 colour block the decoder skips after the header, up to 14 + 108.
-        let zone_start = if ihsize == 52 { dib_end + 4 } else { dib_end };
-        if zone_start < before.min(14 + 108) {
-            fill_top_level_holes(&mut inv, zone_start..before.min(14 + 108), |_| {
-                (
-                    Disposition::Skipped,
-                    Some(
-                        "read by the decoder as the V4 colour block of the header (52/56/64-byte headers are over-read), then skipped"
-                            .into(),
-                    ),
-                )
-            })?;
-        }
-    }
     fill_top_level_holes(&mut inv, 0..before, |_| {
         (
             Disposition::Unreferenced,

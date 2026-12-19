@@ -1,10 +1,13 @@
 //! BMP encoder: uncompressed 24-bit and 32-bit BMP.
 
+use super::color::{CS_EMBEDDED, EmbeddedProfile};
 use crate::error::{BitmapError, UnsupportedKind};
 use crate::pixel::PixelLayout;
 use alloc::vec::Vec;
 use enough::Stop;
 use whereat::at;
+
+pub(crate) const V5_PIXEL_OFFSET: u32 = 14 + 124;
 
 /// Encode pixels to BMP format.
 pub(crate) fn encode_bmp(
@@ -13,6 +16,7 @@ pub(crate) fn encode_bmp(
     height: u32,
     layout: PixelLayout,
     alpha: bool,
+    profile: Option<EmbeddedProfile<'_>>,
     stop: &dyn Stop,
 ) -> crate::Result<Vec<u8>> {
     let w = width as usize;
@@ -30,14 +34,14 @@ pub(crate) fn encode_bmp(
 
     stop.check().map_err(|r| at!(BitmapError::from(r)))?;
 
-    if layout == PixelLayout::Gray8 && !alpha {
+    if layout == PixelLayout::Gray8 && !alpha && profile.is_none() {
         return encode_8bit_gray(pixels, width, height, w, h, stop);
     }
 
     if alpha {
-        encode_32bit(pixels, width, height, w, h, layout, stop)
+        encode_32bit(pixels, width, height, layout, profile, stop)
     } else {
-        encode_24bit(pixels, width, height, w, h, layout, stop)
+        encode_24bit(pixels, width, height, layout, profile, stop)
     }
 }
 
@@ -45,40 +49,34 @@ fn encode_24bit(
     pixels: &[u8],
     width: u32,
     height: u32,
-    w: usize,
-    h: usize,
     layout: PixelLayout,
+    profile: Option<EmbeddedProfile<'_>>,
     stop: &dyn Stop,
 ) -> crate::Result<Vec<u8>> {
+    let w = width as usize;
+    let h = height as usize;
     let row_stride = w
         .checked_mul(3)
         .and_then(|r| r.checked_add(3))
         .map(|r| r & !3)
         .ok_or_else(|| at!(BitmapError::DimensionsTooLarge { width, height }))?;
-    let pixel_data_size = row_stride
-        .checked_mul(h)
-        .ok_or_else(|| at!(BitmapError::DimensionsTooLarge { width, height }))?;
-    let file_size = pixel_data_size
-        .checked_add(54)
-        .ok_or_else(|| at!(BitmapError::DimensionsTooLarge { width, height }))?;
-
-    let mut out = Vec::with_capacity(file_size);
-    write_bmp_header(&mut out, file_size, pixel_data_size, width, height, 24);
+    let (mut out, pixel_end) = start_bmp(width, height, row_stride, 24, profile)?;
 
     if layout == PixelLayout::Rgb8 {
-        out.resize(file_size, 0);
+        let data_offset = out.len();
+        out.resize(pixel_end, 0);
         for row in (0..h).rev() {
             if row % 16 == 0 {
                 stop.check().map_err(|r| at!(BitmapError::from(r)))?;
             }
             let src_start = row * w * 3;
-            let dst_start = 54 + (h - 1 - row) * row_stride;
+            let dst_start = data_offset + (h - 1 - row) * row_stride;
             crate::swizzle::bgr_to_rgb_into(
                 &pixels[src_start..src_start + w * 3],
                 &mut out[dst_start..dst_start + w * 3],
             );
         }
-        return Ok(out);
+        return finish_bmp(out, pixel_end, profile, stop);
     }
 
     let pad_bytes = row_stride - w * 3;
@@ -103,30 +101,38 @@ fn encode_24bit(
         out.extend(core::iter::repeat_n(0u8, pad_bytes));
     }
 
-    Ok(out)
+    finish_bmp(out, pixel_end, profile, stop)
 }
 
 fn encode_32bit(
     pixels: &[u8],
     width: u32,
     height: u32,
-    w: usize,
-    h: usize,
     layout: PixelLayout,
+    profile: Option<EmbeddedProfile<'_>>,
     stop: &dyn Stop,
 ) -> crate::Result<Vec<u8>> {
-    let row_stride = w
+    let h = height as usize;
+    let row_stride = (width as usize)
         .checked_mul(4)
         .ok_or_else(|| at!(BitmapError::DimensionsTooLarge { width, height }))?;
-    let pixel_data_size = row_stride
-        .checked_mul(h)
-        .ok_or_else(|| at!(BitmapError::DimensionsTooLarge { width, height }))?;
-    let file_size = pixel_data_size
-        .checked_add(54)
-        .ok_or_else(|| at!(BitmapError::DimensionsTooLarge { width, height }))?;
+    let (mut out, pixel_end) = start_bmp(width, height, row_stride, 32, profile)?;
 
-    let mut out = Vec::with_capacity(file_size);
-    write_bmp_header(&mut out, file_size, pixel_data_size, width, height, 32);
+    let w = width as usize;
+    if layout == PixelLayout::Rgba8 {
+        for row in (0..h).rev() {
+            if row % 16 == 0 {
+                stop.check().map_err(|r| at!(BitmapError::from(r)))?;
+            }
+            let start = out.len();
+            out.resize(start + row_stride, 0);
+            crate::swizzle::swap_rb_4_into(
+                &pixels[row * row_stride..(row + 1) * row_stride],
+                &mut out[start..],
+            );
+        }
+        return finish_bmp(out, pixel_end, profile, stop);
+    }
 
     // Only Bgra8 can use the direct copy fast path. Bgrx8 must go through
     // get_rgba() which forces the padding byte to 255 (opaque).
@@ -150,7 +156,7 @@ fn encode_32bit(
         }
     }
 
-    Ok(out)
+    finish_bmp(out, pixel_end, profile, stop)
 }
 
 fn encode_8bit_gray(
@@ -211,32 +217,87 @@ fn encode_8bit_gray(
     Ok(out)
 }
 
-fn write_bmp_header(
-    out: &mut Vec<u8>,
-    file_size: usize,
-    pixel_data_size: usize,
+fn start_bmp(
     width: u32,
     height: u32,
+    row_stride: usize,
     bpp: u16,
-) {
-    // File header (14 bytes)
-    out.extend_from_slice(b"BM");
-    out.extend_from_slice(&(file_size as u32).to_le_bytes());
-    out.extend_from_slice(&[0u8; 4]); // reserved
-    out.extend_from_slice(&54u32.to_le_bytes()); // data offset
+    profile: Option<EmbeddedProfile<'_>>,
+) -> crate::Result<(Vec<u8>, usize)> {
+    let too_large = || at!(BitmapError::DimensionsTooLarge { width, height });
+    let signed_width = i32::try_from(width).map_err(|_| too_large())?;
+    let signed_height = i32::try_from(height).map_err(|_| too_large())?;
+    let data_offset = if profile.is_some() {
+        V5_PIXEL_OFFSET
+    } else {
+        14 + 40
+    };
+    let dib_size = data_offset - 14;
+    let pixel_data_size = row_stride
+        .checked_mul(height as usize)
+        .and_then(|len| u32::try_from(len).ok())
+        .ok_or_else(too_large)?;
+    let pixel_end = data_offset
+        .checked_add(pixel_data_size)
+        .ok_or_else(too_large)?;
+    let profile_len = profile.map_or(0, |profile| profile.bytes.len() as u32);
+    let file_size = pixel_end.checked_add(profile_len).ok_or_else(too_large)?;
+    let bitfields = profile.is_some() && bpp == 32;
+    let mut out = Vec::new();
+    out.try_reserve_exact(file_size as usize)
+        .map_err(|_| at!(BitmapError::OutOfMemory("BMP output allocation".into())))?;
 
-    // DIB header (BITMAPINFOHEADER, 40 bytes)
-    out.extend_from_slice(&40u32.to_le_bytes());
-    out.extend_from_slice(&(width as i32).to_le_bytes());
-    out.extend_from_slice(&(height as i32).to_le_bytes()); // positive = bottom-up
-    out.extend_from_slice(&1u16.to_le_bytes()); // planes
+    out.extend_from_slice(b"BM");
+    out.extend_from_slice(&file_size.to_le_bytes());
+    out.extend_from_slice(&[0u8; 4]);
+    out.extend_from_slice(&data_offset.to_le_bytes());
+
+    out.extend_from_slice(&dib_size.to_le_bytes());
+    out.extend_from_slice(&signed_width.to_le_bytes());
+    out.extend_from_slice(&signed_height.to_le_bytes()); // positive = bottom-up
+    out.extend_from_slice(&1u16.to_le_bytes());
     out.extend_from_slice(&bpp.to_le_bytes());
-    out.extend_from_slice(&0u32.to_le_bytes()); // compression
-    out.extend_from_slice(&(pixel_data_size as u32).to_le_bytes());
-    out.extend_from_slice(&2835u32.to_le_bytes()); // h resolution (72 DPI)
-    out.extend_from_slice(&2835u32.to_le_bytes()); // v resolution
-    out.extend_from_slice(&0u32.to_le_bytes()); // colors used
-    out.extend_from_slice(&0u32.to_le_bytes()); // important colors
+    let compression: u32 = if bitfields { 3 } else { 0 };
+    out.extend_from_slice(&compression.to_le_bytes());
+    out.extend_from_slice(&pixel_data_size.to_le_bytes());
+    out.extend_from_slice(&2835u32.to_le_bytes()); // 72 DPI
+    out.extend_from_slice(&2835u32.to_le_bytes());
+    out.extend_from_slice(&[0u8; 8]); // colors used / important colors
+
+    if let Some(profile) = profile {
+        let masks = if bitfields {
+            [0x00ff_0000u32, 0x0000_ff00, 0x0000_00ff, 0xff00_0000]
+        } else {
+            [0; 4]
+        };
+        for mask in masks {
+            out.extend_from_slice(&mask.to_le_bytes());
+        }
+        out.extend_from_slice(&CS_EMBEDDED.to_le_bytes());
+        out.extend_from_slice(&[0u8; 48]); // calibrated RGB endpoints and gamma
+        out.extend_from_slice(&profile.intent.to_le_bytes());
+        out.extend_from_slice(&(pixel_end - 14).to_le_bytes()); // DIB-relative
+        out.extend_from_slice(&profile_len.to_le_bytes());
+        out.extend_from_slice(&[0u8; 4]); // reserved
+    }
+    debug_assert_eq!(out.len(), data_offset as usize);
+    Ok((out, pixel_end as usize))
+}
+
+fn finish_bmp(
+    mut out: Vec<u8>,
+    pixel_end: usize,
+    profile: Option<EmbeddedProfile<'_>>,
+    stop: &dyn Stop,
+) -> crate::Result<Vec<u8>> {
+    debug_assert_eq!(out.len(), pixel_end);
+    if let Some(profile) = profile {
+        for chunk in profile.bytes.chunks(64 * 1024) {
+            stop.check().map_err(|r| at!(BitmapError::from(r)))?;
+            out.extend_from_slice(chunk);
+        }
+    }
+    Ok(out)
 }
 
 fn get_rgb(pixels: &[u8], idx: usize, layout: PixelLayout) -> crate::Result<(u8, u8, u8)> {
@@ -332,13 +393,23 @@ mod tests {
                     height,
                     PixelLayout::Rgb8,
                     false,
+                    None,
                     &enough::Unstoppable,
                 )
                 .unwrap();
                 let stride = (width as usize * 3 + 3) & !3;
                 let size = stride * height as usize;
-                let mut expected = Vec::new();
-                write_bmp_header(&mut expected, size + 54, size, width, height, 24);
+                let mut expected = alloc::vec![0; 54];
+                expected[..2].copy_from_slice(b"BM");
+                expected[2..6].copy_from_slice(&((size + 54) as u32).to_le_bytes());
+                expected[10..14].copy_from_slice(&54u32.to_le_bytes());
+                expected[14..18].copy_from_slice(&40u32.to_le_bytes());
+                expected[18..22].copy_from_slice(&width.to_le_bytes());
+                expected[22..26].copy_from_slice(&height.to_le_bytes());
+                expected[26..30].copy_from_slice(&[1, 0, 24, 0]);
+                expected[34..38].copy_from_slice(&(size as u32).to_le_bytes());
+                expected[38..42].copy_from_slice(&2835u32.to_le_bytes());
+                expected[42..46].copy_from_slice(&2835u32.to_le_bytes());
                 for row in (0..height as usize).rev() {
                     for col in 0..width as usize {
                         let offset = (row * width as usize + col) * 3;

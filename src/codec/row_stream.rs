@@ -22,17 +22,25 @@ use crate::limits::Limits;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum RowFile {
     Pnm(crate::pnm::PnmFormat, PixelLayout),
+    PnmVariant(crate::pnm::variants::VariantWriter),
     Farbfeld(PixelLayout),
     #[cfg(feature = "hdr")]
-    Hdr(PixelLayout),
+    Hdr(crate::hdr::encode::HdrSamples),
 }
 
 impl RowFile {
-    fn header(self, width: u32, height: u32, stop: &dyn Stop) -> crate::Result<Vec<u8>> {
+    fn header(
+        self,
+        width: u32,
+        height: u32,
+        #[cfg(feature = "hdr")] format: &PixelFormat,
+        stop: &dyn Stop,
+    ) -> crate::Result<Vec<u8>> {
         match self {
             Self::Pnm(fmt, layout) => {
                 crate::pnm::encode::encode_parts(&[], width, height, 0, layout, fmt, stop)
             }
+            Self::PnmVariant(writer) => Ok(writer.header(width, height)),
             Self::Farbfeld(_) => {
                 if width == 0 {
                     return Err(whereat::at!(BitmapError::InvalidData(
@@ -46,9 +54,10 @@ impl RowFile {
                 Ok(v)
             }
             #[cfg(feature = "hdr")]
-            Self::Hdr(_) => {
+            Self::Hdr(samples) => {
                 let mut v = Vec::new();
-                crate::hdr::encode::write_header(&mut v, width, height);
+                let primaries = crate::hdr::encode::custom_primaries(format);
+                crate::hdr::encode::write_header(&mut v, width, height, samples, primaries);
                 Ok(v)
             }
         }
@@ -62,7 +71,7 @@ impl RowFile {
         pixels: &[u8],
         width: u32,
         rows: u32,
-        #[cfg(feature = "hdr")] rgbe_scratch: &mut Vec<[u8; 4]>,
+        #[cfg(feature = "hdr")] rgbe_scratch: &mut crate::hdr::encode::EncodeScratch,
         out: &mut Vec<u8>,
         stop: &dyn Stop,
     ) -> crate::Result<()> {
@@ -70,6 +79,7 @@ impl RowFile {
             Self::Pnm(fmt, layout) => {
                 crate::pnm::encode::append_rows(pixels, width, rows, layout, fmt, out, stop)
             }
+            Self::PnmVariant(writer) => writer.append_rows(pixels, width, rows, out, stop),
             Self::Farbfeld(layout) => {
                 crate::farbfeld::append_rows(pixels, width, rows, layout, out, stop)
             }
@@ -97,7 +107,7 @@ pub(crate) struct RowStream {
     /// Encoded bytes not yet handed out.
     out: OutputBuffer,
     #[cfg(feature = "hdr")]
-    rgbe_scratch: Vec<[u8; 4]>,
+    rgbe_scratch: crate::hdr::encode::EncodeScratch,
     limits: Option<Limits>,
 }
 
@@ -120,11 +130,22 @@ impl RowStream {
             l.check(width, height).map_err(CodecError::of)?;
         }
         let mut out = OutputBuffer::new();
-        *out.vec_mut() = file.header(width, height, stop).map_err(CodecError::of)?;
+        *out.vec_mut() = file
+            .header(
+                width,
+                height,
+                #[cfg(feature = "hdr")]
+                &descriptor,
+                stop,
+            )
+            .map_err(CodecError::of)?;
         #[cfg(feature = "hdr")]
         let rgbe_scratch = match file {
-            RowFile::Hdr(_) => alloc::vec![[0u8; 4]; width as usize],
-            _ => Vec::new(),
+            RowFile::Hdr(samples) => {
+                crate::hdr::encode::EncodeScratch::new(width as usize, height as usize, samples)
+                    .map_err(CodecError::of)?
+            }
+            _ => crate::hdr::encode::EncodeScratch::default(),
         };
         Ok(Self {
             file,
@@ -166,6 +187,7 @@ impl RowStream {
         if let Some(l) = &self.limits {
             l.check(self.width, total).map_err(CodecError::of)?;
         }
+        super::validate_encode_opacity(&rows, stop)?;
         // Encode straight into the output buffer: packed strips in one call,
         // strided ones a row at a time (no gathering copy). A strip that fails
         // leaves nothing behind.
@@ -238,12 +260,18 @@ pub(crate) fn pnm_file(desc: &PixelFormat) -> Option<RowFile> {
     use crate::pnm::PnmFormat;
     Some(match (desc.layout().sample(), desc.layout().order()) {
         (SampleType::U16, ChannelOrder::Gray) => RowFile::Pnm(PnmFormat::Pgm, PixelLayout::Gray16),
+        (SampleType::U16, ChannelOrder::GrayAlpha) => {
+            RowFile::Pnm(PnmFormat::Pam, PixelLayout::GrayAlpha16)
+        }
+        (SampleType::U8, ChannelOrder::GrayAlpha) => {
+            RowFile::Pnm(PnmFormat::Pam, PixelLayout::GrayAlpha8)
+        }
         (SampleType::U16, ChannelOrder::Rgb) => RowFile::Pnm(PnmFormat::Ppm, PixelLayout::Rgb16),
         (SampleType::U16, ChannelOrder::Rgba) => RowFile::Pnm(PnmFormat::Pam, PixelLayout::Rgba16),
         (SampleType::U8, ChannelOrder::Rgb) => RowFile::Pnm(PnmFormat::Ppm, PixelLayout::Rgb8),
         (SampleType::U8, ChannelOrder::Rgba) => RowFile::Pnm(PnmFormat::Pam, PixelLayout::Rgba8),
         (SampleType::U8, ChannelOrder::Gray) => RowFile::Pnm(PnmFormat::Pgm, PixelLayout::Gray8),
-        (SampleType::U8, ChannelOrder::Bgra) => RowFile::Pnm(PnmFormat::Ppm, PixelLayout::Bgra8),
+        (SampleType::U8, ChannelOrder::Bgra) => RowFile::Pnm(PnmFormat::Pam, PixelLayout::Bgra8),
         _ => return None,
     })
 }

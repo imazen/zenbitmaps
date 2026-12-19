@@ -381,68 +381,33 @@ fn bmp_v5_profile_inside_pixels_stays_pixel_data() {
     assert!(byte_matters(cfg(), &s, 143));
 }
 
-// ── finding 4: RLE skip that fails near the end of the file ──────────
-
 #[test]
-fn bmp_rle_failed_skip_keeps_reading() {
-    let mut v = bmp_head(40, 4, 1, 32, 1, 0, 54);
-    v.extend_from_slice(&[0, 3, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
-    v.extend_from_slice(&[0, 0x20]); // absolute run that overflows; skip(8) fails
-    v.extend_from_slice(&[1, 0xAA, 0xBB, 0xCC, 0xDD]);
+fn bmp_rle8_without_palette_retains_grayscale_rows() {
+    let mut v = bmp_head(40, 2, 2, 8, 1, 0, 54);
+    v.extend_from_slice(&[2, 17, 0, 0, 2, 83, 0, 1]);
     let cfg = BmpDecoderConfig::new;
     let inv = inv_of(cfg(), &v);
-    let at = v.len() - 5;
-    let mut m = v.clone();
-    m[at] = 0x5B;
-    assert_ne!(
-        decode(cfg(), &v),
-        decode(cfg(), &m),
-        "the byte changes the result"
-    );
-    assert!(
-        inv.parts()
-            .iter()
-            .all(|p| p.disposition() != Disposition::Trailing),
-        "nothing is trailing:\n{inv}"
-    );
-    assert_eq!(
-        image_data_end(&inv),
-        None,
-        "RLE without a palette is Dropped, not ImageData\n{inv}"
-    );
     let px = find(&inv, "pixel-array").unwrap();
-    assert_eq!(px.range().end, v.len() as u64, "{inv}");
+    assert_eq!(
+        (px.range(), px.disposition()),
+        (54..62, Disposition::ImageData)
+    );
+    assert_eq!(decode(cfg(), &v).unwrap().2, [83, 83, 17, 17]);
 }
 
-// ── finding 5: RLE output discarded without a colour table ───────────
-
 #[test]
-fn bmp_rle_without_palette_is_dropped() {
-    for (bpp, clr, expect) in [
-        (32u16, 0u32, Disposition::Dropped),
-        (8, 0, Disposition::Dropped),
-        (8, 2, Disposition::ImageData),
-    ] {
-        let mut v = bmp_head(40, 2, 1, bpp, 1, clr, 54 + clr * 4);
-        for i in 0..clr {
-            v.extend_from_slice(&[0x40 * (i as u8 + 1), 0x30, 0x20, 0]);
-        }
-        if bpp == 32 {
-            v.extend_from_slice(&[2, 0x11, 0x22, 0x33, 0x44, 0, 1]);
-        } else {
-            v.extend_from_slice(&[2, 1, 0, 1]);
-        }
-        let inv = inv_of(BmpDecoderConfig::new(), &v);
-        let px = find(&inv, "pixel-array").unwrap();
-        assert_eq!(px.disposition(), expect, "bpp {bpp} clr {clr}\n{inv}");
-        if expect == Disposition::Dropped {
-            assert!(px.detail().unwrap().contains("zero-filled"));
-            let out = decode(BmpDecoderConfig::new(), &v).unwrap().2;
-            assert!(
-                out.iter().all(|&b| b == 0),
-                "output is zero-filled: {out:?}"
-            );
-        }
+fn bmp_refuses_unsupported_rle_depths() {
+    for (depth, comp) in [(32, 1), (16, 1), (24, 1), (4, 1), (8, 2)] {
+        let mut v = bmp_head(40, 2, 1, depth, comp, 0, 54);
+        v.extend_from_slice(&[2, 0x11, 0x22, 0x33, 0x44, 0, 1]);
+        let cfg = BmpDecoderConfig::new;
+        let inv = inv_of(cfg(), &v);
+        assert_eq!(leaf_at(&inv, 54).disposition(), Disposition::Malformed);
+        let error = zenbitmaps::decode_bmp(&v, enough::Unstoppable).unwrap_err();
+        assert!(matches!(
+            error.error(),
+            zenbitmaps::BitmapError::UnsupportedVariant(..)
+        ));
     }
 }
 
@@ -523,32 +488,31 @@ fn inventory_regression_seed_is_a_palette_over_masks() {
     inv_of(BmpDecoderConfig::new(), &seed);
 }
 
-// ── finding 8: 52-byte header ────────────────────────────────────────
-
 #[test]
-fn bmp_header52_alpha_mask_and_hole_split() {
-    let mut v = bmp_head(52, 2, 1, 32, 3, 0, 200);
-    v[14 + 40..14 + 52].copy_from_slice(&[0, 0, 0xFF, 0, 0, 0xFF, 0, 0, 0xFF, 0, 0, 0]);
-    v.extend_from_slice(&le32(0xFF00_0000)); // 66..70
-    v.resize(200, 0x33);
-    v.extend_from_slice(&[1, 2, 3, 0x40, 4, 5, 6, 0x80]);
-    let cfg = BmpDecoderConfig::new;
-    let inv = inv_of(cfg(), &v);
-    let a = find(&inv, "alpha-mask").unwrap();
-    assert_eq!(
-        (a.range(), a.disposition()),
-        (66..70, Disposition::Structure),
-        "{inv}"
-    );
-    assert_eq!(leaf_at(&inv, 100).disposition(), Disposition::Skipped);
-    assert_eq!(leaf_at(&inv, 100).range(), 70..122, "{inv}");
-    let rest = leaf_at(&inv, 150);
-    assert_eq!(
-        (rest.range(), rest.disposition()),
-        (122..200, Disposition::Unreferenced),
-        "{inv}"
-    );
-    assert!(byte_matters(cfg(), &v, 69));
+fn bmp_short_dib_headers_end_at_the_declared_pixel_offset() {
+    for (size, comp, expected) in [
+        (52, 3, [3, 2, 1, 255, 6, 5, 4, 255]),
+        (56, 3, [3, 2, 1, 0x40, 6, 5, 4, 0x80]),
+        (64, 0, [3, 2, 1, 0x40, 6, 5, 4, 0x80]),
+    ] {
+        let offset = 14 + size;
+        let mut v = bmp_head(size, 2, 1, 32, comp, 0, offset);
+        if comp == 3 {
+            v[54..66].copy_from_slice(&[0, 0, 0xFF, 0, 0, 0xFF, 0, 0, 0xFF, 0, 0, 0]);
+        }
+        if size == 56 {
+            v[66..70].copy_from_slice(&le32(0xFF00_0000));
+        }
+        v.extend_from_slice(&[1, 2, 3, 0x40, 4, 5, 6, 0x80]);
+        let cfg = BmpDecoderConfig::new;
+        let inv = inv_of(cfg(), &v);
+        assert_eq!(find(&inv, "alpha-mask").is_some(), size == 56);
+        assert_eq!(
+            find(&inv, "pixel-array").unwrap().range(),
+            u64::from(offset)..u64::from(offset + 8)
+        );
+        assert_eq!(decode(cfg(), &v).unwrap().2, expected, "{size}-byte DIB");
+    }
 }
 
 // ── finding 9: Strict validates the densities ────────────────────────
@@ -869,12 +833,4 @@ fn randomized_unconsumed_bytes_never_matter() {
         fails.len(),
         fails[0]
     );
-}
-
-fn image_data_end(inv: &Inventory) -> Option<u64> {
-    inv.parts()
-        .iter()
-        .filter(|p| p.parent().is_none() && p.disposition() == Disposition::ImageData)
-        .map(|p| p.range().end)
-        .max()
 }

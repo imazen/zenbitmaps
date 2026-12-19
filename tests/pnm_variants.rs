@@ -1,0 +1,163 @@
+use enough::Unstoppable;
+use zenbitmaps::{PnmVariant, decode, encode_pnm_variant};
+use zenpixels::{PixelFormat, PixelView};
+
+static GRAY8: PixelFormat = PixelFormat::GRAY8_SRGB;
+static GRAY16: PixelFormat = PixelFormat::GRAY16_SRGB;
+static RGB8: PixelFormat = PixelFormat::RGB8_SRGB;
+
+const BW: [u8; 20] = [
+    0, 255, 255, 0, 255, 0, 255, 255, 0, 99, 255, 0, 0, 255, 0, 255, 255, 0, 255, 99,
+];
+
+#[test]
+fn pbm_polarity_and_row_padding_are_exact() {
+    let pixels = PixelView::new(&BW, 9, 2, 10, &GRAY8).unwrap();
+    for (variant, expected) in [
+        (
+            PnmVariant::PlainPbm,
+            &b"P1\n9 2\n1 0 0 1 0 1 0 0 1\n0 1 1 0 1 0 0 1 0\n"[..],
+        ),
+        (PnmVariant::PackedPbm, &b"P4\n9 2\n\x94\x80\x69\x00"[..]),
+    ] {
+        let file = encode_pnm_variant(pixels.clone(), variant, Unstoppable).unwrap();
+        assert_eq!(file, expected);
+        let decoded = decode(&file, Unstoppable).unwrap();
+        assert_eq!(decoded.pixels(), [&BW[..9], &BW[10..19]].concat());
+    }
+}
+
+#[test]
+fn plain_gray_and_rgb_keep_integer_depth_and_wrap_lines() {
+    for (variant, format, w, channels, magic) in [
+        (PnmVariant::PlainPgm, PixelFormat::GRAY8_SRGB, 24, 1, '2'),
+        (PnmVariant::PlainPgm, PixelFormat::GRAY16_SRGB, 24, 1, '2'),
+        (PnmVariant::PlainPpm, PixelFormat::RGB8_SRGB, 8, 3, '3'),
+        (PnmVariant::PlainPpm, PixelFormat::RGB16_SRGB, 8, 3, '3'),
+    ] {
+        let wide = format.layout().bytes_per_pixel() == channels * 2;
+        let narrow: [u8; 24] = std::array::from_fn(|i| (i * 73) as u8);
+        let deep: [[u8; 2]; 24] = std::array::from_fn(|i| ((i * 15073) as u16).to_ne_bytes());
+        let samples = if wide {
+            deep.as_flattened()
+        } else {
+            narrow.as_slice()
+        };
+        let maxval = if wide { 65535 } else { 255 };
+        let pixels = PixelView::new(samples, w, 1, samples.len(), &format).unwrap();
+        let file = encode_pnm_variant(pixels, variant, Unstoppable).unwrap();
+        let text = std::str::from_utf8(&file).unwrap();
+        assert!(text.starts_with(&format!("P{magic}\n{w} 1\n{maxval}\n")));
+        assert!(text.lines().all(|line| line.len() <= 70));
+        assert_eq!(decode(&file, Unstoppable).unwrap().pixels(), samples);
+    }
+}
+
+#[test]
+fn pbm_accepts_full_scale_u16_and_rejects_non_bilevel_values() {
+    for variant in [PnmVariant::PlainPbm, PnmVariant::PackedPbm] {
+        let samples = [0, u16::MAX, 0].map(u16::to_ne_bytes);
+        let view = PixelView::new(samples.as_flattened(), 3, 1, 6, &GRAY16).unwrap();
+        let encoded = encode_pnm_variant(view, variant, Unstoppable).unwrap();
+        assert_eq!(decode(&encoded, Unstoppable).unwrap().pixels(), [0, 255, 0]);
+
+        let gray = PixelView::new(&[0, 128, 0], 3, 1, 3, &GRAY8).unwrap();
+        assert!(encode_pnm_variant(gray, variant, Unstoppable).is_err());
+        let rgb = PixelView::new(&[0, 0, 0], 1, 1, 3, &RGB8).unwrap();
+        assert!(encode_pnm_variant(rgb, variant, Unstoppable).is_err());
+    }
+}
+
+#[cfg(feature = "zencodec")]
+#[test]
+fn configured_pnm_variant_streams_the_same_as_standalone_and_one_shot() {
+    use zenbitmaps::PnmEncoderConfig;
+    use zencodec::encode::{EncodeDeclaration, EncodeJob, Encoder, EncoderConfig, RowEncoder};
+
+    let rgb = [12, 24, 90, 2, 3, 4, 78, 56, 90, 237, 255, 1];
+    for (variant, desc, width, stride, bytes) in [
+        (
+            PnmVariant::PlainPbm,
+            PixelFormat::GRAY8_SRGB,
+            9,
+            10,
+            &BW[..],
+        ),
+        (
+            PnmVariant::PlainPgm,
+            PixelFormat::GRAY8_SRGB,
+            9,
+            10,
+            &BW[..],
+        ),
+        (PnmVariant::PlainPpm, PixelFormat::RGB8_SRGB, 2, 6, &rgb[..]),
+        (
+            PnmVariant::PackedPbm,
+            PixelFormat::GRAY8_SRGB,
+            9,
+            10,
+            &BW[..],
+        ),
+    ] {
+        let view = PixelView::new(bytes, width, 2, stride, &desc).unwrap();
+        let config = PnmEncoderConfig::new().with_variant(variant);
+        let expected = encode_pnm_variant(view.clone(), variant, Unstoppable).unwrap();
+        let direct = config
+            .clone()
+            .job()
+            .encoder()
+            .unwrap()
+            .encode(view)
+            .unwrap();
+        assert_eq!(direct.data(), expected);
+        let declaration = EncodeDeclaration::new(width, 2, desc.clone());
+        let mut enc = config.clone().job().row_encoder(&declaration).unwrap();
+        assert!(!enc.pending_output().is_empty());
+        for row in bytes.chunks_exact(stride) {
+            enc.push_rows(PixelView::new(row, width, 1, stride, &desc).unwrap())
+                .unwrap();
+        }
+        assert_eq!(enc.finish().unwrap().data(), expected);
+
+        let wrong = EncodeDeclaration::new(width, 2, PixelFormat::RGBA8_SRGB);
+        assert!(config.job().plan_encode(&wrong).is_err());
+    }
+}
+
+#[cfg(feature = "zencodec")]
+#[test]
+fn explicit_pnm_variants_enforce_job_limits() {
+    use zenbitmaps::PnmEncoderConfig;
+    use zencodec::ResourceLimits;
+    use zencodec::encode::{EncodeDeclaration, EncodeJob, Encoder, EncoderConfig, RowEncoder};
+
+    let pixels = PixelView::new(&BW, 9, 2, 10, &GRAY8).unwrap();
+    let cfg = PnmEncoderConfig::new().with_variant(PnmVariant::PlainPgm);
+    let too_wide = ResourceLimits::none().with_max_width(8);
+    let err = cfg
+        .clone()
+        .job()
+        .with_limits(too_wide)
+        .encoder()
+        .unwrap()
+        .encode(pixels.clone())
+        .unwrap_err();
+    assert!(err.to_string().contains("exceeds limit"));
+    let decl = EncodeDeclaration::new(9, 2, GRAY8.clone());
+    assert!(
+        cfg.clone()
+            .job()
+            .with_limits(too_wide)
+            .plan_encode(&decl)
+            .is_err()
+    );
+
+    let small_output = ResourceLimits::none().with_max_output(12);
+    let mut stream = cfg
+        .job()
+        .with_limits(small_output)
+        .row_encoder(&decl)
+        .unwrap();
+    assert!(stream.push_rows(pixels).is_err());
+    assert!(stream.pending_output().is_empty());
+}

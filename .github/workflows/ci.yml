@@ -5,7 +5,6 @@ on:
   push:
     branches: [main, review/zenmeta-integration]
   pull_request:
-    branches: [main]
 
 concurrency:
   # `github.head_ref` is set ONLY on pull_request events. On a push it is
@@ -70,6 +69,12 @@ jobs:
       - name: Check (bmp)
         run: cargo check --features bmp
 
+      - name: Check Windows container features
+        run: |
+          cargo check --no-default-features --features dib-png
+          cargo check --no-default-features --features dib-jpeg
+          cargo check --no-default-features --features ico
+
       - name: Check (rgb)
         run: cargo check --features rgb
 
@@ -131,7 +136,13 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Clippy
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Clippy (zencodec)
+        run: cargo clippy --locked --all-targets --features zencodec -- -D warnings
+
+      - name: Clippy (all features)
+        run: cargo clippy --locked --all-targets --all-features -- -D warnings
 
   fmt:
     name: Format

@@ -217,22 +217,34 @@ fn parse_p7_header(data: &[u8]) -> crate::Result<PnmHeader> {
         )));
     }
 
-    let layout = match (depth, maxval > 255) {
-        (1, false) => PixelLayout::Gray8,
-        (1, true) => PixelLayout::Gray16,
-        (3, false) => PixelLayout::Rgb8,
-        (3, true) => PixelLayout::Rgb16,
-        (4, false) => PixelLayout::Rgba8,
-        (4, true) => PixelLayout::Rgba16,
+    if !(1..=65535).contains(&maxval) {
+        return Err(whereat::at!(BitmapError::InvalidHeader(alloc::format!(
+            "PAM MAXVAL {maxval} must be in 1..=65535"
+        ))));
+    }
+    let tuple = tupltype.as_deref().unwrap_or_default();
+    if matches!(tuple, "BLACKANDWHITE" | "BLACKANDWHITE_ALPHA") && maxval != 1 {
+        return Err(whereat::at!(BitmapError::InvalidHeader(
+            "PAM black-and-white tuples require MAXVAL 1".into()
+        )));
+    }
+
+    let layout = match (depth, tuple, maxval > 255) {
+        (1, "" | "BLACKANDWHITE" | "GRAYSCALE", false) => PixelLayout::Gray8,
+        (1, "" | "GRAYSCALE", true) => PixelLayout::Gray16,
+        (2, "BLACKANDWHITE_ALPHA" | "GRAYSCALE_ALPHA", false) => PixelLayout::GrayAlpha8,
+        (2, "GRAYSCALE_ALPHA", true) => PixelLayout::GrayAlpha16,
+        (3, "" | "RGB", false) => PixelLayout::Rgb8,
+        (3, "" | "RGB", true) => PixelLayout::Rgb16,
+        (4, "" | "RGB_ALPHA", false) => PixelLayout::Rgba8,
+        (4, "" | "RGB_ALPHA", true) => PixelLayout::Rgba16,
         _ => {
             return Err(whereat::at!(BitmapError::UnsupportedVariant(
                 UnsupportedKind::Feature,
-                alloc::format!("PAM DEPTH={depth} not supported")
+                alloc::format!("PAM TUPLTYPE={tuple} is unsupported for DEPTH={depth}")
             )));
         }
     };
-
-    let _ = tupltype;
 
     Ok(PnmHeader {
         format: PnmFormat::Pam,
@@ -321,41 +333,22 @@ pub(crate) fn decode_integer_transform(
 ) -> crate::Result<Vec<u8>> {
     let w = header.width as usize;
     let depth = header.depth as usize;
-    let is_16bit = header.maxval > 255;
-
-    if !is_16bit {
-        // Scale from maxval to 255
-        let scale = 255.0 / header.maxval as f32;
-        let mut out = alloc_util::vec_with_capacity(alloc_pref, true, expected_src)?;
-        let stop_interval = w.saturating_mul(depth).saturating_mul(16).max(1);
-        for (i, &b) in pixel_data[..expected_src].iter().enumerate() {
-            if i % stop_interval == 0 {
-                stop.check()
-                    .map_err(|r| whereat::at!(BitmapError::from(r)))?;
-            }
-            out.push((b as f32 * scale + 0.5) as u8);
-        }
-        Ok(out)
-    } else {
-        // Deep integer PNM has a full-range native-endian U16 output for
-        // every channel, including alpha. PNM stores its samples big-endian.
-        let mut out = alloc_util::vec_with_capacity(alloc_pref, true, expected_src)?;
-        let stop_interval = w.saturating_mul(depth).saturating_mul(16).max(1);
-        for (i, pair) in pixel_data[..expected_src]
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .enumerate()
-        {
-            if i % stop_interval == 0 {
-                stop.check()
-                    .map_err(|r| whereat::at!(BitmapError::from(r)))?;
-            }
-            let value = u16::from_be_bytes(*pair) as u32;
-            out.extend_from_slice(&normalize_u16(value, header.maxval).to_ne_bytes());
-        }
-        Ok(out)
+    let sample_bytes = if header.maxval > 255 { 2 } else { 1 };
+    let band = w
+        .saturating_mul(depth)
+        .saturating_mul(16)
+        .clamp(1, 512 * 1024)
+        * sample_bytes;
+    let mut out = alloc_util::alloc_zeroed(alloc_pref, true, expected_src)?;
+    for (src, dst) in pixel_data[..expected_src]
+        .chunks(band)
+        .zip(out.chunks_mut(band))
+    {
+        stop.check()
+            .map_err(|r| whereat::at!(BitmapError::from(r)))?;
+        decode_integer_row_into(src, header.maxval, dst);
     }
+    Ok(out)
 }
 
 /// Decode PFM float pixel data.
@@ -371,70 +364,30 @@ pub(crate) fn decode_pfm(
     let w = header.width as usize;
     let h = header.height as usize;
     let depth = header.depth as usize;
-    let num_floats = w
-        .checked_mul(h)
-        .and_then(|wh| wh.checked_mul(depth))
-        .ok_or_else(|| {
-            whereat::at!(BitmapError::DimensionsTooLarge {
-                width: header.width,
-                height: header.height,
-            })
-        })?;
-    let expected_bytes = num_floats.checked_mul(4).ok_or_else(|| {
+    let too_large = || {
         whereat::at!(BitmapError::DimensionsTooLarge {
             width: header.width,
             height: header.height,
         })
-    })?;
-
-    if pixel_data.len() < expected_bytes {
-        return Err(whereat::at!(BitmapError::UnexpectedEof));
-    }
-
-    let is_little_endian = header.pfm_scale < 0.0;
-    let scale = header.pfm_scale.abs();
-
-    let mut out = alloc_util::vec_with_capacity(alloc_pref, true, expected_bytes)?;
-    let row_floats = w.checked_mul(depth).ok_or_else(|| {
-        whereat::at!(BitmapError::DimensionsTooLarge {
-            width: header.width,
-            height: header.height,
-        })
-    })?;
-    let row_bytes = row_floats.checked_mul(4).ok_or_else(|| {
-        whereat::at!(BitmapError::DimensionsTooLarge {
-            width: header.width,
-            height: header.height,
-        })
-    })?;
+    };
+    let row_bytes = w.checked_mul(depth * 4).ok_or_else(too_large)?;
+    let expected_bytes = row_bytes.checked_mul(h).ok_or_else(too_large)?;
+    let pixel_data = pixel_data
+        .get(..expected_bytes)
+        .ok_or_else(|| whereat::at!(BitmapError::UnexpectedEof))?;
+    let mut out = alloc_util::alloc_zeroed(alloc_pref, true, expected_bytes)?;
 
     // PFM stores rows bottom-to-top
-    for row in (0..h).rev() {
+    for ((row, src), dst) in (0..h)
+        .rev()
+        .zip(pixel_data.rchunks_exact(row_bytes))
+        .zip(out.chunks_exact_mut(row_bytes))
+    {
         if row % 16 == 0 {
             stop.check()
                 .map_err(|r| whereat::at!(BitmapError::from(r)))?;
         }
-        let row_start = row * row_bytes;
-        for i in 0..row_floats {
-            let offset = row_start + i * 4;
-            let raw = if is_little_endian {
-                f32::from_le_bytes([
-                    pixel_data[offset],
-                    pixel_data[offset + 1],
-                    pixel_data[offset + 2],
-                    pixel_data[offset + 3],
-                ])
-            } else {
-                f32::from_be_bytes([
-                    pixel_data[offset],
-                    pixel_data[offset + 1],
-                    pixel_data[offset + 2],
-                    pixel_data[offset + 3],
-                ])
-            };
-            let val = raw * scale;
-            out.extend_from_slice(&val.to_ne_bytes());
-        }
+        decode_pfm_row_into(src, header.pfm_scale, dst);
     }
 
     Ok(out)
@@ -692,9 +645,10 @@ pub(crate) fn decode_p4_row_into(src_row: &[u8], w: usize, dst: &mut [u8]) {
 }
 
 /// Decode one binary integer PNM row (maxval != 255 or 16-bit) directly into `dst`.
-#[cfg(feature = "zencodec")]
 pub(crate) fn decode_integer_row_into(src_row: &[u8], maxval: u32, dst: &mut [u8]) {
-    if maxval <= 255 {
+    if maxval == 65535 {
+        crate::swizzle::copy_be16(src_row, dst);
+    } else if maxval <= 255 {
         let scale = 255.0 / maxval as f32;
         for (d, &b) in dst.iter_mut().zip(src_row.iter()) {
             *d = (b as f32 * scale + 0.5) as u8;
@@ -712,45 +666,18 @@ pub(crate) fn decode_integer_row_into(src_row: &[u8], maxval: u32, dst: &mut [u8
     }
 }
 
-/// Decode one PFM float row directly into `dst`.
-///
-/// For `depth == 1` (`GrayF32`), writes `w * 4` bytes (1×f32/px).
-/// For `depth == 3` (`RgbF32`), promotes directly to `RGBAF32_LINEAR` (`w * 16` bytes, `a = 1.0`).
-#[cfg(feature = "zencodec")]
-pub(crate) fn decode_pfm_row_into(
-    src_row: &[u8],
-    w: usize,
-    depth: usize,
-    pfm_scale: f32,
-    dst: &mut [u8],
-) {
-    let is_little_endian = pfm_scale < 0.0;
+/// Decode a packed PFM row into native-endian F32 samples.
+pub(crate) fn decode_pfm_row_into(src_row: &[u8], pfm_scale: f32, dst: &mut [u8]) {
     let scale = pfm_scale.abs();
-    let read_f32 = |bytes: &[u8]| -> f32 {
-        let raw = if is_little_endian {
-            f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
-        } else {
-            f32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
-        };
-        raw * scale
-    };
-    if depth == 1 {
-        for i in 0..w {
-            let val = read_f32(&src_row[i * 4..i * 4 + 4]);
-            dst[i * 4..i * 4 + 4].copy_from_slice(&val.to_ne_bytes());
+    let src = src_row.as_chunks::<4>().0;
+    let dst = dst.as_chunks_mut::<4>().0;
+    if pfm_scale.is_sign_negative() == cfg!(target_endian = "little") {
+        for (src, dst) in src.iter().zip(dst) {
+            *dst = (f32::from_ne_bytes(*src) * scale).to_ne_bytes();
         }
     } else {
-        let one = 1.0f32.to_ne_bytes();
-        for i in 0..w {
-            let s = i * 12;
-            let d = i * 16;
-            let r = read_f32(&src_row[s..s + 4]);
-            let g = read_f32(&src_row[s + 4..s + 8]);
-            let b = read_f32(&src_row[s + 8..s + 12]);
-            dst[d..d + 4].copy_from_slice(&r.to_ne_bytes());
-            dst[d + 4..d + 8].copy_from_slice(&g.to_ne_bytes());
-            dst[d + 8..d + 12].copy_from_slice(&b.to_ne_bytes());
-            dst[d + 12..d + 16].copy_from_slice(&one);
+        for (src, dst) in src.iter().zip(dst) {
+            *dst = (f32::from_bits(u32::from_ne_bytes(*src).swap_bytes()) * scale).to_ne_bytes();
         }
     }
 }

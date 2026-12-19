@@ -143,7 +143,7 @@ fn qoi_and_bmp_enforce_checked_metadata_policy() {
 }
 
 #[test]
-fn checked_color_policy_rejects_non_srgb_pixels() {
+fn checked_color_policy_rejects_unrepresentable_pixels() {
     let (w, h) = (4u32, 2u32);
     let data = sample_rgb(w, h);
     let balanced = EncodePolicy::none().with_color(ColorEmitPolicy::Balanced);
@@ -159,30 +159,32 @@ fn checked_color_policy_rejects_non_srgb_pixels() {
         let pixels = PixelView::new(&data, w, h, w as usize * 3, fmt).unwrap();
         let decl = EncodeDeclaration::new(w, h, fmt.clone());
 
-        // QOI one-shot + row encoder
-        let qoi_err = QoiEncoderConfig::new()
-            .job()
-            .try_with_policy(balanced)
-            .unwrap()
-            .encoder()
-            .unwrap()
-            .encode(pixels.clone())
-            .expect_err("QOI checked encode must reject non-sRGB");
-        assert_eq!(
-            qoi_err.unsupported_operation(),
-            Some(&UnsupportedOperation::PixelFormat)
-        );
-        let qoi_row_err = QoiEncoderConfig::new()
-            .job()
-            .try_with_policy(balanced)
-            .unwrap()
-            .row_encoder(&decl)
-            .err()
-            .expect("QOI checked row_encoder must reject non-sRGB");
-        assert_eq!(
-            qoi_row_err.unsupported_operation(),
-            Some(&UnsupportedOperation::PixelFormat)
-        );
+        if fmt == &PixelFormat::RGB8_DISPLAY_P3 {
+            // QOI one-shot + row encoder
+            let qoi_err = QoiEncoderConfig::new()
+                .job()
+                .try_with_policy(balanced)
+                .unwrap()
+                .encoder()
+                .unwrap()
+                .encode(pixels.clone())
+                .expect_err("QOI checked encode must reject Display P3");
+            assert_eq!(
+                qoi_err.unsupported_operation(),
+                Some(&UnsupportedOperation::PixelFormat)
+            );
+            let qoi_row_err = QoiEncoderConfig::new()
+                .job()
+                .try_with_policy(balanced)
+                .unwrap()
+                .row_encoder(&decl)
+                .err()
+                .expect("QOI checked row_encoder must reject Display P3");
+            assert_eq!(
+                qoi_row_err.unsupported_operation(),
+                Some(&UnsupportedOperation::PixelFormat)
+            );
+        }
 
         // BMP one-shot + row encoder
         let bmp_err = BmpEncoderConfig::new()

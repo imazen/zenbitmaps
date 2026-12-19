@@ -98,3 +98,104 @@ fn all_available_formats_accept_strided_fixtures_and_honor_contracts() {
         );
     }
 }
+
+fn refuse_format<C: EncoderConfig>(cfg: C, format: zenpixels::PixelFormat, bytes: &[u8])
+where
+    <C::Job as EncodeJob>::Enc: Encoder<Error = C::Error> + Send,
+{
+    let view = PixelView::new(bytes, 1, 1, bytes.len(), &format).unwrap();
+    let declaration = zencodec::encode::EncodeDeclaration::new(1, 1, format.clone());
+    assert!(
+        cfg.clone().job().plan_encode(&declaration).is_err(),
+        "{format:?}"
+    );
+    assert!(
+        cfg.clone().job().row_encoder(&declaration).is_err(),
+        "{format:?}"
+    );
+    assert!(cfg.encode(view).is_err(), "{format:?}");
+}
+
+#[test]
+fn adapters_refuse_unrepresentable_packing_color_and_alpha() {
+    use zenpixels::{AlphaMode, BitPacking, ColorSpace, PixelFormat, SampleLayout, Transfer};
+    let packed = SampleLayout::RGB16
+        .try_with_packing(BitPacking::U10_LSB)
+        .unwrap();
+    let format = PixelFormat::new(packed, ColorSpace::SRGB).unwrap();
+    refuse_format(
+        zenbitmaps::PnmEncoderConfig::new(),
+        format,
+        bytemuck::cast_slice(&[1023u16, 512, 0]),
+    );
+    refuse_format(
+        zenbitmaps::PnmEncoderConfig::new(),
+        PixelFormat::RGBAF32_LINEAR,
+        bytemuck::cast_slice(&[0.25f32, 0.5, 0.75, 0.5]),
+    );
+    let p = || {
+        PixelFormat::RGBA8_SRGB
+            .with_alpha(AlphaMode::Premultiplied)
+            .unwrap()
+    };
+    refuse_format(zenbitmaps::PnmEncoderConfig::new(), p(), &[64, 0, 0, 128]);
+    refuse_format(
+        zenbitmaps::FarbfeldEncoderConfig::new(),
+        p(),
+        &[64, 0, 0, 128],
+    );
+    #[cfg(feature = "bmp")]
+    refuse_format(zenbitmaps::BmpEncoderConfig::new(), p(), &[64, 0, 0, 128]);
+    #[cfg(feature = "qoi")]
+    refuse_format(zenbitmaps::QoiEncoderConfig::new(), p(), &[64, 0, 0, 128]);
+    #[cfg(feature = "tga")]
+    refuse_format(zenbitmaps::TgaEncoderConfig::new(), p(), &[64, 0, 0, 128]);
+
+    let linear = PixelFormat::RGB8_SRGB
+        .with_transfer(Transfer::Linear)
+        .unwrap();
+    refuse_format(
+        zenbitmaps::FarbfeldEncoderConfig::new(),
+        linear,
+        &[20, 80, 140],
+    );
+}
+
+#[test]
+fn pnm_bgra_keeps_alpha_and_failed_rows_cannot_finish() {
+    use zencodec::encode::EncodeDeclaration;
+    use zenpixels::PixelFormat;
+    let cfg = zenbitmaps::PnmEncoderConfig::new();
+    let format = PixelFormat::BGRA8_SRGB;
+    let pixels = || PixelView::new(&[140, 80, 20, 42], 1, 1, 4, &format).unwrap();
+    let decl = EncodeDeclaration::new(1, 1, format.clone());
+    let whole = cfg.clone().encode(pixels()).unwrap();
+    let mut rows = cfg.clone().job().row_encoder(&decl).unwrap();
+    rows.push_rows(pixels()).unwrap();
+    assert_eq!(rows.finish().unwrap().data(), whole.data());
+    let raw = zenbitmaps::decode(whole.data(), enough::Unstoppable).unwrap();
+    assert_eq!(raw.pixels(), &[20, 80, 140, 42]);
+
+    let mut rows = cfg.job().row_encoder(&decl).unwrap();
+    rows.push_rows(pixels()).unwrap();
+    assert!(rows.push_rows(pixels()).is_err());
+    assert!(rows.pending_output().is_empty());
+    assert!(rows.finish().is_err());
+}
+
+#[test]
+fn unverified_opaque_storage_cannot_create_transparency() {
+    use zenpixels::{AlphaMode, PixelFormat};
+    let cfg = zenbitmaps::FarbfeldEncoderConfig::new();
+    let format = PixelFormat::RGBA8_SRGB
+        .with_alpha(AlphaMode::Opaque)
+        .unwrap();
+    let view = PixelView::new(&[20, 80, 140, 127], 1, 1, 4, &format).unwrap();
+    assert!(cfg.clone().encode(view.clone()).is_err());
+    let declaration = zencodec::encode::EncodeDeclaration::new(1, 1, format.clone());
+    let mut row = cfg.clone().job().row_encoder(&declaration).unwrap();
+    assert!(row.push_rows(view).is_err());
+    assert!(row.finish().is_err());
+    let view = PixelView::new(&[20, 80, 140, 255], 1, 1, 4, &format).unwrap();
+    assert!(cfg.encode(view).is_ok());
+}

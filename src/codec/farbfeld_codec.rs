@@ -1,8 +1,6 @@
 use super::*;
 use whereat::At;
-use zencodec::encode::{
-    EncodeDeclaration, EncodePlan, Encoder as _, Fidelity, InputRetention, OutputTiming,
-};
+use zencodec::encode::{EncodeDeclaration, EncodePlan, Fidelity, InputRetention, OutputTiming};
 use zencodec::output_patch::OutputFinish;
 
 use crate::alloc_util::AllocPref;
@@ -217,6 +215,7 @@ impl zencodec::encode::EncodeJob for FarbfeldEncodeJob {
             limits: self.limits,
             pulse: self.pulse,
             plan,
+            failed: false,
             stream,
             sent: 0,
         };
@@ -245,14 +244,18 @@ pub struct FarbfeldEncoder {
 fn farbfeld_file(
     desc: &PixelFormat,
 ) -> Result<super::row_stream::RowFile, At<zencodec::CodecError>> {
-    let layout = match (desc.layout().sample(), desc.layout().order()) {
+    Ok(super::row_stream::RowFile::Farbfeld(farbfeld_layout(desc)?))
+}
+
+fn farbfeld_layout(desc: &PixelFormat) -> Result<crate::PixelLayout, At<zencodec::CodecError>> {
+    super::validate_encode_format(desc, FF_ENCODE_FORMATS)?;
+    Ok(match (desc.layout().sample(), desc.layout().order()) {
         (SampleType::U16, ChannelOrder::Rgba) => crate::PixelLayout::Rgba16,
         (SampleType::U8, ChannelOrder::Rgba) => crate::PixelLayout::Rgba8,
         (SampleType::U8, ChannelOrder::Rgb) => crate::PixelLayout::Rgb8,
         (SampleType::U8, ChannelOrder::Gray) => crate::PixelLayout::Gray8,
         _ => return Err(BitmapError::from(zencodec::UnsupportedOperation::PixelFormat).into()),
-    };
-    Ok(super::row_stream::RowFile::Farbfeld(layout))
+    })
 }
 
 impl FarbfeldEncoder {
@@ -281,16 +284,9 @@ impl FarbfeldEncoder {
             limits.check(w, h).map_err(zencodec::CodecError::of)?;
         }
 
+        let layout = farbfeld_layout(desc)?;
+        super::validate_encode_opacity(&pixels, stop)?;
         let bytes = super::contiguous_bytes(&pixels)?;
-        let layout = match (desc.layout().sample(), desc.layout().order()) {
-            (SampleType::U16, ChannelOrder::Rgba) => crate::PixelLayout::Rgba16,
-            (SampleType::U8, ChannelOrder::Rgba) => crate::PixelLayout::Rgba8,
-            (SampleType::U8, ChannelOrder::Rgb) => crate::PixelLayout::Rgb8,
-            (SampleType::U8, ChannelOrder::Gray) => crate::PixelLayout::Gray8,
-            _ => {
-                return Err(Self::reject(zencodec::UnsupportedOperation::PixelFormat));
-            }
-        };
 
         let encoded = crate::farbfeld::encode(&bytes, w, h, layout, stop)
             .map_err(zencodec::CodecError::of)?;
@@ -320,6 +316,7 @@ pub struct FarbfeldRowEncoder {
     limits: Option<ResourceLimits>,
     pulse: zencodec::SharedPulse,
     plan: EncodePlan,
+    failed: bool,
     stream: super::row_stream::RowStream,
     sent: u64,
 }
@@ -340,26 +337,41 @@ impl zencodec::encode::RowEncoder for FarbfeldRowEncoder {
     }
 
     fn push_rows(&mut self, rows: PixelView<'_>) -> Result<(), Self::Error> {
-        self.stream.push(rows, &self.pulse)?;
-        let total = self.sent + self.pending_output().len() as u64;
-        super::check_output_total(self.limits.as_ref(), total)
+        super::check_row_encoder(self.failed)?;
+        let result = (|| {
+            self.stream.push(rows, &self.pulse)?;
+            let total = self.sent + self.pending_output().len() as u64;
+            super::check_output_total(self.limits.as_ref(), total)
+        })();
+        self.failed = result.is_err();
+        result
     }
 
     fn pending_output(&self) -> &[u8] {
+        if self.failed {
+            return &[];
+        }
         self.stream.pending()
     }
 
     fn consume_output(&mut self, n: usize) {
+        if self.failed {
+            return;
+        }
         self.sent += n.min(self.pending_output().len()) as u64;
         self.stream.consume(n);
     }
 
     fn take_output(&mut self, into: &mut Vec<u8>) {
+        if self.failed {
+            return;
+        }
         self.sent += self.pending_output().len() as u64;
         self.stream.take_into(into);
     }
 
     fn finish_output(self) -> Result<OutputFinish<EncodeOutput>, Self::Error> {
+        super::check_row_encoder(self.failed)?;
         let out = EncodeOutput::new(self.stream.finish(&self.pulse)?, ImageFormat::Farbfeld);
         super::check_output_total(self.limits.as_ref(), self.sent + out.data().len() as u64)?;
         Ok(OutputFinish::forward(out))
@@ -435,12 +447,20 @@ pub struct FarbfeldDecodeJob {
 }
 
 impl FarbfeldDecodeJob {
-    fn into_strip_decoder(self) -> super::strips::StripDecoder<FarbfeldStrips> {
+    fn into_strip_decoder(
+        self,
+        preferred: &[PixelFormat],
+    ) -> super::strips::StripDecoder<FarbfeldStrips> {
         let limits = self.limits.clone().or_else(|| self.config.limits.clone());
         super::strips::StripDecoder::new(
-            FarbfeldStrips { limits, width: 0 },
+            FarbfeldStrips {
+                limits: limits.clone(),
+                width: 0,
+            },
             self.pulse,
             self.max_input_bytes,
+            preferred,
+            limits,
         )
     }
 }
@@ -525,9 +545,9 @@ impl<'a> zencodec::decode::DecodeJob<'a> for FarbfeldDecodeJob {
         self,
         data: Cow<'a, [u8]>,
         sink: &mut dyn zencodec::decode::DecodeRowSink,
-        _preferred: &[PixelFormat],
+        preferred: &[PixelFormat],
     ) -> Result<OutputInfo, Self::Error> {
-        super::strips::drive_incremental_to_sink(self.into_strip_decoder(), &data, sink)
+        super::strips::drive_incremental_to_sink(self.into_strip_decoder(preferred), &data, sink)
     }
 
     fn streaming_decoder(
@@ -548,13 +568,13 @@ impl<'a> zencodec::decode::DecodeJob<'a> for FarbfeldDecodeJob {
 
     fn dyn_incremental_decoder(
         self,
-        _preferred: &[PixelFormat],
+        preferred: &[PixelFormat],
     ) -> Result<
         alloc::boxed::Box<zencodec::decode::DynIncrementalDecoder>,
         zencodec::decode::BoxedError,
     > {
         Ok(zencodec::decode::erase_incremental(
-            self.into_strip_decoder(),
+            self.into_strip_decoder(preferred),
         ))
     }
 }
@@ -581,6 +601,7 @@ impl super::strips::StripFormat for FarbfeldStrips {
         prefix: &[u8],
         at_end: bool,
         _total_len: Option<u64>,
+        _stop: &dyn Stop,
     ) -> crate::Result<Option<super::strips::Geometry>> {
         use crate::limits;
         let (width, height) = match crate::farbfeld::decode::parse_header(prefix) {
@@ -605,7 +626,7 @@ impl super::strips::StripFormat for FarbfeldStrips {
         Ok(Some(super::strips::Geometry {
             width,
             height,
-            layout: crate::PixelLayout::Rgba16,
+            format: PixelFormat::RGBA16_SRGB,
             info: farbfeld_info(width, height),
             body: super::strips::Body::Rows {
                 data_offset: 16,
@@ -664,8 +685,9 @@ impl zencodec::decode::Decode for FarbfeldDecoder<'_> {
         let decoded =
             crate::farbfeld::decode_with_alloc_pref(&self.data, limits, self.alloc_pref, stop)
                 .map_err(zencodec::CodecError::of)?;
-        let output = decode_output_from_internal(&decoded, ImageFormat::Farbfeld)
-            .map_err(zencodec::CodecError::of)?;
-        Ok(super::negotiate_bitmap_output(output, &self.preferred))
+        let info = farbfeld_info(decoded.width, decoded.height);
+        let output =
+            decode_output_from_internal(decoded, info).map_err(zencodec::CodecError::of)?;
+        super::negotiate_bitmap_output(output, &self.preferred, limits, stop)
     }
 }

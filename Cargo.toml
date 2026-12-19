@@ -21,6 +21,7 @@ include = [
 bytemuck = { version = "1.25.2", default-features = false, features = ["extern_crate_alloc"] }
 # Core (always available)
 enough = "0.4.5"
+linear-srgb = { version = "0.7.1", default-features = false, optional = true }
 imgref = { version = "1.12.3", default-features = false, optional = true }
 rgb = { version = "0.8.53", default-features = false, features = ["as-bytes"], optional = true }
 thiserror = { version = "2.0.21", default-features = false }
@@ -29,11 +30,13 @@ whereat = { version = "0.1.5", default-features = false }
 zencodec = { version = ">=0.2.0, <0.3.0", optional = true }
 # zennode is not yet published; uncomment when it's on crates.io
 # zennode = { path = "../zennode/zennode", default-features = false, features = ["derive"], optional = true }
-zenpixels = { version = ">=0.6.0, <0.7.0", default-features = false, features = ["imgref"], optional = true }
+zenpixels = { version = ">=0.6.0, <0.7.0", default-features = false }
 # Load-bearing descriptor narrowing for the zencodec encode path — raw
 # formats pay full price for dead lanes, so the reduction wins more here
 # than for any entropy-coded codec.
 zenpixels-convert = { version = ">=0.6.1, <0.7.0", default-features = false, optional = true }
+zenpng = { version = "0.2.0", default-features = false, optional = true }
+zenjpeg = { version = "0.9.1", default-features = false, features = ["extended-jpeg", "metadata"], optional = true }
 # SIMD acceleration
 archmage = { version = "0.9.33", default-features = false, optional = true }
 garb = { version = "0.3.0", default-features = false, optional = true }
@@ -49,7 +52,7 @@ zencodec-testkit = ">=0.2.0, <0.3.0"
 zencodec-io = { version = "0.1.0", features = ["std"] }
 # Real-photo benchmark inputs (benches/qoi_photos.rs): decode the corpus
 # PNGs and resample them to each benchmarked size with our own crates.
-zenpng = { git = "https://github.com/imazen/zenpng", rev = "5abbf4a873c3b1a6c6463e92d35be234e3ce876f" }
+zenpng = "0.2.0"
 zenresize = "0.4.0"
 # Counts allocations in tests/stream_allocations.rs (the unsafe allocator
 # wrapper lives in the dependency, not in this crate's tests).
@@ -62,27 +65,30 @@ codec-corpus = "1.1.0"
 # Structural metadata inspection is independent of normal decode.
 inventory = ["zencodec"]
 default = []
-std = ["enough/std", "whereat/std"]
+std = ["enough/std", "whereat/std", "zenpixels/std"]
 
 # Format groups
 bmp = []   # Full BMP support (all bit depths, RLE, bitfields, palettes)
+ico = ["dib-png", "dib-jpeg", "dep:zencodec"]
+dib-png = ["bmp", "dep:zenpng"]
+dib-jpeg = ["bmp", "dep:zenjpeg"]
 hdr = []   # Radiance HDR/RGBE format support
 tga = []   # TGA (Targa) format support
 qoi = []  # QOI codec (vendored core in src/qoi/rapid_qoi)
 simd = ["dep:garb", "dep:archmage"]  # SIMD acceleration
 
 # Typed pixel support
-rgb = ["dep:rgb"]              # RGB8, RGBA8 etc. typed pixel encode/decode
-imgref = ["dep:imgref", "rgb"] # ImgVec/ImgRef 2D buffer support (implies rgb)
+rgb = ["dep:rgb", "zenpixels/rgb"] # RGB8, RGBA8 etc. typed pixel encode/decode
+imgref = ["dep:imgref", "zenpixels/imgref", "rgb"] # ImgVec/ImgRef 2D buffer support (implies rgb)
 
 # zencodec trait integration
-zencodec = ["dep:zencodec", "dep:zenpixels", "dep:zenpixels-convert", "imgref", "rgb"]
+zencodec = ["dep:zencodec", "dep:zenpixels-convert", "dep:linear-srgb", "imgref", "rgb"]
 
 # zennode node definitions (EncodeBmp schema with RIAPI keys)
 # Disabled until zennode is published to crates.io
 # zennode = ["dep:zennode"]
 
-# All optional features
+# Built-in bitmap codecs and typed pixel APIs
 all = ["bmp", "qoi", "tga", "hdr", "simd", "rgb", "imgref"]
 
 [[test]]

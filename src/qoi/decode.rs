@@ -17,8 +17,25 @@ pub(crate) struct QoiHeaderInfo {
     pub height: u32,
     pub has_alpha: bool,
     /// True if the QOI colorspace field signals linear (not sRGB).
-    #[allow(dead_code)]
     pub is_linear: bool,
+}
+
+impl QoiHeaderInfo {
+    pub(crate) fn pixel_format(&self) -> zenpixels::PixelFormat {
+        let layout = if self.has_alpha {
+            crate::PixelLayout::Rgba8
+        } else {
+            crate::PixelLayout::Rgb8
+        };
+        let format = layout.default_format();
+        if self.is_linear {
+            format
+                .with_transfer(zenpixels::Transfer::Linear)
+                .expect("RGB may carry linear samples")
+        } else {
+            format
+        }
+    }
 }
 
 /// Map the vendored decoder's [`rapid_qoi::DecodeError`] to the crate's own
@@ -109,7 +126,7 @@ pub(crate) fn decode_pixels(
         .ok_or_else(|| whereat::at!(BitmapError::UnexpectedEof))?;
 
     if has_alpha {
-        let mut state = QoiDecodeState::<4>::new();
+        let mut state = QoiDecodeState::new();
         let mut offset = 0;
 
         for row_idx in 0..height as usize {
@@ -120,12 +137,12 @@ pub(crate) fn decode_pixels(
             let row_start = row_idx * row_bytes;
             let row_end = row_start + row_bytes;
             let consumed = state
-                .decode_into(&encoded[offset..], &mut output[row_start..row_end])
+                .decode_into::<4>(&encoded[offset..], &mut output[row_start..row_end])
                 .map_err(|()| whereat::at!(BitmapError::UnexpectedEof))?;
             offset += consumed;
         }
     } else {
-        let mut state = QoiDecodeState::<3>::new();
+        let mut state = QoiDecodeState::new();
         let mut offset = 0;
 
         for row_idx in 0..height as usize {
@@ -136,7 +153,7 @@ pub(crate) fn decode_pixels(
             let row_start = row_idx * row_bytes;
             let row_end = row_start + row_bytes;
             let consumed = state
-                .decode_into(&encoded[offset..], &mut output[row_start..row_end])
+                .decode_into::<3>(&encoded[offset..], &mut output[row_start..row_end])
                 .map_err(|()| whereat::at!(BitmapError::UnexpectedEof))?;
             offset += consumed;
         }
@@ -147,34 +164,31 @@ pub(crate) fn decode_pixels(
 
 /// Streaming QOI decode state carried across output chunks (rows).
 ///
-/// `N` is the number of channels (3 for RGB, 4 for RGBA). This is a thin
+/// Each stored pixel has four channels. This is a thin
 /// wrapper around the vendored [`rapid_qoi::Qoi::decode_range`] kernel: it owns
 /// the running index array, the previous pixel, and any run-length left over
 /// from a `QOI_OP_RUN` that did not fit in the previous output chunk. The
 /// vendored kernel clamps runs to the remaining output and reports the unfilled
 /// remainder, so a run that spans multiple rows decodes correctly.
-pub(crate) struct QoiDecodeState<const N: usize> {
+pub(crate) struct QoiDecodeState {
     /// Running array of previously seen pixels, indexed by the QOI hash.
-    index: [[u8; N]; 64],
+    index: [[u8; 4]; 64],
     /// Previous pixel value.
-    px: [u8; N],
+    px: [u8; 4],
     /// Run-length remaining from a `QOI_OP_RUN` that did not fit in the
     /// previous output chunk.
     run: usize,
 }
 
-impl<const N: usize> QoiDecodeState<N>
-where
-    [u8; N]: rapid_qoi::Pixel,
-{
+impl QoiDecodeState {
     /// Create fresh decode state per the QOI spec: the running index array is
     /// zero-initialized and the previous pixel starts at opaque black
     /// `{0,0,0,255}` (alpha implicit for RGB).
     #[inline]
     pub(crate) fn new() -> Self {
         Self {
-            index: [<[u8; N] as rapid_qoi::Pixel>::new(); 64],
-            px: <[u8; N] as rapid_qoi::Pixel>::new_opaque(),
+            index: [[0; 4]; 64],
+            px: [0, 0, 0, 255],
             run: 0,
         }
     }
@@ -188,7 +202,11 @@ where
     ///
     /// Returns `Err(())` on truncated input (a chunk that needs more bytes than
     /// are available).
-    pub(crate) fn decode_into(&mut self, bytes: &[u8], out: &mut [u8]) -> Result<usize, ()> {
+    pub(crate) fn decode_into<const N: usize>(
+        &mut self,
+        bytes: &[u8],
+        out: &mut [u8],
+    ) -> Result<usize, ()> {
         rapid_qoi::Qoi::decode_range::<N>(&mut self.index, &mut self.px, &mut self.run, bytes, out)
             .map_err(|_| ())
     }

@@ -1,4 +1,4 @@
-//! R↔B channel swaps, routed through garb's SIMD kernels when available.
+//! Byte-order conversions, routed through SIMD kernels when available.
 //!
 //! Every call site previously hand-rolled `for px in buf.chunks_exact_mut(N)
 //! { px.swap(0, 2) }`. BMP decode still did that on the whole decoded buffer
@@ -73,6 +73,43 @@ pub(crate) fn bgr_to_rgb_into(src: &[u8], dst: &mut [u8]) {
         o[0] = px[2];
         o[1] = px[1];
         o[2] = px[0];
+    }
+}
+
+/// Copy four-channel pixels swapping red and blue.
+#[cfg(any(feature = "bmp", feature = "tga"))]
+#[inline]
+pub(crate) fn swap_rb_4_into(src: &[u8], dst: &mut [u8]) {
+    #[cfg(feature = "simd")]
+    if garb::bytes::rgba_to_bgra(src, dst).is_ok() {
+        return;
+    }
+    for (&[r, g, b, a], pixel) in src
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(dst.as_chunks_mut::<4>().0)
+    {
+        *pixel = [b, g, r, a];
+    }
+}
+
+/// Copy packed u16 samples between native and big-endian byte order.
+#[cfg_attr(
+    all(feature = "simd", target_endian = "little"),
+    archmage::attune(dispatch)
+)]
+pub(crate) fn copy_be16(src: &[u8], dst: &mut [u8]) {
+    #[cfg(target_endian = "big")]
+    dst.copy_from_slice(src);
+    #[cfg(target_endian = "little")]
+    for (&[lo, hi], word) in src
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .zip(dst.as_chunks_mut::<2>().0)
+    {
+        *word = [hi, lo];
     }
 }
 

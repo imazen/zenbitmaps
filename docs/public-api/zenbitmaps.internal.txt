@@ -10,7 +10,7 @@
 ## summary
 #
 #   re-exports                                  4
-#   trait roster entries (type × trait)         4
+#   trait roster entries (type × trait)         7
 #
 # per-module pub lines:
 #   (root)                            4
@@ -22,9 +22,12 @@ pub use Bgra
 pub use Rgb
 pub use Rgba
 
-## trait impls (4 types)
+## trait impls (7 types)
 
 BmpPermissiveness: TrivialClone
 ImageFormat: TrivialClone
 PixelLayout: TrivialClone
+PnmVariant: TrivialClone
+TgaCompression: TrivialClone
 UnsupportedKind: TrivialClone
+dib::Compression: TrivialClone
