@@ -6,6 +6,23 @@ use whereat::at;
 
 use crate::{BitmapError, Result};
 
+pub(crate) fn payload(data: &[u8], pixel_start: usize, info_size: u32) -> Result<&[u8]> {
+    let truncated = || at!(BitmapError::UnexpectedEof);
+    let pixels = data.get(pixel_start..).ok_or_else(truncated)?;
+    if info_size >= 24 {
+        let size = data
+            .get(34..)
+            .and_then(<[u8]>::first_chunk)
+            .copied()
+            .map(u32::from_le_bytes)
+            .ok_or_else(truncated)?;
+        if size != 0 {
+            return pixels.get(..size as usize).ok_or_else(truncated);
+        }
+    }
+    Ok(pixels)
+}
+
 pub(super) fn decode(
     data: &[u8],
     width: usize,
@@ -41,14 +58,17 @@ pub(crate) fn validate(
     mut checkpoint: impl FnMut() -> Result<()>,
 ) -> Result<(bool, usize)> {
     let no_pixels = |_, _, _, _: &[u8], _| {};
-    match walk(data, width, height, false, &mut checkpoint, no_pixels) {
-        Ok(end) => Ok((false, end)),
+    let pixel_result = match walk(data, width, height, false, &mut checkpoint, no_pixels) {
+        Ok(end) if end == data.len() => return Ok((false, end)),
+        Err(error) if matches!(error.error(), BitmapError::Cancelled(_)) => return Err(error),
+        result => result,
+    };
+    // A wrong literal count can land on an incidental end marker inside a
+    // pixel. Prefer a parse that reaches the end of the compressed payload.
+    match walk(data, width, height, true, checkpoint, no_pixels) {
+        Ok(end) if end == data.len() || pixel_result.is_err() => Ok((true, end)),
         Err(error) if matches!(error.error(), BitmapError::Cancelled(_)) => Err(error),
-        Err(pixel_error) => match walk(data, width, height, true, checkpoint, no_pixels) {
-            Ok(end) => Ok((true, end)),
-            Err(error) if matches!(error.error(), BitmapError::Cancelled(_)) => Err(error),
-            Err(_) => Err(pixel_error),
-        },
+        _ => pixel_result.map(|end| (false, end)),
     }
 }
 
