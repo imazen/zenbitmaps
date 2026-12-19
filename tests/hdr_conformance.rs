@@ -1105,3 +1105,77 @@ fn configured_hdr_writer_preserves_samples_in_both_file_orders() {
         }
     }
 }
+
+#[test]
+fn xyze_reverses_color_correction_in_the_original_rgb_basis() {
+    use zenpixels::{CustomPrimaries, SampleLayout};
+    let data = b"#?RADIANCE\nEXPOSURE=2\nCOLORCORR=2 4 8\nCOLORCORR=1 0.5 2\nEXPOSURE=0.0055866\nFORMAT=32-bit_rle_xyze\n\n-Y 1 +X 1\n\xb8\x9bC\x80";
+    let p3 =
+        CustomPrimaries::new((0.68, 0.32), (0.265, 0.69), (0.15, 0.06), (0.3127, 0.329)).unwrap();
+    let read_options = HdrReadOptions::new().with_rgb_primaries(p3);
+    let decoded = decode_hdr_raster(data, read_options, None, Unstoppable).unwrap();
+    assert_eq!(decoded.format().layout(), SampleLayout::XYZF32);
+    // Independent double-precision matrix evaluation, rounded once to f32.
+    let samples = [1106430326, 1104366613, 1074764331].map(u32::to_ne_bytes);
+    assert_eq!(decoded.as_view().row(0), samples.as_flattened());
+    assert!(decode_hdr_raster(data, HdrReadOptions::new(), None, Unstoppable).is_err());
+
+    let write_options = HdrWriteOptions::new()
+        .with_xyze_rgb_primaries(p3)
+        .with_exposure(2.0)
+        .with_color_correction([2.0, 2.0, 16.0]);
+    let encoded = encode_hdr_view(decoded.as_view(), write_options, Unstoppable).unwrap();
+    assert!(encoded.windows(10).any(|bytes| bytes == b"PRIMARIES="));
+    assert_eq!(encoded[encoded.len() - 4..], [129, 108, 47, 136]);
+    assert!(decode_hdr(&encoded, Unstoppable).is_ok());
+
+    #[cfg(feature = "zencodec")]
+    {
+        use std::borrow::Cow;
+        use zencodec::decode::{Decode, DecodeJob, DecoderConfig, StreamingDecode};
+        use zencodec_io::{CollectSink, drive_from_slice};
+        let job = || {
+            HdrDecoderConfig::new()
+                .with_read_options(read_options)
+                .job()
+        };
+        let info = job().output_info(data).unwrap();
+        assert_eq!(&info.native_format, decoded.format());
+        let full = job()
+            .decoder(Cow::Borrowed(data), &[])
+            .unwrap()
+            .decode()
+            .unwrap();
+        assert_eq!(full.pixels().row(0), samples.as_flattened());
+        let mut stream = job().streaming_decoder(Cow::Borrowed(data), &[]).unwrap();
+        let row = stream.next_batch().unwrap().unwrap().1;
+        assert_eq!(row.row(0), samples.as_flattened());
+        let mut incremental = job().dyn_incremental_decoder(&[]).unwrap();
+        let mut sink = CollectSink::new();
+        drive_from_slice(&mut *incremental, data, &mut sink, None, 5).unwrap();
+        assert_eq!(sink.bytes(), samples.as_flattened());
+    }
+}
+
+#[test]
+fn rgb_primaries_override_is_only_used_for_untagged_radiance() {
+    use zenpixels::CustomPrimaries;
+    let rgb = CustomPrimaries::new(
+        (0.640, 0.330),
+        (0.290, 0.600),
+        (0.150, 0.060),
+        (1.0 / 3.0, 1.0 / 3.0),
+    )
+    .unwrap();
+    let untagged = build_hdr(1, 1, &[128, 64, 32, 128]);
+    let base = decode_hdr_raster(&untagged, HdrReadOptions::new(), None, Unstoppable).unwrap();
+    let configured = decode_hdr_raster(
+        &untagged,
+        HdrReadOptions::new().with_rgb_primaries(rgb),
+        None,
+        Unstoppable,
+    )
+    .unwrap();
+    assert_eq!(configured.format().color().custom_primaries(), Some(&rgb));
+    assert_eq!(base.as_view().row(0), configured.as_view().row(0));
+}

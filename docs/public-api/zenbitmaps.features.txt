@@ -10,23 +10,23 @@
 ## summary
 #
 #   pub modules                                 2
-#   pub types (struct/enum/trait/alias)        68
-#   pub consts/statics                         18
-#   free functions                             63
-#   inherent methods                           58
+#   pub types (struct/enum/trait/alias)        69
+#   pub consts/statics                         21
+#   free functions                             64
+#   inherent methods                           59
 #   struct fields                               9
 #   enum variants                              28
 #   re-exports                                  1
-#   trait roster entries (type × trait)       174
-#   auto-trait-complete types                  29
+#   trait roster entries (type × trait)       178
+#   auto-trait-complete types                  30
 #   auto-trait exceptions                      33
 #
 # per-module pub lines:
-#   (root)                          231
+#   (root)                          237
 #   dib                               6
 #   ico                              10
 
-## items (247 lines)
+## items (253 lines)
 
 pub mod dib
 #[non_exhaustive] pub enum dib::Compression
@@ -129,10 +129,14 @@ pub struct HdrDecodeJob
 pub struct HdrDecoder<'a>
 pub struct HdrDecoderConfig
 pub fn HdrDecoderConfig::new() -> Self
+pub fn HdrDecoderConfig::with_read_options(self, HdrReadOptions) -> Self
 pub struct HdrEncodeJob
 pub struct HdrEncoder
 pub struct HdrEncoderConfig
 pub fn HdrEncoderConfig::new() -> Self
+pub struct HdrReadOptions
+pub const fn HdrReadOptions::new() -> Self
+pub const fn HdrReadOptions::with_rgb_primaries(self, zenpixels::color::CustomPrimaries) -> Self
 pub struct HdrRowEncoder
 pub struct HdrWriteOptions<'a>
 pub const fn HdrWriteOptions<'a>::new() -> Self
@@ -144,6 +148,7 @@ pub const fn HdrWriteOptions<'a>::with_pixel_aspect_ratio(self, f32) -> Self
 pub const fn HdrWriteOptions<'a>::with_reverse_x(self, bool) -> Self
 pub const fn HdrWriteOptions<'a>::with_reverse_y(self, bool) -> Self
 pub const fn HdrWriteOptions<'a>::with_view(self, &'a str) -> Self
+pub const fn HdrWriteOptions<'a>::with_xyze_rgb_primaries(self, zenpixels::color::CustomPrimaries) -> Self
 pub struct PnmDecodeJob
 pub struct PnmDecoder<'a>
 pub struct PnmDecoderConfig
@@ -227,6 +232,7 @@ pub fn decode_bmp_raster(&[u8], core::option::Option<&Limits>, impl enough::Stop
 pub fn decode_bmp_resolving_color(&[u8], core::option::Option<&Limits>, impl enough::Stop, impl core::ops::function::FnOnce(BmpColorReference<'_>) -> Result<core::option::Option<alloc::rcs::arc::Arc<[u8]>>>) -> Result<zenpixels::pixel::buf::PixelBuf>
 pub fn decode_bmp_with_limits<'a>(&'a [u8], &'a Limits, impl enough::Stop) -> Result<DecodeOutput<'a>>
 pub fn decode_hdr(&[u8], impl enough::Stop) -> Result<DecodeOutput<'_>>
+pub fn decode_hdr_raster(&[u8], HdrReadOptions, core::option::Option<&Limits>, impl enough::Stop) -> Result<zenpixels::pixel::buf::PixelBuf>
 pub fn decode_hdr_with_limits<'a>(&'a [u8], &'a Limits, impl enough::Stop) -> Result<DecodeOutput<'a>>
 pub fn decode_img<P: DecodePixel>(&[u8], impl enough::Stop) -> Result<imgref::ImgVec<P>> where [u8]: rgb::legacy::internal::convert::AsPixels<P>
 pub fn decode_img_with_limits<P: DecodePixel>(&[u8], &Limits, impl enough::Stop) -> Result<imgref::ImgVec<P>> where [u8]: rgb::legacy::internal::convert::AsPixels<P>
@@ -276,7 +282,7 @@ pub type BGRA8 = rgb::formats::bgra::Bgra<u8>
 pub type RGB8 = rgb::formats::rgb::Rgb<u8>
 pub type RGBA8 = rgb::formats::rgba::Rgba<u8>
 
-## trait impls (70 types)
+## trait impls (71 types)
 
 BitmapError: From<zencodec::capabilities::UnsupportedOperation>, zencodec::error::CategorizedError
 BmpArray<'a>: Clone, Debug
@@ -308,6 +314,7 @@ HdrDecoderConfig: Clone, Debug, Default, zencodec::traits::decoding::DecoderConf
 HdrEncodeJob: zencodec::traits::encoding::EncodeJob
 HdrEncoder: zencodec::traits::encoder::Encoder
 HdrEncoderConfig: Clone, Debug, Default, zencodec::traits::encoding::EncoderConfig
+HdrReadOptions: Clone, Copy, Debug, Default
 HdrRowEncoder: zencodec::traits::encoder::RowEncoder
 HdrWriteOptions<'_>: Default
 HdrWriteOptions<'a>: Clone, Copy, Debug
@@ -351,7 +358,7 @@ whereat::at::At<zencodec::error::CodecError>: From<BitmapError>
 
 ## auto traits
 
-29 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+30 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
 BmpDecodeJob: !RefUnwindSafe !UnwindSafe
 BmpDecoder<'a>: !RefUnwindSafe !UnwindSafe
 BmpEncodeJob: !RefUnwindSafe !UnwindSafe

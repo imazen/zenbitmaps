@@ -4,11 +4,110 @@ use alloc::vec::Vec;
 use enough::Stop;
 use whereat::at;
 use zenpixels::{
-    AlphaMode, ColorSpace, CustomPrimaries, PixelFormat, SampleLayout, SignalRange, Transfer,
+    AlphaMode, ColorSpace, CustomPrimaries, PixelFormat, Primaries, SampleLayout, SignalRange,
+    Transfer,
 };
 
 use crate::alloc_util::{self, AllocPref};
 use crate::error::{BitmapError, UnsupportedKind};
+
+/// RGB primaries to use when a Radiance header does not declare them.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct HdrReadOptions {
+    rgb_primaries: Option<CustomPrimaries>,
+}
+
+impl HdrReadOptions {
+    /// Preserve the library's default RGBE interpretation.
+    pub const fn new() -> Self {
+        Self {
+            rgb_primaries: None,
+        }
+    }
+
+    /// Interpret untagged RGBE and locate the RGB frame of XYZE COLORCORR.
+    pub const fn with_rgb_primaries(mut self, primaries: CustomPrimaries) -> Self {
+        self.rgb_primaries = Some(primaries);
+        self
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Correction {
+    Components([f64; 3]),
+    Xyz([[f64; 3]; 3]),
+}
+
+// Radiance XYZE uses the equal-energy white point and Sharp chromatic
+// adaptation. RGB correction is diagonal only in the originating RGB frame.
+const XYZ_TO_SHARP: [[f64; 3]; 3] = [
+    [1.2694, -0.0988, -0.1706],
+    [-0.8364, 1.8006, 0.0357],
+    [0.0297, -0.0315, 1.0018],
+];
+
+pub(super) fn xyz_correction(
+    primaries: CustomPrimaries,
+    factors: [f64; 3],
+) -> crate::Result<[[f64; 3]; 3]> {
+    let invalid = || {
+        at!(BitmapError::InvalidHeader(
+            "invalid XYZE RGB correction matrix".into()
+        ))
+    };
+    let rgb_to_native_xyz = primaries.rgb_to_xyz_f64().ok_or_else(invalid)?;
+    let (x, y) = primaries.white_point().xy();
+    let (x, y) = (f64::from(x), f64::from(y));
+    let neutral = f64::from(1.0f32 / 3.0);
+    let rgb_to_xyz = if x == neutral && y == neutral {
+        rgb_to_native_xyz
+    } else {
+        let source = [x / y, 1.0, (1.0 - x - y) / y];
+        let response = XYZ_TO_SHARP.map(|row| dot(row, source));
+        let neutral_response = XYZ_TO_SHARP.map(|row| dot(row, [1.0; 3]));
+        let scale = core::array::from_fn(|i| neutral_response[i] / response[i]);
+        let from_sharp = invert(XYZ_TO_SHARP).ok_or_else(invalid)?;
+        let adapt = combine(from_sharp, scale, XYZ_TO_SHARP);
+        combine(adapt, [1.0; 3], rgb_to_native_xyz)
+    };
+    let xyz_to_rgb = invert(rgb_to_xyz).ok_or_else(invalid)?;
+    let corrected = combine(rgb_to_xyz, factors, xyz_to_rgb);
+    if corrected.iter().flatten().all(|value| value.is_finite()) {
+        Ok(corrected)
+    } else {
+        Err(invalid())
+    }
+}
+
+fn invert(matrix: [[f64; 3]; 3]) -> Option<[[f64; 3]; 3]> {
+    let cofactors: [[f64; 3]; 3] = core::array::from_fn(|i| {
+        core::array::from_fn(|j| {
+            let a = (i + 1) % 3;
+            let b = (i + 2) % 3;
+            let c = (j + 1) % 3;
+            let d = (j + 2) % 3;
+            matrix[a][c] * matrix[b][d] - matrix[a][d] * matrix[b][c]
+        })
+    });
+    let det = dot(matrix[0], cofactors[0]);
+    (det != 0.0 && det.is_finite())
+        .then(|| core::array::from_fn(|i| core::array::from_fn(|j| cofactors[j][i] / det)))
+}
+
+fn combine(left: [[f64; 3]; 3], scale: [f64; 3], right: [[f64; 3]; 3]) -> [[f64; 3]; 3] {
+    left.map(|row| {
+        let row = core::array::from_fn(|i| row[i] * scale[i]);
+        core::array::from_fn(|j| dot(row, right.map(|r| r[j])))
+    })
+}
+
+fn dot([x, y, z]: [f64; 3], [a, b, c]: [f64; 3]) -> f64 {
+    x * a + y * b + z * c
+}
+
+pub(super) fn apply_xyz(matrix: &[[f64; 3]; 3], value: [f64; 3]) -> [f32; 3] {
+    matrix.map(|row| dot(row, value) as f32)
+}
 
 /// Parse a Radiance HDR header, returning (width, height, data_offset).
 ///
@@ -19,7 +118,7 @@ pub(crate) struct HdrHeader {
     pub width: u32,
     pub height: u32,
     pub offset: usize,
-    pub correction: Option<[f64; 3]>,
+    pub correction: Option<Correction>,
     pub primaries: Option<CustomPrimaries>,
     pub orientation: Orientation,
     pub xyze: bool,
@@ -76,6 +175,13 @@ impl Orientation {
 }
 
 pub(crate) fn parse_header(data: &[u8]) -> crate::Result<HdrHeader> {
+    parse_header_with_options(data, HdrReadOptions::new())
+}
+
+pub(crate) fn parse_header_with_options(
+    data: &[u8],
+    options: HdrReadOptions,
+) -> crate::Result<HdrHeader> {
     if !data.starts_with(b"#?RADIANCE") && !data.starts_with(b"#?RGBE") {
         return Err(at!(BitmapError::UnrecognizedFormat));
     }
@@ -146,16 +252,21 @@ pub(crate) fn parse_header(data: &[u8]) -> crate::Result<HdrHeader> {
     }
 
     let xyze = xyze.unwrap_or(false);
-    if xyze && color_correction != [1.0; 3] {
-        return Err(at!(BitmapError::UnsupportedVariant(
-            UnsupportedKind::Feature,
-            "XYZE with RGB COLORCORR is unsupported".into()
-        )));
-    }
-    let primaries = primaries.map(parse_primaries).transpose()?.flatten();
-    let primaries = if xyze { None } else { primaries };
-    let correction = color_correction.map(|component| component * exposure);
-    if correction
+    let declared_primaries = primaries.map(parse_primaries).transpose()?.flatten();
+    let rgb_primaries = if primaries.is_some() {
+        declared_primaries.or_else(|| Primaries::Bt709.to_custom())
+    } else {
+        options.rgb_primaries
+    };
+    let primaries = if xyze {
+        None
+    } else if primaries.is_some() {
+        declared_primaries
+    } else {
+        rgb_primaries
+    };
+    let factors = color_correction.map(|component| component * exposure);
+    if factors
         .iter()
         .any(|&value| !value.is_finite() || value <= 0.0)
     {
@@ -163,6 +274,20 @@ pub(crate) fn parse_header(data: &[u8]) -> crate::Result<HdrHeader> {
             "HDR cumulative correction out of range".into()
         )));
     }
+    let correction = if xyze && color_correction != [1.0; 3] {
+        let rgb = rgb_primaries.ok_or_else(|| {
+            at!(BitmapError::UnsupportedVariant(
+                UnsupportedKind::Feature,
+                "XYZE COLORCORR requires the original RGB primaries".into()
+            ))
+        })?;
+        Some(Correction::Xyz(xyz_correction(
+            rgb,
+            factors.map(f64::recip),
+        )?))
+    } else {
+        (factors != [1.0; 3]).then_some(Correction::Components(factors))
+    };
 
     // Now parse the resolution line: `-Y <height> +X <width>\n`
     let remaining = &data[pos..];
@@ -190,7 +315,7 @@ pub(crate) fn parse_header(data: &[u8]) -> crate::Result<HdrHeader> {
         width,
         height,
         offset: res_offset,
-        correction: (correction != [1.0; 3]).then_some(correction),
+        correction,
         primaries,
         orientation,
         xyze,
@@ -358,11 +483,11 @@ pub(crate) fn decode_scanline(
     w: usize,
     scanline_buf: &mut [u8],
     row_out: &mut [u8],
-    correction: Option<&[f64; 3]>,
+    correction: Option<&Correction>,
     stop: &dyn Stop,
 ) -> crate::Result<usize> {
     let pos = decode_scanline_samples(data, pos, w, scanline_buf, row_out, stop)?;
-    if let Some(correction) = correction {
+    if let Some(Correction::Components(correction)) = correction {
         for pixel in row_out.as_chunks_mut::<12>().0 {
             for (sample, factor) in pixel.as_chunks_mut::<4>().0.iter_mut().zip(correction) {
                 let value = (f64::from(f32::from_ne_bytes(*sample)) / factor) as f32;
@@ -372,6 +497,22 @@ pub(crate) fn decode_scanline(
                     )));
                 }
                 *sample = value.to_ne_bytes();
+            }
+        }
+    } else if let Some(Correction::Xyz(matrix)) = correction {
+        for block in row_out.as_chunks_mut::<12>().0.chunks_mut(4096) {
+            stop.check()
+                .map_err(|reason| at!(BitmapError::from(reason)))?;
+            for pixel in block {
+                let input = pixel.as_chunks::<4>().0;
+                let value = core::array::from_fn(|i| f64::from(f32::from_ne_bytes(input[i])));
+                let converted = apply_xyz(matrix, value);
+                if converted.iter().any(|v| !v.is_finite()) {
+                    return Err(at!(BitmapError::InvalidData(
+                        "HDR XYZ sample exceeds f32 after color correction".into()
+                    )));
+                }
+                *pixel = bytemuck::cast(converted);
             }
         }
     }

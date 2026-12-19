@@ -380,6 +380,7 @@ impl zencodec::encode::RowEncoder for HdrRowEncoder {
 #[derive(Clone, Debug)]
 pub struct HdrDecoderConfig {
     limits: Option<Limits>,
+    read_options: crate::HdrReadOptions,
 }
 
 impl Default for HdrDecoderConfig {
@@ -391,7 +392,16 @@ impl Default for HdrDecoderConfig {
 impl HdrDecoderConfig {
     /// Create a new HDR decoder config with default settings.
     pub fn new() -> Self {
-        Self { limits: None }
+        Self {
+            limits: None,
+            read_options: crate::HdrReadOptions::new(),
+        }
+    }
+
+    /// Supply fallback RGB primaries for RGBE and XYZE color correction.
+    pub fn with_read_options(mut self, options: crate::HdrReadOptions) -> Self {
+        self.read_options = options;
+        self
     }
 }
 
@@ -453,6 +463,7 @@ impl HdrDecodeJob {
                 limits: limits.clone(),
                 alloc_pref: self.alloc_pref,
                 width: 0,
+                read_options: self.config.read_options,
                 correction: None,
                 reverse_x: false,
                 scanline: Vec::new(),
@@ -484,12 +495,14 @@ impl<'a> zencodec::decode::DecodeJob<'a> for HdrDecodeJob {
     }
 
     fn probe(&self, data: &[u8]) -> Result<ImageInfo, Self::Error> {
-        let header = crate::hdr::decode::parse_header(data).map_err(zencodec::CodecError::of)?;
+        let header = crate::hdr::decode::parse_header_with_options(data, self.config.read_options)
+            .map_err(zencodec::CodecError::of)?;
         Ok(hdr_info(header))
     }
 
     fn output_info(&self, data: &[u8]) -> Result<OutputInfo, Self::Error> {
-        let header = crate::hdr::decode::parse_header(data).map_err(zencodec::CodecError::of)?;
+        let header = crate::hdr::decode::parse_header_with_options(data, self.config.read_options)
+            .map_err(zencodec::CodecError::of)?;
         Ok(
             OutputInfo::full_decode(header.width, header.height, header.pixel_format())
                 .with_alpha(false),
@@ -500,7 +513,7 @@ impl<'a> zencodec::decode::DecodeJob<'a> for HdrDecodeJob {
     fn inventory(&self, data: &[u8]) -> Result<zencodec::inventory::Inventory, Self::Error> {
         let limits = self.limits.as_ref().or(self.config.limits.as_ref());
         let output = || {
-            crate::hdr::decode::parse_header(data)
+            crate::hdr::decode::parse_header_with_options(data, self.config.read_options)
                 .ok()
                 .map(|h| (h.width, h.height, Some(12)))
         };
@@ -510,7 +523,7 @@ impl<'a> zencodec::decode::DecodeJob<'a> for HdrDecodeJob {
             self.max_input_bytes,
             limits,
             output,
-            crate::inventory::hdr::walk,
+            |data, control| crate::inventory::hdr::walk(data, control, self.config.read_options),
         )
     }
 
@@ -565,7 +578,8 @@ impl<'a> zencodec::decode::DecodeJob<'a> for HdrDecodeJob {
             ))
             .into());
         }
-        let header = crate::hdr::decode::parse_header(&data).map_err(zencodec::CodecError::of)?;
+        let header = crate::hdr::decode::parse_header_with_options(&data, self.config.read_options)
+            .map_err(zencodec::CodecError::of)?;
         let (width, height) = (header.width, header.height);
 
         let limits = self.limits.or(self.config.limits);
@@ -671,7 +685,8 @@ struct HdrStrips {
     limits: Option<Limits>,
     alloc_pref: AllocPref,
     width: u32,
-    correction: Option<[f64; 3]>,
+    read_options: crate::HdrReadOptions,
+    correction: Option<crate::hdr::decode::Correction>,
     reverse_x: bool,
     /// New-style RLE scratch, `4 * width` bytes, reused across steps.
     scanline: Vec<u8>,
@@ -686,7 +701,8 @@ impl super::strips::StripFormat for HdrStrips {
         _stop: &dyn Stop,
     ) -> crate::Result<Option<super::strips::Geometry>> {
         use crate::limits;
-        let header = match crate::hdr::decode::parse_header(prefix) {
+        let header = match crate::hdr::decode::parse_header_with_options(prefix, self.read_options)
+        {
             Ok(h) => h,
             Err(_)
                 if !at_end
@@ -776,7 +792,13 @@ impl super::strips::StripFormat for HdrStrips {
         file: &[u8],
         stop: &dyn Stop,
     ) -> Result<DecodeOutput, At<zencodec::CodecError>> {
-        decode_hdr_native(file, self.limits.as_ref(), self.alloc_pref, stop)
+        decode_hdr_native(
+            file,
+            self.limits.as_ref(),
+            self.alloc_pref,
+            self.read_options,
+            stop,
+        )
     }
 }
 
@@ -804,7 +826,13 @@ impl zencodec::decode::Decode for HdrDecoder<'_> {
     fn decode(self) -> Result<DecodeOutput, Self::Error> {
         let limits = self.effective_limits();
         let stop: &dyn Stop = &self.pulse;
-        let output = decode_hdr_native(&self.data, limits, self.alloc_pref, stop)?;
+        let output = decode_hdr_native(
+            &self.data,
+            limits,
+            self.alloc_pref,
+            self.config.read_options,
+            stop,
+        )?;
         super::negotiate_bitmap_output(output, &self.preferred, limits, stop)
     }
 }
@@ -813,9 +841,11 @@ fn decode_hdr_native(
     data: &[u8],
     limits: Option<&Limits>,
     alloc_pref: AllocPref,
+    read_options: crate::HdrReadOptions,
     stop: &dyn Stop,
 ) -> Result<DecodeOutput, At<zencodec::CodecError>> {
-    let header = crate::hdr::decode::parse_header(data).map_err(zencodec::CodecError::of)?;
+    let header = crate::hdr::decode::parse_header_with_options(data, read_options)
+        .map_err(zencodec::CodecError::of)?;
     let bytes = crate::hdr::decode_with_header(data, &header, limits, alloc_pref, stop)
         .map_err(zencodec::CodecError::of)?;
     let pixels =
@@ -847,7 +877,7 @@ enum HdrStreamSource<'a> {
     Rows {
         data: Cow<'a, [u8]>,
         pos: usize,
-        correction: Option<[f64; 3]>,
+        correction: Option<crate::hdr::decode::Correction>,
         reverse_x: bool,
         scanline: Vec<u8>,
         row: Vec<u8>,

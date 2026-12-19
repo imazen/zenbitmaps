@@ -61,16 +61,16 @@ fn write_color_header(out: &mut Vec<u8>, samples: HdrSamples, primaries: Option<
         out.extend_from_slice(b"FORMAT=32-bit_rle_xyze\n");
     } else {
         out.extend_from_slice(b"FORMAT=32-bit_rle_rgbe\n");
-        if let Some(primaries) = primaries {
-            let (rx, ry) = primaries.red().xy();
-            let (gx, gy) = primaries.green().xy();
-            let (bx, by) = primaries.blue().xy();
-            let (wx, wy) = primaries.white_point().xy();
-            let line = alloc::format!("PRIMARIES={rx} {ry} {gx} {gy} {bx} {by} {wx} {wy}\n");
-            out.extend_from_slice(line.as_bytes());
-        } else {
-            out.extend_from_slice(b"PRIMARIES=0.64 0.33 0.30 0.60 0.15 0.06 0.3127 0.3290\n");
-        }
+    }
+    if let Some(primaries) = primaries {
+        let (rx, ry) = primaries.red().xy();
+        let (gx, gy) = primaries.green().xy();
+        let (bx, by) = primaries.blue().xy();
+        let (wx, wy) = primaries.white_point().xy();
+        let line = alloc::format!("PRIMARIES={rx} {ry} {gx} {gy} {bx} {by} {wx} {wy}\n");
+        out.extend_from_slice(line.as_bytes());
+    } else if samples != HdrSamples::XyzF32 {
+        out.extend_from_slice(b"PRIMARIES=0.64 0.33 0.30 0.60 0.15 0.06 0.3127 0.3290\n");
     }
 }
 
@@ -444,6 +444,7 @@ pub struct HdrWriteOptions<'a> {
     aspect: Option<f32>,
     exposure: f32,
     color_correction: [f32; 3],
+    xyze_rgb_primaries: Option<CustomPrimaries>,
 }
 
 impl Default for HdrWriteOptions<'_> {
@@ -464,6 +465,7 @@ impl<'a> HdrWriteOptions<'a> {
             aspect: None,
             exposure: 1.0,
             color_correction: [1.0; 3],
+            xyze_rgb_primaries: None,
         }
     }
     /// Select flat or RLE file storage.
@@ -501,9 +503,14 @@ impl<'a> HdrWriteOptions<'a> {
         self.exposure = exposure;
         self
     }
-    /// Apply RGB correction factors to stored linear RGB float samples.
+    /// Apply RGB correction factors before storing the float samples.
     pub const fn with_color_correction(mut self, factors: [f32; 3]) -> Self {
         self.color_correction = factors;
+        self
+    }
+    /// Supply and record the RGB coordinate frame for an XYZE correction.
+    pub const fn with_xyze_rgb_primaries(mut self, primaries: CustomPrimaries) -> Self {
+        self.xyze_rgb_primaries = Some(primaries);
         self
     }
 }
@@ -576,13 +583,22 @@ fn encode_view_samples(
         return Err(invalid("invalid Radiance header record"));
     }
     let adjusted = options.exposure != 1.0 || options.color_correction != [1.0; 3];
-    if (adjusted && samples.bytes_per_pixel() != 12)
-        || (options.color_correction != [1.0; 3] && samples == HdrSamples::XyzF32)
-    {
+    if adjusted && samples.bytes_per_pixel() != 12 {
         return Err(invalid(
-            "Radiance exposure requires float samples and COLORCORR requires an RGB frame",
+            "Radiance exposure and color correction require float samples",
         ));
     }
+    let xyz_matrix = if samples == HdrSamples::XyzF32 && options.color_correction != [1.0; 3] {
+        let primaries = options
+            .xyze_rgb_primaries
+            .ok_or_else(|| invalid("XYZE COLORCORR requires the original RGB primaries"))?;
+        let factors = options
+            .color_correction
+            .map(|factor| f64::from(factor) * f64::from(options.exposure));
+        Some(super::decode::xyz_correction(primaries, factors)?)
+    } else {
+        None
+    };
     let (line_len, line_count) = if options.column_major {
         (height, width)
     } else {
@@ -606,7 +622,12 @@ fn encode_view_samples(
         .checked_mul(bpp)
         .ok_or_else(|| at!(BitmapError::DimensionsTooLarge { width, height }))?;
     let mut out = Vec::new();
-    write_color_header(&mut out, samples, custom_primaries(pixels.format()));
+    let primaries = if samples == HdrSamples::XyzF32 {
+        options.xyze_rgb_primaries.as_ref()
+    } else {
+        custom_primaries(pixels.format())
+    };
+    write_color_header(&mut out, samples, primaries);
     if let Some(view) = options.view {
         out.extend_from_slice(alloc::format!("VIEW={view}\n").as_bytes());
     }
@@ -653,7 +674,20 @@ fn encode_view_samples(
                 let x = orient(x, width, options.reverse_x) as usize;
                 let y = orient(y, height, options.reverse_y);
                 let pixel = &pixels.row(y)[x * bpp..(x + 1) * bpp];
-                if adjusted {
+                if let Some(matrix) = xyz_matrix.as_ref() {
+                    let words = pixel.as_chunks::<4>().0;
+                    let input = core::array::from_fn(|i| f64::from(f32::from_ne_bytes(words[i])));
+                    let values = super::decode::apply_xyz(matrix, input);
+                    if values
+                        .iter()
+                        .any(|&value| !value.is_finite() || value < 0.0)
+                    {
+                        return Err(invalid(
+                            "Radiance adjusted XYZ sample is outside the XYZE range",
+                        ));
+                    }
+                    line.extend_from_slice(bytemuck::bytes_of(&values));
+                } else if adjusted {
                     for (&word, factor) in pixel.as_chunks::<4>().0.iter().zip(corrections) {
                         let value = f32::from_ne_bytes(word) * factor;
                         if !value.is_finite() {
