@@ -892,3 +892,97 @@ fn tga_extension_color_matches_in_preflight_pull_and_incremental_paths() {
     assert_eq!(&info.native_format, expected.format());
     assert_eq!(sink.bytes(), expected.as_view().row(0));
 }
+
+#[test]
+fn tga_writer_handles_packed_rgb_and_all_origins() {
+    use zenbitmaps::{TgaOrigin, TgaWriteOptions, encode_tga_with_options};
+    use zenpixels::{
+        BitPacking, ChannelOrder, ColorSpace, PixelFormat, PixelView, SampleLayout, SampleType,
+    };
+
+    let packing = BitPacking::Bitfields {
+        bits: [5, 5, 5, 0],
+        shifts: [10, 5, 0, 0],
+    };
+    let layout = SampleLayout::new(SampleType::U16, ChannelOrder::Rgb)
+        .try_with_packing(packing)
+        .unwrap();
+    let format = PixelFormat::new(layout, ColorSpace::SRGB).unwrap();
+    let words = [0x7c00u16, 0x03e0, 0x001f, 0x7fff].map(u16::to_ne_bytes);
+    let view = PixelView::from_bytes(words.as_flattened(), 2, 2, &format).unwrap();
+    for origin in [
+        TgaOrigin::TopLeft,
+        TgaOrigin::TopRight,
+        TgaOrigin::BottomLeft,
+        TgaOrigin::BottomRight,
+    ] {
+        for compression in [
+            zenbitmaps::TgaCompression::Uncompressed,
+            zenbitmaps::TgaCompression::RunLength,
+        ] {
+            let bytes = encode_tga_with_options(
+                view.clone(),
+                TgaWriteOptions::new()
+                    .with_origin(origin)
+                    .with_compression(compression),
+                Unstoppable,
+            )
+            .unwrap();
+            assert_eq!(bytes[16], 15);
+            let decoded = zenbitmaps::decode_tga(&bytes, Unstoppable).unwrap();
+            assert_eq!(
+                decoded.pixels(),
+                &[255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255]
+            );
+        }
+    }
+}
+
+#[test]
+fn tga_writer_accepts_16_bit_indices_with_nonzero_palette_origin() {
+    use zenbitmaps::{TgaCompression, TgaOrigin, TgaWriteOptions, encode_tga_indexed};
+    use zenpixels::{
+        AlphaMode, ChannelOrder, ColorSpace, PixelFormat, PixelView, SampleLayout, SampleType,
+    };
+    let index_format = PixelFormat::new(
+        SampleLayout::new(SampleType::U16, ChannelOrder::Generic(1)),
+        ColorSpace::untagged(1, AlphaMode::None),
+    )
+    .unwrap();
+    let raw = [257u16, 256, 257, 256, 256, 257].map(u16::to_ne_bytes);
+    let indices = PixelView::from_bytes(raw.as_flattened(), 3, 2, &index_format).unwrap();
+    let rgb = PixelFormat::RGB8_SRGB;
+    let colors = [31, 71, 87, 101, 140, 160];
+    let palette = PixelView::from_bytes(&colors, 2, 1, &rgb).unwrap();
+    let options = TgaWriteOptions::new()
+        .with_origin(TgaOrigin::TopRight)
+        .with_compression(TgaCompression::RunLength);
+    let bytes = encode_tga_indexed(indices, palette, 256, options, Unstoppable).unwrap();
+    let decoded = zenbitmaps::decode_tga(&bytes, Unstoppable).unwrap();
+    assert_eq!(
+        decoded.pixels(),
+        &[
+            101, 140, 160, 31, 71, 87, 101, 140, 160, 31, 71, 87, 31, 71, 87, 101, 140, 160
+        ]
+    );
+}
+
+#[test]
+fn tga_aspect_only_extension_preserves_default_color() {
+    use zenbitmaps::{
+        TgaWriteOptions, decode_tga_raster, encode_tga_with_options, inspect_tga_extension,
+    };
+    use zenpixels::{PixelFormat, PixelView};
+
+    let format = PixelFormat::RGBA8_SRGB;
+    let pixels = [87, 75, 13, 117, 67, 98, 113, 0];
+    let view = PixelView::from_bytes(&pixels, 2, 1, &format).unwrap();
+    let options = TgaWriteOptions::new().with_pixel_aspect_ratio(4, 3);
+    let bytes = encode_tga_with_options(view, options, Unstoppable).unwrap();
+    let extension = inspect_tga_extension(&bytes).unwrap().unwrap();
+    assert_eq!(extension.gamma(), None);
+    assert_eq!(extension.pixel_aspect_ratio(), Some((4, 3)));
+    let decoded = decode_tga_raster(&bytes, None, Unstoppable).unwrap();
+    assert_eq!(decoded.format(), &format);
+    assert_eq!(decoded.as_view().row(0), pixels);
+}

@@ -64,22 +64,25 @@ impl<'a> TgaExtension<'a> {
         } else {
             AlphaMode::None
         };
-        let transfer = match self.gamma() {
-            None => Transfer::Unknown,
-            Some((n, d)) if n == d => Transfer::Linear,
+        let color = match self.gamma() {
+            None => layout.default_format().color().clone().with_alpha(alpha),
             Some((n, d)) => {
-                Transfer::Gamma(Gamma::new(f32::from(n) / f32::from(d)).ok_or_else(|| {
-                    at!(BitmapError::UnsupportedVariant(
-                        crate::UnsupportedKind::Feature,
-                        "TGA gamma outside zenpixels range".into()
-                    ))
-                })?)
+                let transfer = if n == d {
+                    Transfer::Linear
+                } else {
+                    Transfer::Gamma(Gamma::new(f32::from(n) / f32::from(d)).ok_or_else(|| {
+                        at!(BitmapError::UnsupportedVariant(
+                            crate::UnsupportedKind::Feature,
+                            "TGA gamma outside zenpixels range".into()
+                        ))
+                    })?)
+                };
+                if storage.order().is_gray_family() {
+                    ColorSpace::gray(transfer, SignalRange::Full, alpha, None)
+                } else {
+                    ColorSpace::rgb(Primaries::Unknown, transfer, SignalRange::Full, alpha, None)
+                }
             }
-        };
-        let color = if storage.order().is_gray_family() {
-            ColorSpace::gray(transfer, SignalRange::Full, alpha, None)
-        } else {
-            ColorSpace::rgb(Primaries::Unknown, transfer, SignalRange::Full, alpha, None)
         };
         PixelFormat::new(storage, color)
             .map_err(|error| at!(BitmapError::InvalidData(alloc::format!("{error}"))))

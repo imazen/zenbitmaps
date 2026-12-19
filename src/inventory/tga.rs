@@ -141,9 +141,8 @@ pub(crate) fn walk(
                 claimed.claim(r.clone());
                 let used = h.is_color_mapped();
                 if used {
-                    // An 8-bit index reaches entry `index - color_map_start`, so
-                    // only the first `256 - color_map_start` entries can be read.
-                    let reachable = 256u64
+                    let limit = if h.pixel_depth == 16 { 65_536u64 } else { 256 };
+                    let reachable = limit
                         .saturating_sub(u64::from(h.color_map_start))
                         .min(u64::from(h.color_map_length));
                     let split = (at + reachable * entry).min(r.end);

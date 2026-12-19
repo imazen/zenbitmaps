@@ -7,6 +7,7 @@
 pub(crate) mod decode;
 mod encode;
 pub(crate) mod extension;
+pub(crate) mod variants;
 pub use encode::TgaCompression;
 pub use extension::TgaExtension;
 
