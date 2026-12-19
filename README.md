@@ -203,7 +203,9 @@ With `ico`, use `ico::Ico::parse` to select a resolution by directory index
 and decode it to a zenpixels buffer. `ico::encode` writes one or more
 straight-alpha RGBA8 rasters as PNG icon entries.
 
-Enable `dib-png` or `dib-jpeg` for Windows GDI compressed payloads.
+The `ico` feature enables both compressed DIB codecs. To use either codec
+on its own, enable `dib-png` or `dib-jpeg` for the corresponding Windows GDI
+payload.
 `dib::decode_dib` reads a separate information header and payload.
 `decode_bmp_raster` reads BMP files, including enabled compressed payloads.
 `dib::compressed_dib_header` and `dib::wrap_bmp` reuse the encoded payload.
@@ -395,7 +397,7 @@ directly (`tracing::error!("{e}")`) records where it came from.
 |---------|-------------|
 | *(default)* | PNM (P1-P7/PFM) + farbfeld decode/encode |
 | `bmp` | BMP decode/encode (all bit depths, RLE, bitfields, palettes) |
-| `ico` | Windows icons, with PNG entries via zenpng |
+| `ico` | Windows icons and both compressed DIB codecs |
 | `dib-png` | GDI BI_PNG DIB decode and wrapping via zenpng |
 | `dib-jpeg` | GDI BI_JPEG DIB decode and wrapping via zenjpeg |
 | `qoi` | QOI decode/encode (vendored rapid-qoi core, streaming, lossless) |

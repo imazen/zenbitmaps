@@ -69,7 +69,7 @@ std = ["enough/std", "whereat/std", "zenpixels/std"]
 
 # Format groups
 bmp = []   # Full BMP support (all bit depths, RLE, bitfields, palettes)
-ico = ["bmp", "dep:zenpng", "dep:zencodec"]
+ico = ["dib-png", "dib-jpeg", "dep:zencodec"]
 dib-png = ["bmp", "dep:zenpng"]
 dib-jpeg = ["bmp", "dep:zenjpeg"]
 hdr = []   # Radiance HDR/RGBE format support
