@@ -508,3 +508,74 @@ fn compressed_dib_v5_preserves_outer_icc_on_jpeg() {
         .is_err()
     );
 }
+
+#[cfg(feature = "dib-png")]
+#[test]
+fn compressed_dib_resolves_linked_and_calibrated_color() {
+    use zenbitmaps::dib::{
+        Compression, decode_dib_resolving_color, inspect_dib_color_reference,
+        wrap_bmp_with_color_reference,
+    };
+    use zenbitmaps::{
+        BmpCalibration, BmpColorReference, decode_bmp_raster, decode_bmp_resolving_color,
+    };
+
+    let mut untagged = PNG[..8].to_vec();
+    let mut chunks = &PNG[8..];
+    while let Some((header, _)) = chunks.split_first_chunk::<8>() {
+        let size = u32::from_be_bytes(*header.first_chunk().unwrap()) as usize + 12;
+        let (chunk, rest) = chunks.split_at(size);
+        if !matches!(
+            &header[4..],
+            b"iCCP" | b"gAMA" | b"cHRM" | b"sRGB" | b"cICP"
+        ) {
+            untagged.extend_from_slice(chunk);
+        }
+        chunks = rest;
+    }
+    let profile = &include_bytes!("fixtures/bmp-v5-display-p3.bmp")[154..];
+    let calibration = BmpCalibration::new(
+        [
+            [687194768, 354334802, 32212254],
+            [322122547, 644245094, 107374182],
+            [161061274, 64424509, 848256041],
+        ],
+        [144179, 117965, 163840],
+    );
+    for reference in [
+        BmpColorReference::Calibrated(calibration),
+        BmpColorReference::Calibrated(calibration.with_intent(2)),
+        BmpColorReference::Linked {
+            name: b"Display P3.icc",
+            intent: 2,
+        },
+    ] {
+        let file = wrap_bmp_with_color_reference(
+            Compression::Png,
+            &untagged,
+            reference,
+            None,
+            Unstoppable,
+        )
+        .unwrap();
+        assert!(decode_bmp_raster(&file, None, Unstoppable).is_err());
+        assert_eq!(
+            inspect_dib_color_reference(&file[14..]).unwrap(),
+            Some(reference)
+        );
+        let decoded = decode_bmp_resolving_color(&file, None, Unstoppable, |actual| {
+            assert_eq!(actual, reference);
+            Ok(Some(profile.into()))
+        })
+        .unwrap();
+        let direct =
+            decode_dib_resolving_color(&file[14..], &untagged, None, Unstoppable, |actual| {
+                assert_eq!(actual, reference);
+                Ok(Some(profile.into()))
+            })
+            .unwrap();
+        assert_eq!(decoded.format(), direct.format());
+        assert_eq!(decoded.row(0), RGBA.repeat(4));
+        assert_eq!(decoded.row(0), direct.row(0));
+    }
+}
