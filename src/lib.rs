@@ -927,6 +927,29 @@ pub fn decode_hdr_with_limits<'a>(
     hdr::decode(data, Some(limits), &stop)
 }
 
+#[cfg(feature = "hdr")]
+pub use hdr::decode::HdrReadOptions;
+
+/// Decode Radiance into its native linear RGB or XYZ zenpixels raster.
+#[cfg(feature = "hdr")]
+pub fn decode_hdr_raster(
+    data: &[u8],
+    options: HdrReadOptions,
+    limits: Option<&Limits>,
+    stop: impl Stop,
+) -> Result<zenpixels::PixelBuf> {
+    let header = hdr::decode::parse_header_with_options(data, options)?;
+    let bytes = hdr::decode_with_header(
+        data,
+        &header,
+        limits,
+        alloc_util::AllocPref::CodecDefault,
+        &stop,
+    )?;
+    zenpixels::PixelBuf::from_bytes(bytes, header.width, header.height, header.pixel_format())
+        .map_err(crate::decode::buffer_error)
+}
+
 /// Encode pixels as Radiance HDR (RGBE with new-style RLE).
 ///
 /// Accepts `RgbF32` (3×f32) or `Rgb8` (converted via /255.0).

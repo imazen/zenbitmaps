@@ -12,9 +12,13 @@ use zencodec::ImageFormat;
 use zencodec::inventory::{Disposition, Inventory, Part, PartKind, PartTag};
 
 use super::{Res, label, malformed_rest, trailer};
-use crate::hdr::decode::parse_header;
+use crate::hdr::decode::parse_header_with_options;
 
-pub(crate) fn walk(data: &[u8], control: &super::WalkControl<'_>) -> Res<Inventory> {
+pub(crate) fn walk(
+    data: &[u8],
+    control: &super::WalkControl<'_>,
+    options: crate::HdrReadOptions,
+) -> Res<Inventory> {
     let len = data.len() as u64;
     let mut inv = Inventory::new(ImageFormat::Hdr, len);
     if data.is_empty() {
@@ -133,7 +137,7 @@ pub(crate) fn walk(data: &[u8], control: &super::WalkControl<'_>) -> Res<Invento
     if !control.check() {
         return Ok(inv);
     }
-    let (w, h, offset) = match parse_header(data) {
+    let (w, h, offset) = match parse_header_with_options(data, options) {
         Ok(v) => {
             let (line_len, line_count) = v.orientation.scanline_shape(v.width, v.height);
             (line_len, line_count, v.offset)

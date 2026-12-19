@@ -90,7 +90,8 @@ from the matching native sample format.
   zenpixels writer carries explicit RGB primaries and writes scalar exposure
   in XYZE. The decoder reverses chained RGB color correction and exposure.
 - [x] Select flat or scanline-RLE output and either axis order or direction.
-- [ ] Preserve the RGB correction frame when decoding XYZE.
+- [x] Reverse XYZE color correction in the declared or supplied RGB frame,
+  and preserve that frame on write.
 - [x] Verify legacy repeat digits against Radiance 6.0.4.
 
 Reference: [Radiance file formats](https://floyd.lbl.gov/radiance/refer/filefmts.pdf).
