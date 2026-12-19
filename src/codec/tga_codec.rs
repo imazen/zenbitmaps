@@ -586,8 +586,14 @@ fn with_extension_info(mut info: ImageInfo, format: &PixelFormat) -> ImageInfo {
         format.alpha(),
         zenpixels::AlphaMode::Straight | zenpixels::AlphaMode::Premultiplied
     );
-    // The footer describes gamma but does not identify RGB chromaticities.
-    info.source_color.cicp = None;
+    if format.alpha() == zenpixels::AlphaMode::Opaque && format.order().has_alpha_slot() {
+        info.source_color.channel_count =
+            info.source_color.channel_count.map(|channels| channels - 1);
+    }
+    // Explicit gamma describes transfer without identifying RGB chromaticities.
+    if format.transfer() != Some(zenpixels::Transfer::Srgb) {
+        info.source_color.cicp = None;
+    }
     info
 }
 

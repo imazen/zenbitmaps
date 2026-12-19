@@ -17,7 +17,7 @@ pub(crate) fn walk(
 ) -> Result<usize> {
     // OS/2 does not specify byte padding. Prefer contiguous MSB-first
     // rows and accept the row-aligned variant when it decodes completely.
-    for align in [Align::Unaligned, Align::RowStart] {
+    'alignments: for align in [Align::Unaligned, Align::RowStart] {
         let params = params(width, height).with_align(align);
         let limits = ccitt::Limits::for_params(&params).with_working(working_limit(width));
         let options = Options::new(limits);
@@ -28,7 +28,15 @@ pub(crate) fn walk(
             let Some(scanline) = decoder.next_row() else {
                 break;
             };
-            row(scanline)?;
+            if let Err(error) = row(scanline) {
+                // The first interpretation may decode an index the bitmap
+                // cannot represent. Retry before reporting a raster error.
+                if align == Align::Unaligned && matches!(error.error(), BitmapError::InvalidData(_))
+                {
+                    continue 'alignments;
+                }
+                return Err(error);
+            }
         }
         let (status, fault) = decoder.finish_with_sink();
         if status.is_complete() && fault.is_none() {

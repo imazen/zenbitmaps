@@ -51,6 +51,7 @@ pub(crate) fn walk(
     data: &[u8],
     perm: BmpPermissiveness,
     control: &super::WalkControl<'_>,
+    limits: Option<&crate::Limits>,
 ) -> Res<Inventory> {
     let len = data.len() as u64;
     let mut inv = Inventory::new(ImageFormat::Bmp, len);
@@ -201,7 +202,11 @@ pub(crate) fn walk(
         }
     };
     let (xppm, yppm, clr_used) = (header_u32(38), header_u32(42), header_u32(46));
-    let bitfields = matches!(comp_raw, 3 | 6);
+    let os2_compression =
+        matches!(ihsize, 40 | 64) || crate::bmp::decode::is_short_os2_header(ihsize);
+    let os2_huffman = os2_compression && bpp == 1 && comp_raw == 3;
+    let os2_rle24 = os2_compression && bpp == 24 && comp_raw == 4;
+    let bitfields = matches!(comp_raw, 3 | 6) && !os2_huffman;
     let masks_used = bitfields && matches!(bpp, 16 | 32);
     let masks_detail = || {
         (!masks_used).then(|| {
@@ -478,8 +483,6 @@ pub(crate) fn walk(
     } else {
         let known_comp = matches!(comp_raw, 0..=3 | 6);
         let rle = matches!(comp_raw, 1 | 2);
-        let os2_rle24 = ihsize <= 64 && comp_raw == 4 && bpp == 24;
-        let os2_huffman = ihsize <= 64 && bpp == 1 && comp_raw == 3;
         let checkpoint = || {
             if control.check() {
                 Ok(())
@@ -491,9 +494,25 @@ pub(crate) fn walk(
                 )))
             }
         };
-        let (end, disposition, detail): (u64, Disposition, Option<String>) = if os2_rle24
-            || os2_huffman
+        let huffman_limit = if os2_huffman {
+            crate::bmp::decode::parse_bmp_header(data, u64::MAX)
+                .ok()
+                .and_then(|header| crate::bmp::check_limits(limits, &header, 0).err())
+        } else {
+            None
+        };
+        let (end, disposition, detail): (u64, Disposition, Option<String>) = if let Some(error) =
+            huffman_limit
         {
+            (
+                len,
+                Disposition::Skipped,
+                Some(format!(
+                    "the decoder rejects this file under the job's limits: {}",
+                    error.error()
+                )),
+            )
+        } else if os2_rle24 || os2_huffman {
             let compressed = &data[pixel_start as usize..];
             let result = if os2_huffman {
                 crate::bmp::huffman::walk(

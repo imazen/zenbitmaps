@@ -437,6 +437,12 @@ fn compressed_dib_v5_preserves_outer_icc_on_untagged_png() {
     assert_eq!(actual.as_ref(), profile);
     assert_eq!(*intent, RenderingIntent::RelativeColorimetric);
     assert_eq!(decoded.row(0), RGBA.repeat(4));
+    let mut padded = v5.clone();
+    padded.extend_from_slice(&[0, 0]);
+    padded[116..120].copy_from_slice(&((profile.len() + 2) as u32).to_le_bytes());
+    let padded = decode_dib(&padded, &untagged, None, Unstoppable).unwrap();
+    assert_eq!(padded.format(), decoded.format());
+    assert_eq!(padded.row(0), decoded.row(0));
 
     let mut file = wrap_bmp_with_profile(
         Compression::Png,
@@ -518,6 +524,7 @@ fn compressed_dib_resolves_linked_and_calibrated_color() {
     };
     use zenbitmaps::{
         BmpCalibration, BmpColorReference, decode_bmp_raster, decode_bmp_resolving_color,
+        inspect_bmp_color_reference,
     };
 
     let mut untagged = PNG[..8].to_vec();
@@ -561,6 +568,10 @@ fn compressed_dib_resolves_linked_and_calibrated_color() {
         assert!(decode_bmp_raster(&file, None, Unstoppable).is_err());
         assert_eq!(
             inspect_dib_color_reference(&file[14..]).unwrap(),
+            Some(reference)
+        );
+        assert_eq!(
+            inspect_bmp_color_reference(&file, Unstoppable).unwrap(),
             Some(reference)
         );
         let decoded = decode_bmp_resolving_color(&file, None, Unstoppable, |actual| {

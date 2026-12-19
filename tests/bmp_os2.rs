@@ -126,6 +126,18 @@ fn shortened_os2_header_stops_at_complete_fields() {
         assert_eq!(info.dpi_y.is_some(), size >= 32);
         let image = decode_bmp_raster(&file, None, Unstoppable).unwrap();
         assert_eq!(image.as_view().row(0), pixels);
+        #[cfg(feature = "zencodec")]
+        {
+            use zencodec::decode::{DecodeJob, DecoderConfig};
+            use zencodec_io::{CollectSink, drive_from_slice};
+            let mut decoder = zenbitmaps::BmpDecoderConfig::new()
+                .job()
+                .dyn_incremental_decoder(&[])
+                .unwrap();
+            let mut sink = CollectSink::new();
+            drive_from_slice(&mut *decoder, &file, &mut sink, None, 5).unwrap();
+            assert_eq!(sink.bytes(), pixels, "header size {size}");
+        }
     }
 }
 
@@ -141,6 +153,53 @@ fn os2_huffman_roundtrips_bilevel_rows() {
     let decoded = decode_bmp_raster(&file, None, Unstoppable).unwrap();
     let expected: Vec<_> = data.into_iter().flat_map(|value| [value; 3]).collect();
     assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap(), expected);
+    #[cfg(feature = "inventory")]
+    {
+        use zencodec::decode::{DecodeJob, DecoderConfig};
+        use zencodec::inventory::Disposition;
+        let limits = zenbitmaps::Limits {
+            max_memory_bytes: Some(expected.len() as u64),
+            ..Default::default()
+        };
+        assert!(decode_bmp_raster(&file, Some(&limits), Unstoppable).is_err());
+        let inventory = zenbitmaps::BmpDecoderConfig::new()
+            .job()
+            .with_limits(zencodec::ResourceLimits::none().with_max_memory(expected.len() as u64))
+            .inventory(&file)
+            .unwrap();
+        assert!(inventory.parts().iter().any(|part| {
+            part.disposition() == Disposition::Skipped
+                && part
+                    .detail()
+                    .is_some_and(|detail| detail.contains("job's limits"))
+        }));
+    }
+}
+
+#[test]
+fn os2_huffman_row_alignment_with_a_single_palette_color() {
+    use ccitt::{Align, Coding, Encoder, Params, Polarity};
+    let (width, rows) = (17, 3);
+    let pixels = [255u8; 51];
+    let format = PixelFormat::GRAY8_SRGB;
+    let view = PixelView::from_bytes(&pixels, width, rows, &format).unwrap();
+    let mut file = zenbitmaps::encode_bmp_os2_huffman(view, Unstoppable).unwrap();
+    file.truncate(82);
+    file[10..14].copy_from_slice(&82u32.to_le_bytes());
+    file[46..50].copy_from_slice(&1u32.to_le_bytes());
+    let params = Params::new(Coding::Group3, width, Polarity::BlackIs1)
+        .with_rows(rows)
+        .with_end_of_block(false)
+        .with_align(Align::RowStart);
+    let mut encoder = Encoder::new(&params).unwrap();
+    for _ in 0..rows {
+        encoder.push(&[0; 3], &mut file).unwrap();
+    }
+    encoder.finish(&mut file).unwrap();
+    let payload_size = (file.len() - 82) as u32;
+    file[34..38].copy_from_slice(&payload_size.to_le_bytes());
+    let decoded = decode_bmp_raster(&file, None, Unstoppable).unwrap();
+    assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap(), [255; 153]);
 }
 
 #[test]

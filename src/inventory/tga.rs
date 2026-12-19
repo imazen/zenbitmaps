@@ -2,13 +2,11 @@
 //!
 //! The decoder reads the 18-byte header, skips the image ID, reads the colour
 //! map (when the header declares one, used or not) and then the pixel data
-//! (`crate::tga::decode::decode_pixels`). It never looks at the TGA 2.0
-//! footer, so the extension area (author, comments, software ID), the
-//! developer directory and the thumbnail, scan-line and colour-correction
-//! tables are all reported as skipped.
+//! (`crate::tga::decode::decode_pixels`). The optional extension color mode
+//! uses the footer to locate image gamma and alpha association.
 
 use alloc::format;
-use alloc::string::String;
+use alloc::string::{String, ToString};
 
 use zencodec::ImageFormat;
 use zencodec::inventory::{Disposition, Inventory, Part, PartId, PartKind, PartTag};
@@ -190,9 +188,31 @@ pub(crate) fn walk(
         }
     }
 
+    let footer = len
+        .checked_sub(26)
+        .filter(|_| &data[data.len() - SIGNATURE.len()..] == SIGNATURE);
+    let mut raster_limit = len;
+    let mut extension_error = None;
+    if extension_color
+        && let Some(foot) = footer
+        && let Some(offset) = u32_le(data, foot)
+            .map(u64::from)
+            .filter(|&offset| offset != 0)
+    {
+        raster_limit = offset.min(foot);
+        extension_error = match crate::tga::extension::inspect(data) {
+            Ok(Some(extension)) if offset > at => extension
+                .format(h.output_layout().0)
+                .err()
+                .map(|error| error.error().to_string()),
+            Ok(_) => Some("TGA extension overlaps the image header or color map".into()),
+            Err(error) => Some(error.error().to_string()),
+        };
+    }
+
     // Pixel data.
     let mut pixel_end = at.min(len);
-    if rejected.is_none() && at < len {
+    if rejected.is_none() && at < raster_limit {
         let src_bpp = match h.pixel_depth {
             8 => 1u64,
             15 | 16 => 2,
@@ -202,13 +222,13 @@ pub(crate) fn walk(
         let total = u128::from(h.width) * u128::from(h.height);
         let rle = matches!(h.image_type, 9..=11);
         let (end, state) = if rle {
-            rle_extent(data, at, total, src_bpp, control)
+            rle_extent(&data[..raster_limit as usize], at, total, src_bpp, control)
         } else {
             let need = total * u128::from(src_bpp);
-            if u128::from(at) + need <= u128::from(len) {
+            if u128::from(at) + need <= u128::from(raster_limit) {
                 (at + need as u64, Extent::Complete)
             } else {
-                (len, Extent::Truncated)
+                (raster_limit, Extent::Truncated)
             }
         };
         if end > at {
@@ -253,8 +273,7 @@ pub(crate) fn walk(
     }
 
     // TGA 2.0 footer and the areas it points to.
-    if len >= 26 && pixel_end <= len - 26 && &data[len as usize - 18..] == SIGNATURE {
-        let foot = len - 26;
+    if let Some(foot) = footer.filter(|&foot| pixel_end <= foot) {
         claimed.claim(foot..len);
         inv.push(
             None,
@@ -262,22 +281,24 @@ pub(crate) fn walk(
                 PartKind::Block,
                 PartTag::Name("footer".into()),
                 foot..len,
-                if extension_color {
+                if extension_error.is_some() {
+                    Disposition::Malformed
+                } else if extension_color {
                     Disposition::Structure
                 } else {
                     Disposition::Skipped
                 },
             )
             .with_label("TRUEVISION-XFILE")
-            .with_detail(if extension_color {
+            .with_detail(extension_error.as_deref().unwrap_or(if extension_color {
                 "locates the extension area"
             } else {
                 "TGA 2.0 footer; the decoder never reads it"
-            }),
+            })),
         )?;
         let ext_off = u64::from(u32_le(data, foot).unwrap_or(0));
         let dev_off = u64::from(u32_le(data, foot + 4).unwrap_or(0));
-        if ext_off != 0 {
+        if ext_off != 0 && extension_error.is_none() {
             extension_area(&mut inv, data, &mut claimed, &h, ext_off, extension_color)?;
         }
         if dev_off != 0 {
@@ -314,9 +335,17 @@ fn extension_area(
             PartKind::Block,
             PartTag::Name("extension-area".into()),
             r.clone(),
-            Disposition::Skipped,
+            if extension_color {
+                Disposition::Structure
+            } else {
+                Disposition::Skipped
+            },
         )
-        .with_detail("author, comments, job and software strings; never read"),
+        .with_detail(if extension_color {
+            "image gamma and alpha association"
+        } else {
+            "author, comments, job and software strings; never read"
+        }),
     )?;
     if r.end - r.start >= 495 {
         if extension_color {

@@ -256,11 +256,9 @@ impl Header {
         let format = pixels.format();
         let gray = format.order().is_gray_family();
         let signature = if gray { b"GRAY" } else { b"RGB " };
-        if crate::bmp::color::validated_profile(profile, signature).map(<[u8]>::len)
-            != Some(profile.len())
-        {
-            return Err(bad_data("DIB ICC does not match the decoded raster"));
-        }
+        let profile = crate::bmp::color::validated_profile(profile, signature)
+            .filter(|icc| resolved.is_none() || icc.len() == profile.len())
+            .ok_or_else(|| bad_data("DIB ICC does not match the decoded raster"))?;
         let (profile_arc, profile_intent) = if let ColorSpace::Icc {
             profile: inner,
             intent,
@@ -396,6 +394,30 @@ pub(crate) fn decode_embedded_bmp_resolving(
     stop: &dyn Stop,
     resolve: impl FnOnce(BmpColorReference<'_>) -> Result<Option<Arc<[u8]>>>,
 ) -> Result<Option<PixelBuf>> {
+    let Some((header, offset)) = embedded_bmp_header(data)? else {
+        return Ok(None);
+    };
+    header
+        .decode(&data[14..], &data[offset..], limits, stop, resolve)
+        .map(Some)
+}
+
+pub(crate) fn inspect_embedded_bmp_reference<'a>(
+    data: &'a [u8],
+    stop: &dyn Stop,
+) -> Result<Option<Option<BmpColorReference<'a>>>> {
+    stop_check(stop)?;
+    let Some((header, _)) = embedded_bmp_header(data)? else {
+        return Ok(None);
+    };
+    crate::limits::check_dimensions(header.dimensions.0, header.dimensions.1, None)?;
+    match &header.color {
+        Some(color) => color.reference(&data[14..]).map(Some),
+        None => Ok(Some(None)),
+    }
+}
+
+fn embedded_bmp_header(data: &[u8]) -> Result<Option<(Header, usize)>> {
     if data.len() >= 54
         && data.starts_with(b"BM")
         && matches!(le32(data, 14), 40 | 108 | 124)
@@ -407,9 +429,6 @@ pub(crate) fn decode_embedded_bmp_resolving(
         if offset < 14 + le32(data, 14) as usize {
             return Err(bad_header("BMP payload overlaps the DIB header"));
         }
-        let payload = data
-            .get(offset..)
-            .ok_or_else(|| at!(BitmapError::UnexpectedEof))?;
         let pixel_start = offset - 14;
         let pixel_end = pixel_start
             .checked_add(header.payload_len)
@@ -420,9 +439,10 @@ pub(crate) fn decode_embedded_bmp_resolving(
         {
             return Err(bad_header("DIB ICC overlaps the compressed payload"));
         }
-        return header
-            .decode(&data[14..], payload, limits, stop, resolve)
-            .map(Some);
+        if pixel_end > data.len() - 14 {
+            return Err(at!(BitmapError::UnexpectedEof));
+        }
+        return Ok(Some((header, offset)));
     }
     Ok(None)
 }

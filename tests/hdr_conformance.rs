@@ -1179,3 +1179,36 @@ fn rgb_primaries_override_is_only_used_for_untagged_radiance() {
     assert_eq!(configured.format().color().custom_primaries(), Some(&rgb));
     assert_eq!(base.as_view().row(0), configured.as_view().row(0));
 }
+
+#[cfg(feature = "zencodec")]
+#[test]
+fn bt709_hdr_options_keep_canonical_color_and_incremental_header_errors() {
+    use zencodec::decode::{DecodeJob, DecoderConfig, Input};
+    use zencodec_io::CollectSink;
+    use zenpixels::{PixelFormat, Primaries};
+    let options = HdrReadOptions::new().with_rgb_primaries(Primaries::Bt709.to_custom().unwrap());
+    let config = HdrDecoderConfig::new().with_read_options(options);
+    let data = b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 1\n\x80\x40\x20\x80";
+    let info = config.clone().job().probe(data).unwrap();
+    assert_eq!(
+        info.source_color.cicp,
+        Some(zencodec::Cicp::new(1, 8, 0, true))
+    );
+    assert_eq!(
+        config
+            .clone()
+            .job()
+            .output_info(data)
+            .unwrap()
+            .native_format,
+        PixelFormat::RGBF32_LINEAR
+    );
+    let mut decoder = config.job().dyn_incremental_decoder(&[]).unwrap();
+    let invalid = b"#?RADIANCE\nCOLORCORR=0 1 1\n";
+    let mut sink = CollectSink::new();
+    assert!(
+        decoder
+            .step(Input::new(0, invalid), &mut sink, None)
+            .is_err()
+    );
+}
