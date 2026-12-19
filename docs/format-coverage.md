@@ -38,7 +38,8 @@ separate GDI DIB headers or BMP files.
 - [x] Write indexed, 24-bit RGB and wide-bitfield ICO entries with AND masks
   and check the encoded sample representation against reference readers.
 - [x] Preserve embedded BMP V5 outer ICC profiles on compressed payloads.
-- [ ] Resolve calibrated RGB and linked outer color on compressed DIBs.
+- [x] Read and write calibrated RGB and linked outer color on compressed DIBs,
+  with caller-controlled ICC resolution.
 
 ## Netpbm and PFM
 

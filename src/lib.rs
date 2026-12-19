@@ -1113,6 +1113,18 @@ pub fn decode_bmp_resolving_color(
     stop: impl Stop,
     resolve: impl FnOnce(BmpColorReference<'_>) -> Result<Option<alloc::sync::Arc<[u8]>>>,
 ) -> Result<zenpixels::PixelBuf> {
+    #[cfg(any(feature = "dib-png", feature = "dib-jpeg"))]
+    let resolve = {
+        let mut resolver = Some(resolve);
+        if let Some(pixels) =
+            dib::decode_embedded_bmp_resolving(data, limits, &stop, |reference| {
+                resolver.take().expect("resolver invoked at most once")(reference)
+            })?
+        {
+            return Ok(pixels);
+        }
+        resolver.expect("unrecognized container leaves resolver available")
+    };
     let (mut decoded, header) = bmp::decode_with_header_and_alloc_pref(
         data,
         limits,

@@ -11,7 +11,7 @@ use crate::embedded::{
     append, bad_data, bad_header, dimensions_match, le16, le32, max_memory, stop_check,
 };
 use crate::limits::check_output_size;
-use crate::{BitmapError, Limits, Result, Stop};
+use crate::{BitmapError, BmpCalibration, BmpColorReference, Limits, Result, Stop};
 
 /// Compression identifier stored in the Windows bitmap information header.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -84,12 +84,48 @@ struct Header {
     compression: Compression,
     dimensions: (u32, u32),
     payload_len: usize,
-    profile: Option<OuterProfile>,
+    color: Option<OuterColor>,
 }
 
 struct OuterProfile {
     range: core::ops::Range<usize>,
-    intent: Option<zenpixels::RenderingIntent>,
+    intent: u32,
+}
+
+enum OuterColor {
+    Embedded(OuterProfile),
+    Linked(OuterProfile),
+    Calibrated(BmpCalibration),
+}
+
+impl OuterColor {
+    fn reference<'a>(&self, header: &'a [u8]) -> Result<Option<BmpColorReference<'a>>> {
+        match self {
+            Self::Embedded(_) => Ok(None),
+            Self::Calibrated(calibration) => Ok(Some(BmpColorReference::Calibrated(*calibration))),
+            Self::Linked(profile) => {
+                let field = header
+                    .get(profile.range.clone())
+                    .ok_or_else(|| at!(BitmapError::UnexpectedEof))?;
+                let end = field
+                    .iter()
+                    .position(|&byte| byte == 0)
+                    .filter(|&n| n > 0)
+                    .ok_or_else(|| bad_header("invalid compressed DIB linked ICC name"))?;
+                Ok(Some(BmpColorReference::Linked {
+                    name: &field[..end],
+                    intent: profile.intent,
+                }))
+            }
+        }
+    }
+
+    fn profile_range(&self) -> Option<&core::ops::Range<usize>> {
+        match self {
+            Self::Embedded(profile) | Self::Linked(profile) => Some(&profile.range),
+            Self::Calibrated(_) => None,
+        }
+    }
 }
 
 impl Header {
@@ -111,30 +147,49 @@ impl Header {
                 "invalid compressed DIB dimensions, planes or bit count",
             ));
         }
-        let profile = if size < 108 || matches!(le32(data, 56), 0x7352_4742 | 0x5769_6e20) {
+        use crate::bmp::color::{CS_EMBEDDED, CS_LINKED, MAX_ICC_BYTES};
+        let color = if size < 108 {
             None
-        } else if size == 124
-            && le32(data, 56) == crate::bmp::color::CS_EMBEDDED
-            && le32(data, 112) != 0
-            && le32(data, 116) != 0
-        {
-            let start = le32(data, 112) as usize;
-            let len = le32(data, 116) as usize;
-            let end = start
-                .checked_add(len)
-                .ok_or_else(|| bad_header("invalid DIB ICC range"))?;
-            if start < size || !(132..=crate::bmp::color::MAX_ICC_BYTES).contains(&len) {
-                return Err(bad_header("invalid DIB ICC range"));
-            }
-            Some(OuterProfile {
-                range: start..end,
-                intent: crate::bmp::color::windows_intent(le32(data, 108)),
-            })
         } else {
-            return Err(at!(BitmapError::UnsupportedVariant(
-                crate::UnsupportedKind::Feature,
-                "unsupported compressed DIB outer color description".into()
-            )));
+            match le32(data, 56) {
+                0x7352_4742 | 0x5769_6e20 => None,
+                0 => {
+                    let endpoints = core::array::from_fn(|channel| {
+                        core::array::from_fn(|axis| {
+                            le32(data, 60 + (channel * 3 + axis) * 4) as i32
+                        })
+                    });
+                    let gamma = core::array::from_fn(|channel| le32(data, 96 + channel * 4));
+                    let mut calibration = BmpCalibration::new(endpoints, gamma);
+                    if size == 124 {
+                        calibration = calibration.with_intent(le32(data, 108));
+                    }
+                    Some(OuterColor::Calibrated(calibration))
+                }
+                code @ (CS_EMBEDDED | CS_LINKED)
+                    if size == 124 && le32(data, 112) != 0 && le32(data, 116) != 0 =>
+                {
+                    let start = le32(data, 112) as usize;
+                    let len = le32(data, 116) as usize;
+                    let end = start
+                        .checked_add(len)
+                        .ok_or_else(|| bad_header("invalid DIB ICC range"))?;
+                    let minimum = if code == CS_EMBEDDED { 132 } else { 2 };
+                    if start < size || !(minimum..=MAX_ICC_BYTES).contains(&len) {
+                        return Err(bad_header("invalid DIB ICC range"));
+                    }
+                    let profile = OuterProfile {
+                        range: start..end,
+                        intent: le32(data, 108),
+                    };
+                    Some(if code == CS_EMBEDDED {
+                        OuterColor::Embedded(profile)
+                    } else {
+                        OuterColor::Linked(profile)
+                    })
+                }
+                _ => return Err(unsupported_outer()),
+            }
         };
         let payload_len = le32(data, 20) as usize;
         if payload_len == 0 {
@@ -144,7 +199,7 @@ impl Header {
             compression: Compression::from_code(le32(data, 16))?,
             dimensions: (width as u32, height.unsigned_abs()),
             payload_len,
-            profile,
+            color,
         })
     }
 
@@ -154,18 +209,41 @@ impl Header {
         payload: &[u8],
         limits: Option<&Limits>,
         stop: &dyn Stop,
+        resolve: impl FnOnce(BmpColorReference<'_>) -> Result<Option<Arc<[u8]>>>,
     ) -> Result<PixelBuf> {
         let payload = payload
             .get(..self.payload_len)
             .ok_or_else(|| at!(BitmapError::UnexpectedEof))?;
-        let Some(outer) = &self.profile else {
+        let Some(outer) = &self.color else {
             return self
                 .compression
                 .decode(payload, self.dimensions, limits, stop);
         };
-        let profile = header_data
-            .get(outer.range.clone())
-            .ok_or_else(|| at!(BitmapError::UnexpectedEof))?;
+        crate::limits::check_dimensions(self.dimensions.0, self.dimensions.1, limits)?;
+        let resolved;
+        let (profile, intent) = if let OuterColor::Embedded(embedded) = outer {
+            resolved = None;
+            let bytes = header_data
+                .get(embedded.range.clone())
+                .ok_or_else(|| at!(BitmapError::UnexpectedEof))?;
+            (bytes, Some(embedded.intent))
+        } else {
+            let reference = outer
+                .reference(header_data)?
+                .expect("calibrated or linked DIB");
+            stop_check(stop)?;
+            resolved = resolve(reference)?;
+            let profile = resolved.as_deref().ok_or_else(unsupported_outer)?;
+            let intent = match reference {
+                BmpColorReference::Calibrated(calibration) => calibration.intent(),
+                BmpColorReference::Linked { intent, .. } => Some(intent),
+            };
+            (profile, intent)
+        };
+        let intent = intent.and_then(crate::bmp::color::windows_intent);
+        if profile.len() > crate::bmp::color::MAX_ICC_BYTES {
+            return Err(bad_header("resolved DIB ICC is too large"));
+        }
         check_output_size(profile.len(), limits)?;
         let decoder_limits = Limits {
             max_memory_bytes: Some(max_memory(limits) - profile.len() as u64),
@@ -199,13 +277,19 @@ impl Header {
                     "DIB ICC conflicts with the payload color description",
                 ));
             }
-            (Arc::from(profile), crate::bmp::color::icc_intent(profile))
+            (
+                resolved
+                    .as_ref()
+                    .cloned()
+                    .unwrap_or_else(|| Arc::from(profile)),
+                crate::bmp::color::icc_intent(profile),
+            )
         };
         let color = ColorSpace::icc(
             profile_arc,
             if gray { 1 } else { 3 },
             format.alpha(),
-            outer.intent.unwrap_or(profile_intent),
+            intent.unwrap_or(profile_intent),
         );
         let descriptor = PixelFormat::new(format.layout(), color).map_err(bad_data)?;
         pixels
@@ -267,13 +351,50 @@ pub fn decode_dib(
     stop: impl Stop,
 ) -> Result<PixelBuf> {
     stop_check(&stop)?;
-    Header::parse(header)?.decode(header, payload, limits, &stop)
+    Header::parse(header)?.decode(header, payload, limits, &stop, |_| Ok(None))
+}
+
+/// Read a linked profile name or calibrated RGB values from a compressed DIB.
+pub fn inspect_dib_color_reference(header: &[u8]) -> Result<Option<BmpColorReference<'_>>> {
+    match Header::parse(header)?.color {
+        Some(color) => color.reference(header),
+        None => Ok(None),
+    }
+}
+
+/// Decode a compressed DIB using an explicit ICC resolver for linked or calibrated color.
+pub fn decode_dib_resolving_color(
+    header: &[u8],
+    payload: &[u8],
+    limits: Option<&Limits>,
+    stop: impl Stop,
+    resolve: impl FnOnce(BmpColorReference<'_>) -> Result<Option<Arc<[u8]>>>,
+) -> Result<PixelBuf> {
+    stop_check(&stop)?;
+    Header::parse(header)?.decode(header, payload, limits, &stop, resolve)
+}
+
+fn unsupported_outer() -> crate::At<BitmapError> {
+    at!(BitmapError::UnsupportedVariant(
+        crate::UnsupportedKind::Feature,
+        "compressed DIB outer color requires a valid embedded or caller-supplied ICC profile"
+            .into(),
+    ))
 }
 
 pub(crate) fn decode_embedded_bmp(
     data: &[u8],
     limits: Option<&Limits>,
     stop: &dyn Stop,
+) -> Result<Option<PixelBuf>> {
+    decode_embedded_bmp_resolving(data, limits, stop, |_| Ok(None))
+}
+
+pub(crate) fn decode_embedded_bmp_resolving(
+    data: &[u8],
+    limits: Option<&Limits>,
+    stop: &dyn Stop,
+    resolve: impl FnOnce(BmpColorReference<'_>) -> Result<Option<Arc<[u8]>>>,
 ) -> Result<Option<PixelBuf>> {
     if data.len() >= 54
         && data.starts_with(b"BM")
@@ -293,13 +414,15 @@ pub(crate) fn decode_embedded_bmp(
         let pixel_end = pixel_start
             .checked_add(header.payload_len)
             .ok_or_else(|| bad_header("compressed BMP payload size overflow"))?;
-        if let Some(outer) = &header.profile
-            && outer.range.start < pixel_end
-            && outer.range.end > pixel_start
+        if let Some(range) = header.color.as_ref().and_then(OuterColor::profile_range)
+            && range.start < pixel_end
+            && range.end > pixel_start
         {
             return Err(bad_header("DIB ICC overlaps the compressed payload"));
         }
-        return header.decode(&data[14..], payload, limits, stop).map(Some);
+        return header
+            .decode(&data[14..], payload, limits, stop, resolve)
+            .map(Some);
     }
     Ok(None)
 }
@@ -397,6 +520,75 @@ pub fn wrap_bmp_with_profile(
     header[112..116].copy_from_slice(&profile_offset.to_le_bytes());
     header[116..120].copy_from_slice(&(profile.len() as u32).to_le_bytes());
     wrap(&header, payload, profile, limits)
+}
+
+/// Wrap an untagged JPEG or PNG with a calibrated or linked BMP color description.
+pub fn wrap_bmp_with_color_reference(
+    compression: Compression,
+    payload: &[u8],
+    reference: BmpColorReference<'_>,
+    limits: Option<&Limits>,
+    stop: impl Stop,
+) -> Result<Vec<u8>> {
+    let base = compressed_dib_header(compression, payload, limits, &stop)?;
+    if payload_declares_color(compression, payload, &stop)? {
+        return Err(bad_data(
+            "the compressed payload already declares its color space",
+        ));
+    }
+    let mut header = [0; 124];
+    header[..40].copy_from_slice(&base);
+    match reference {
+        BmpColorReference::Calibrated(calibration) => {
+            let size = if calibration.intent().is_some() {
+                124u32
+            } else {
+                108
+            };
+            header[..4].copy_from_slice(&size.to_le_bytes());
+            for (field, value) in header[60..96]
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .zip(calibration.endpoints().into_iter().flatten())
+            {
+                *field = value.to_le_bytes();
+            }
+            for (field, value) in header[96..108]
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .zip(calibration.gamma())
+            {
+                *field = value.to_le_bytes();
+            }
+            if let Some(intent) = calibration.intent() {
+                header[108..112].copy_from_slice(&intent.to_le_bytes());
+            }
+            wrap(&header[..size as usize], payload, &[], limits)
+        }
+        BmpColorReference::Linked { name, intent } => {
+            if name.is_empty()
+                || name.contains(&0)
+                || name.len() >= crate::bmp::color::MAX_ICC_BYTES
+            {
+                return Err(bad_data("invalid compressed DIB linked ICC name"));
+            }
+            header[..4].copy_from_slice(&124u32.to_le_bytes());
+            header[56..60].copy_from_slice(&crate::bmp::color::CS_LINKED.to_le_bytes());
+            header[108..112].copy_from_slice(&intent.to_le_bytes());
+            let offset = u32::try_from(payload.len())
+                .ok()
+                .and_then(|len| len.checked_add(124))
+                .ok_or_else(|| bad_header("DIB profile offset exceeds 4 GiB"))?;
+            header[112..116].copy_from_slice(&offset.to_le_bytes());
+            header[116..120].copy_from_slice(&((name.len() + 1) as u32).to_le_bytes());
+            let mut name_bytes = Vec::new();
+            append(&mut name_bytes, name)?;
+            append(&mut name_bytes, &[0])?;
+            wrap(&header, payload, &name_bytes, limits)
+        }
+    }
 }
 
 fn wrap(header: &[u8], payload: &[u8], profile: &[u8], limits: Option<&Limits>) -> Result<Vec<u8>> {
