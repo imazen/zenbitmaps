@@ -883,7 +883,7 @@ pub fn encode_farbfeld(
 /// Decode TGA data to pixels.
 ///
 /// Also auto-detected by [`decode()`] via header heuristics (TGA has no magic bytes).
-/// Output layout is [`PixelLayout::Rgb8`], [`PixelLayout::Rgba8`], or [`PixelLayout::Gray8`].
+/// Output is RGB8, RGBA8, Gray8, or GrayAlpha8.
 #[cfg(feature = "tga")]
 pub fn decode_tga(data: &[u8], stop: impl Stop) -> Result<DecodeOutput<'_>> {
     tga::decode(data, None, &stop)

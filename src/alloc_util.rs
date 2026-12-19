@@ -116,7 +116,7 @@ pub(crate) fn alloc_zeroed(
 /// * infallible → `Vec::with_capacity(cap)` (aborts on OOM).
 ///
 /// The returned `Vec` is empty (length 0); the caller fills it.
-#[cfg(any(test, feature = "pnm"))]
+#[cfg(any(test, feature = "pnm", feature = "tga"))]
 pub(crate) fn vec_with_capacity(
     pref: AllocPref,
     site_default_fallible: bool,

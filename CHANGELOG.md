@@ -48,6 +48,8 @@ All notable changes to this project will be documented in this file.
 
 ### Correctness and validation
 
+- Decode uncompressed 24-bit and 32-bit TGA in strips for both left origins,
+  with cancellation checks every 16 rows.
 - Preserve published `PixelLayout` discriminants while adding grayscale-alpha
   and XYZ layouts. Reject unsupported packing, color and alpha before encoding.
   A failed row push invalidates the encoder.
