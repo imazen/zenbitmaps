@@ -7,6 +7,7 @@ pub use color::{BmpCalibration, BmpColorReference};
 pub(crate) mod decode;
 pub(crate) mod encode;
 mod utils;
+pub(crate) mod variants;
 
 use crate::alloc_util::AllocPref;
 use crate::decode::DecodeOutput;
