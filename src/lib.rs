@@ -638,9 +638,9 @@ pub fn inspect_pam(data: &[u8]) -> Result<PamInfo> {
 
 /// Decode PAM sample codes exactly and return their declared tuple metadata.
 ///
-/// The output uses generic channels and untagged color. The codes are not
-/// normalized, and multi-byte codes are stored in native byte order. Support
-/// for interleaved zenpixels layouts limits the depth to 255 channels.
+/// Generic channels store unnormalized codes in native byte order. For
+/// depths above 255, each output row is a one-channel view of
+/// `info.width() * info.depth()` codes in file order.
 pub fn decode_pam_codes(
     data: &[u8],
     limits: Option<&Limits>,
@@ -657,7 +657,21 @@ pub fn encode_pam_codes(
     tuple_type: &str,
     stop: impl Stop,
 ) -> Result<alloc::vec::Vec<u8>> {
-    pnm::encode_pam_codes(pixels, maxval, tuple_type, &stop)
+    pnm::encode_pam_codes(pixels, None, maxval, tuple_type, &stop)
+}
+
+/// Write PAM tuples from a one-channel view of exact U8 or U16 codes.
+///
+/// The image width is the number of codes in the view's row divided by
+/// `depth`. Each row must contain a whole number of tuples.
+pub fn encode_pam_code_rows(
+    codes: zenpixels::PixelView<'_>,
+    depth: u32,
+    maxval: u16,
+    tuple_type: &str,
+    stop: impl Stop,
+) -> Result<alloc::vec::Vec<u8>> {
+    pnm::encode_pam_codes(codes, Some(depth), maxval, tuple_type, &stop)
 }
 
 /// Encode a zenpixels view as plain PBM/PGM/PPM or packed PBM.

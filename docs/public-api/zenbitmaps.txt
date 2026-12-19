@@ -6,14 +6,14 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zenbitmaps.txt 136 lines (supported surface) | zenbitmaps.features.txt 313 added (features: all,bmp,dib-jpeg,dib-png,hdr,ico,imgref,inventory,qoi,rgb,simd,std,tga,zencodec) | zenbitmaps.internal.txt 30 lines (30 hidden + 0 excluded-feature)
+# files: zenbitmaps.txt 137 lines (supported surface) | zenbitmaps.features.txt 313 added (features: all,bmp,dib-jpeg,dib-png,hdr,ico,imgref,inventory,qoi,rgb,simd,std,tga,zencodec) | zenbitmaps.internal.txt 30 lines (30 hidden + 0 excluded-feature)
 
 ## summary
 #
 #   pub modules                                 1
 #   pub types (struct/enum/trait/alias)        14
 #   pub consts/statics                          3
-#   free functions                             21
+#   free functions                             22
 #   inherent methods                           19
 #   struct fields                              13
 #   enum variants                              48
@@ -22,9 +22,9 @@
 #   auto-trait-complete types                  13
 #
 # per-module pub lines:
-#   (root)                          122
+#   (root)                          123
 
-## items (122 lines)
+## items (123 lines)
 
 pub mod zenbitmaps
 pub use At
@@ -139,6 +139,7 @@ pub fn decode_with_limits<'a>(&'a [u8], &'a Limits, impl enough::Stop) -> Result
 pub fn detect_format(&[u8]) -> core::option::Option<ImageFormat>
 pub fn encode_farbfeld(&[u8], u32, u32, PixelLayout, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
 pub fn encode_pam(&[u8], u32, u32, PixelLayout, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
+pub fn encode_pam_code_rows(zenpixels::pixel::view::PixelView<'_>, u32, u16, &str, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
 pub fn encode_pam_codes(zenpixels::pixel::view::PixelView<'_>, u16, &str, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
 pub fn encode_pfm(&[u8], u32, u32, PixelLayout, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
 pub fn encode_pfm_view(zenpixels::pixel::view::PixelView<'_>, PfmOptions, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
