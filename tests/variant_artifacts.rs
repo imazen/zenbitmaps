@@ -1,150 +1,40 @@
 //! Independent artifact expectations, including the native raster descriptor.
 //! Fixture provenance and reference tools are recorded in fixtures/README.md.
 
+#[cfg(any(feature = "bmp", feature = "hdr", feature = "qoi", feature = "tga"))]
 use zenbitmaps::Unstoppable;
+#[cfg(any(feature = "bmp", feature = "hdr", feature = "tga"))]
 use zenpixels::PixelFormat;
 
+#[cfg(any(feature = "bmp", feature = "hdr", feature = "qoi", feature = "tga"))]
 macro_rules! fixture {
     ($name:literal) => {
         &include_bytes!(concat!("fixtures/variants/", $name))[..]
     };
 }
 
+use zenbitmaps as pnm_codec;
+
 #[cfg(feature = "zencodec")]
-fn check_delivery<C: zencodec::decode::DecoderConfig>(
-    config: C,
-    file: &[u8],
-    expected: zenpixels::PixelView<'_>,
-) {
-    use std::borrow::Cow;
-    use zencodec::decode::{Decode, DecodeJob};
-    use zencodec_io::{CollectSink, drive_from_slice};
+#[path = "support/delivery.rs"]
+mod delivery;
+#[cfg(feature = "zencodec")]
+use delivery::check_delivery;
 
-    let expected_bytes = expected.as_contiguous_bytes().unwrap();
-    let job = || config.clone().job();
-    let preflight = job().output_info(file).unwrap();
-    assert_eq!(
-        (preflight.width, preflight.height),
-        (expected.width(), expected.height())
-    );
-    assert_eq!(&preflight.native_format, expected.format());
-
-    let image = job()
-        .decoder(Cow::Borrowed(file), &[])
-        .unwrap()
-        .decode()
-        .unwrap();
-    assert_eq!(image.pixel_format(), expected.format());
-    assert_eq!(
-        image.pixels().as_contiguous_bytes().unwrap(),
-        expected_bytes
-    );
-
-    let mut sink = CollectSink::new();
-    let info = job()
-        .push_decoder(Cow::Borrowed(file), &mut sink, &[])
-        .unwrap();
-    assert_eq!(&info.native_format, expected.format());
-    assert_eq!(sink.bytes(), expected_bytes);
-
-    for chunk in [1, 17, file.len()] {
-        let mut decoder = job().dyn_incremental_decoder(&[]).unwrap();
-        let mut sink = CollectSink::new();
-        let (info, _) = drive_from_slice(&mut *decoder, file, &mut sink, None, chunk).unwrap();
-        assert_eq!(&info.native_format, expected.format());
-        assert_eq!(sink.bytes(), expected_bytes);
-    }
-}
+#[path = "support/pnm_reference.rs"]
+mod pnm_reference;
 
 #[test]
-fn scaled_pfm_netpbm_reference_files() {
-    use zenbitmaps::{
-        PfmByteOrder, PfmOptions, PfmScaleConvention, decode_pfm_raster, encode_pfm_view,
-    };
-    let expected = [0.125f32, 0.375, 0.625, 0.875].map(f32::to_ne_bytes);
-    for (file, order) in [
-        (fixture!("pfm-big-scale2.pfm"), PfmByteOrder::BigEndian),
-        (
-            fixture!("pfm-little-scale2.pfm"),
-            PfmByteOrder::LittleEndian,
-        ),
-    ] {
-        let convention = PfmScaleConvention::Netpbm;
-        let image = decode_pfm_raster(file, convention, None, Unstoppable).unwrap();
-        assert_eq!((image.width(), image.height()), (2, 2));
-        assert_eq!(image.format(), &PixelFormat::GRAYF32_LINEAR);
-        assert_eq!(
-            image.as_view().as_contiguous_bytes().unwrap(),
-            expected.as_flattened()
-        );
-
-        let options = PfmOptions::new()
-            .with_byte_order(order)
-            .with_scale_convention(convention)
-            .try_with_scale(2.0)
-            .unwrap();
-        let encoded = encode_pfm_view(image.as_view(), options, Unstoppable).unwrap();
-        // PFM permits equivalent decimal spellings of the scale.
-        assert_eq!(&encoded[encoded.len() - 16..], &file[file.len() - 16..]);
-        #[cfg(feature = "zencodec")]
-        check_delivery(
-            zenbitmaps::PnmDecoderConfig::new().with_pfm_scale_convention(convention),
-            file,
-            image.as_view(),
-        );
+fn published_pixel_layout_discriminants_are_stable() {
+    use zenbitmaps::PixelLayout::*;
+    for (discriminant, layout) in [
+        Gray8, Gray16, Rgb8, Rgb16, Rgba8, Bgr8, Bgra8, Bgrx8, GrayF32, RgbF32, Rgba16,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(layout as usize, discriminant, "{layout:?}");
     }
-}
-
-#[test]
-fn pfm_refuses_a_scale_that_loses_a_sample() {
-    use zenbitmaps::{BitmapError, PfmOptions, encode_pfm_view};
-    let format = PixelFormat::GRAYF32_LINEAR;
-    let smallest = f32::from_bits(1).to_ne_bytes();
-    let view = zenpixels::PixelView::from_bytes(&smallest, 1, 1, &format).unwrap();
-    let half_on_wire = PfmOptions::default().try_with_scale(2.0).unwrap();
-    assert!(matches!(
-        encode_pfm_view(view, half_on_wire, Unstoppable)
-            .unwrap_err()
-            .error(),
-        BitmapError::InvalidData(_)
-    ));
-    for scale in [0.0, f32::NAN, f32::INFINITY] {
-        assert!(PfmOptions::new().try_with_scale(scale).is_err());
-    }
-}
-
-#[test]
-fn pam_reference_sequence_with_interleaved_and_wide_frames() {
-    use zenbitmaps::decode_pam_next_codes;
-    let mut remaining = fixture!("pam-wide-sequence.pam");
-    let (info, codes) = decode_pam_next_codes(&mut remaining, None, Unstoppable)
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        (info.width(), info.height(), info.depth(), info.maxval()),
-        (2, 2, 257, 4095)
-    );
-    assert_eq!(info.tuple_type(), "SPECTRAL");
-    assert_eq!((codes.width(), codes.height()), (514, 2));
-    let words = codes
-        .as_view()
-        .as_contiguous_bytes()
-        .unwrap()
-        .as_chunks::<2>()
-        .0;
-    for (index, &word) in words.iter().enumerate() {
-        assert_eq!(u16::from_ne_bytes(word), ((index * 253) % 4096) as u16);
-    }
-    let (info, codes) = decode_pam_next_codes(&mut remaining, None, Unstoppable)
-        .unwrap()
-        .unwrap();
-    assert_eq!((info.width(), info.height(), info.depth()), (1, 1, 1));
-    assert_eq!(codes.row(0), 0x1234u16.to_ne_bytes());
-    assert!(
-        decode_pam_next_codes(&mut remaining, None, Unstoppable)
-            .unwrap()
-            .is_none()
-    );
 }
 
 #[cfg(feature = "zencodec")]

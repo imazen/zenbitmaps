@@ -22,12 +22,8 @@ pub enum ImageFormat {
 pub enum PixelLayout {
     /// Single channel, 8-bit grayscale.
     Gray8,
-    /// Two 8-bit channels, grayscale and straight alpha.
-    GrayAlpha8,
     /// Single channel, 16-bit grayscale (native endian).
     Gray16,
-    /// Two native-endian 16-bit channels, grayscale and straight alpha.
-    GrayAlpha16,
     /// 3 channels, 8-bit RGB.
     Rgb8,
     /// 3 channels, 16-bit RGB (native endian).
@@ -46,6 +42,11 @@ pub enum PixelLayout {
     RgbF32,
     /// 4 channels, 16-bit RGBA (native endian).
     Rgba16,
+    // Append new variants to preserve the published numeric discriminants.
+    /// Two 8-bit channels, grayscale and straight alpha.
+    GrayAlpha8,
+    /// Two native-endian 16-bit channels, grayscale and straight alpha.
+    GrayAlpha16,
     /// Radiance photometric CIE XYZ, three native-endian f32 samples.
     XyzF32,
 }

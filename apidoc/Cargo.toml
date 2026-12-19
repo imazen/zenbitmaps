@@ -1,8 +1,6 @@
 # CI-free public-API snapshot runner — the only package depending on
-# zenutils-apidoc. The parent package is a single-package root (no workspace
-# table), so this package's own empty `[workspace]` keeps it standalone; plain
-# `cargo test` and every CI job (including --all-features ones) never
-# compile the apidoc tree or run rustdoc. Regenerate via `just api-doc`.
+# zenutils-apidoc. This package's own empty `[workspace]` keeps it standalone.
+# Run `just api-doc` to regenerate the workspace's public API snapshots.
 [package]
 name = "zenbitmaps-apidoc"
 version = "0.0.0"

@@ -34,6 +34,9 @@ Throughput methodology and a per-machine repro command:
 
 ## Quick start
 
+The [zenpnm package](crates/zenpnm/README.md) exposes the same typed codec for
+applications that use Netpbm or PFM.
+
 ```toml
 [dependencies]
 zenbitmaps = "0.2"                                       # PNM + farbfeld (default)

@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+- Maintain `zenpnm` in this workspace as the zenpixels API for Netpbm and PFM.
+  Both packages run the same PNM reference tests.
+- Preserve the numeric discriminants of the published pixel layouts when
+  adding grayscale-alpha and XYZ layouts.
 - Add zenpixels APIs for PNG and bitmap entries in Windows icons and for
   optional BI_PNG and BI_JPEG Windows DIB payloads. The `ico` feature enables
   both compressed DIB codecs.
