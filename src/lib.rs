@@ -821,7 +821,7 @@ pub fn decode_tga_raster(
 }
 
 #[cfg(feature = "tga")]
-pub use tga::variants::{TgaMetadata, TgaOrigin, TgaWriteOptions};
+pub use tga::variants::{TgaInterleave, TgaMetadata, TgaOrigin, TgaWriteOptions};
 
 /// Encode a truecolor or grayscale TGA, including RGB555 and ARGB1555 views.
 #[cfg(feature = "tga")]

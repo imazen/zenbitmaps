@@ -1047,3 +1047,67 @@ fn tga_ancillary_fields_preserve_offsets_and_payloads() {
             .is_err()
     );
 }
+
+#[test]
+fn tga_legacy_interleave_reorders_uneven_scanline_groups() {
+    use zenbitmaps::{
+        TgaCompression, TgaInterleave, TgaOrigin, TgaWriteOptions, encode_tga_with_options,
+    };
+    use zenpixels::{PixelFormat, PixelView};
+
+    let pixels: Vec<u8> = (0..7u8)
+        .flat_map(|y| (0..3).flat_map(move |x| [y * 20 + x * 7, y * 13 + x * 9, y * 31 + x * 6]))
+        .collect();
+    let format = PixelFormat::RGB8_SRGB;
+    let view = PixelView::from_bytes(&pixels, 3, 7, &format).unwrap();
+    for (interleave, descriptor, second_y) in [
+        (TgaInterleave::TwoWay, 0x40, 2),
+        (TgaInterleave::FourWay, 0x80, 4),
+    ] {
+        for compression in [TgaCompression::Uncompressed, TgaCompression::RunLength] {
+            for origin in [TgaOrigin::TopLeft, TgaOrigin::BottomRight] {
+                let options = TgaWriteOptions::new()
+                    .with_interleave(interleave)
+                    .with_compression(compression)
+                    .with_origin(origin);
+                let file = encode_tga_with_options(view.clone(), options, Unstoppable).unwrap();
+                assert_eq!(file[17] & 0xc0, descriptor);
+                if compression == TgaCompression::Uncompressed && origin == TgaOrigin::TopLeft {
+                    assert_eq!(file[27], pixels[second_y * 9 + 2]);
+                }
+                let decoded = zenbitmaps::decode_tga_raster(&file, None, Unstoppable).unwrap();
+                assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap(), pixels);
+                assert!(
+                    encode_tga_with_options(
+                        view.clone(),
+                        options.with_extension(true),
+                        Unstoppable
+                    )
+                    .is_err()
+                );
+                #[cfg(feature = "zencodec")]
+                assert_tga_interleave_codec_paths(&file, &pixels);
+            }
+        }
+    }
+}
+
+#[cfg(feature = "zencodec")]
+fn assert_tga_interleave_codec_paths(file: &[u8], expected: &[u8]) {
+    use std::borrow::Cow;
+    use zenbitmaps::TgaDecoderConfig;
+    use zencodec::decode::{DecodeJob, DecoderConfig, StreamingDecode};
+    use zencodec_io::{CollectSink, drive_from_slice};
+
+    let job = || TgaDecoderConfig::new().job();
+    let mut streaming = job().streaming_decoder(Cow::Borrowed(file), &[]).unwrap();
+    let mut rows = Vec::new();
+    while let Some((_, row)) = streaming.next_batch().unwrap() {
+        rows.extend_from_slice(row.as_contiguous_bytes().unwrap());
+    }
+    assert_eq!(rows, expected);
+    let mut incremental = job().dyn_incremental_decoder(&[]).unwrap();
+    let mut sink = CollectSink::new();
+    drive_from_slice(&mut *incremental, file, &mut sink, None, 5).unwrap();
+    assert_eq!(sink.bytes(), expected);
+}

@@ -10,23 +10,23 @@
 ## summary
 #
 #   pub modules                                 2
-#   pub types (struct/enum/trait/alias)        67
+#   pub types (struct/enum/trait/alias)        68
 #   pub consts/statics                         18
 #   free functions                             62
-#   inherent methods                           57
+#   inherent methods                           58
 #   struct fields                               9
-#   enum variants                              25
+#   enum variants                              28
 #   re-exports                                  1
-#   trait roster entries (type × trait)       168
-#   auto-trait-complete types                  28
+#   trait roster entries (type × trait)       174
+#   auto-trait-complete types                  29
 #   auto-trait exceptions                      33
 #
 # per-module pub lines:
-#   (root)                          225
+#   (root)                          230
 #   dib                               6
 #   ico                              10
 
-## items (241 lines)
+## items (246 lines)
 
 pub mod dib
 #[non_exhaustive] pub enum dib::Compression
@@ -71,6 +71,10 @@ pub HdrCompression::RunLength
 #[non_exhaustive] pub enum TgaCompression
 pub TgaCompression::RunLength
 pub TgaCompression::Uncompressed
+#[non_exhaustive] pub enum TgaInterleave
+pub TgaInterleave::FourWay
+pub TgaInterleave::None
+pub TgaInterleave::TwoWay
 #[non_exhaustive] pub enum TgaOrigin
 pub TgaOrigin::BottomLeft
 pub TgaOrigin::BottomRight
@@ -201,6 +205,7 @@ pub fn TgaWriteOptions<'a>::new() -> Self
 pub fn TgaWriteOptions<'a>::with_compression(self, TgaCompression) -> Self
 pub fn TgaWriteOptions<'a>::with_extension(self, bool) -> Self
 pub fn TgaWriteOptions<'a>::with_gamma(self, u16, u16) -> Self
+pub fn TgaWriteOptions<'a>::with_interleave(self, TgaInterleave) -> Self
 pub fn TgaWriteOptions<'a>::with_metadata(self, TgaMetadata<'a>) -> Self
 pub fn TgaWriteOptions<'a>::with_origin(self, TgaOrigin) -> Self
 pub fn TgaWriteOptions<'a>::with_pixel_aspect_ratio(self, u16, u16) -> Self
@@ -270,7 +275,7 @@ pub type BGRA8 = rgb::formats::bgra::Bgra<u8>
 pub type RGB8 = rgb::formats::rgb::Rgb<u8>
 pub type RGBA8 = rgb::formats::rgba::Rgba<u8>
 
-## trait impls (69 types)
+## trait impls (70 types)
 
 BitmapError: From<zencodec::capabilities::UnsupportedOperation>, zencodec::error::CategorizedError
 BmpArray<'a>: Clone, Debug
@@ -328,6 +333,7 @@ TgaEncodeJob: zencodec::traits::encoding::EncodeJob
 TgaEncoder: zencodec::traits::encoder::Encoder
 TgaEncoderConfig: Clone, Debug, Default, zencodec::traits::encoding::EncoderConfig
 TgaExtension<'a>: Clone, Copy, Debug
+TgaInterleave: Clone, Copy, Debug, Default, Eq, PartialEq
 TgaMetadata<'a>: Clone, Copy, Debug, Default
 TgaOrigin: Clone, Copy, Debug, Default, Eq, PartialEq
 TgaRowEncoder: zencodec::traits::encoder::RowEncoder
@@ -344,7 +350,7 @@ whereat::at::At<zencodec::error::CodecError>: From<BitmapError>
 
 ## auto traits
 
-28 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+29 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
 BmpDecodeJob: !RefUnwindSafe !UnwindSafe
 BmpDecoder<'a>: !RefUnwindSafe !UnwindSafe
 BmpEncodeJob: !RefUnwindSafe !UnwindSafe

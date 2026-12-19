@@ -45,6 +45,10 @@ impl TgaHeader {
         self.descriptor & 0x10 != 0
     }
 
+    pub(crate) fn interleave(&self) -> usize {
+        1 << (self.descriptor >> 6)
+    }
+
     /// Whether this is an RLE-compressed image type.
     pub(crate) fn is_rle(&self) -> bool {
         matches!(self.image_type, 9..=11)
@@ -124,6 +128,21 @@ impl TgaHeader {
     }
 }
 
+/// Map file-order rows to origin-relative rows in each legacy interleave group.
+pub(super) fn origin_row(height: usize, step: usize, mut file_y: usize) -> usize {
+    if step == 1 {
+        return file_y;
+    }
+    for group in 0..step.min(height) {
+        let count = (height - group).div_ceil(step);
+        if file_y < count {
+            return group + file_y * step;
+        }
+        file_y -= count;
+    }
+    unreachable!("validated TGA row index")
+}
+
 /// Parse and validate the 18-byte TGA header.
 pub(crate) fn parse_header(data: &[u8]) -> crate::Result<TgaHeader> {
     if data.len() < 18 {
@@ -146,6 +165,14 @@ pub(crate) fn parse_header(data: &[u8]) -> crate::Result<TgaHeader> {
     };
 
     // Validate image type
+    if header.interleave() > 4
+        || (header.interleave() != 1 && data.ends_with(super::extension::SIGNATURE))
+    {
+        return Err(whereat::at!(BitmapError::InvalidHeader(
+            "reserved TGA interleave bits".into(),
+        )));
+    }
+
     if !matches!(header.image_type, 1 | 2 | 3 | 9 | 10 | 11) {
         return Err(whereat::at!(BitmapError::UnsupportedVariant(
             UnsupportedKind::Type,
@@ -313,6 +340,9 @@ pub(crate) fn decode_pixels(
             color_map,
             stop,
         )?;
+        if header.interleave() != 1 {
+            deinterleave_rows(&mut out, w * out_channels, h, header.interleave(), stop)?;
+        }
         if header.is_right_to_left() {
             flip_horizontal(&mut out, w, h, out_channels);
         }
@@ -374,6 +404,7 @@ fn decode_raw(
             stop.check()
                 .map_err(|r| whereat::at!(BitmapError::from(r)))?;
         }
+        let y = origin_row(h, header.interleave(), y);
         let dst_start = if top_down { y } else { h - 1 - y } * dst_stride;
         decode_raw_row_into(
             src,
@@ -385,6 +416,40 @@ fn decode_raw(
         )?;
     }
 
+    Ok(())
+}
+
+fn deinterleave_rows(
+    pixels: &mut [u8],
+    stride: usize,
+    height: usize,
+    step: usize,
+    stop: &dyn Stop,
+) -> crate::Result<()> {
+    let mut visited = alloc_util::alloc_zeroed(AllocPref::CodecDefault, true, height)?;
+    for start in 0..height {
+        if visited[start] != 0 {
+            continue;
+        }
+        let mut source = start;
+        loop {
+            stop.check()
+                .map_err(|reason| whereat::at!(BitmapError::from(reason)))?;
+            visited[source] = 1;
+            let target = origin_row(height, step, source);
+            if target == start {
+                break;
+            }
+            let (first, second) = if start < target {
+                (start, target)
+            } else {
+                (target, start)
+            };
+            let (left, right) = pixels.split_at_mut(second * stride);
+            left[first * stride..(first + 1) * stride].swap_with_slice(&mut right[..stride]);
+            source = target;
+        }
+    }
     Ok(())
 }
 

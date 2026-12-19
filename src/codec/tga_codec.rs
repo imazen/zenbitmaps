@@ -798,7 +798,16 @@ impl<'a> zencodec::decode::DecodeJob<'a> for TgaDecodeJob {
             limits.as_ref(),
         )?;
 
-        let mode = if !header.is_rle() {
+        let mode = if header.interleave() != 1 {
+            let decoded = crate::tga::decode_with_alloc_pref(
+                &data,
+                limits.as_ref(),
+                self.alloc_pref,
+                &self.pulse,
+            )
+            .map_err(zencodec::CodecError::of)?;
+            TgaStreamMode::WholeFallback(decoded.into_pixel_bytes())
+        } else if !header.is_rle() {
             let src_row_bytes = width as usize * src_bpp;
             let needed = src_row_bytes
                 .checked_mul(height as usize)
@@ -946,7 +955,7 @@ impl super::strips::StripFormat for TgaStrips {
             .job
             .as_ref()
             .is_some_and(|job| job.config.extension_color);
-        let body = if use_footer {
+        let body = if use_footer || header.interleave() != 1 {
             Body::Whole
         } else if !header.is_rle() {
             let row_bytes = (width as usize)

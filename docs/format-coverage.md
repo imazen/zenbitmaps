@@ -76,7 +76,7 @@ stored samples and attach extension gamma and alpha association.
   tables and author fields.
 - [x] Write raw and RLE palette files and packed truecolor variants with
   all four origins. Support both 8-bit and 16-bit palette indices.
-- [ ] Cover legacy TGA interleave variants.
+- [x] Read and write legacy two-way and four-way TGA interleave.
 
 Reference: [Truevision TGA 2.0 specification](https://raw.githubusercontent.com/DEAKSoftware/Truevision-TGA/master/truevision-tga.pdf).
 

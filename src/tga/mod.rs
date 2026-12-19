@@ -71,6 +71,9 @@ pub(crate) fn decode_with_extension<'a>(
     stop: &dyn Stop,
 ) -> crate::Result<DecodeOutput<'a>> {
     if let Some(extension) = extension::inspect(data)? {
+        if data[17] & 0xc0 != 0 {
+            decode::parse_header(data)?;
+        }
         let decoded =
             decode_with_alloc_pref(&data[..extension.offset()], limits, alloc_pref, stop)?;
         let format = extension.format(decoded.layout)?;
