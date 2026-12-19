@@ -13,14 +13,35 @@ macro_rules! fixture {
     };
 }
 
+#[cfg(feature = "pnm")]
 use zenbitmaps as pnm_codec;
 
-#[cfg(feature = "zencodec")]
+#[cfg(all(
+    feature = "zencodec",
+    any(
+        feature = "pnm",
+        feature = "farbfeld",
+        feature = "bmp",
+        feature = "hdr",
+        feature = "qoi",
+        feature = "tga"
+    )
+))]
 #[path = "support/delivery.rs"]
 mod delivery;
-#[cfg(feature = "zencodec")]
+#[cfg(all(
+    feature = "zencodec",
+    any(
+        feature = "farbfeld",
+        feature = "bmp",
+        feature = "hdr",
+        feature = "qoi",
+        feature = "tga"
+    )
+))]
 use delivery::check_delivery;
 
+#[cfg(feature = "pnm")]
 #[path = "support/pnm_reference.rs"]
 mod pnm_reference;
 
@@ -37,6 +58,7 @@ fn published_pixel_layout_discriminants_are_stable() {
     }
 }
 
+#[cfg(feature = "farbfeld")]
 #[cfg(feature = "zencodec")]
 #[test]
 fn farbfeld_reference_words_in_every_delivery_mode() {

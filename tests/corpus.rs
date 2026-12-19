@@ -1,8 +1,9 @@
 //! Test corpus: roundtrip tests with various patterns, sizes, and formats.
-
+#![cfg(any(feature = "pnm", feature = "farbfeld", feature = "bmp"))]
 use enough::Unstoppable;
 use zenbitmaps::*;
 
+#[cfg(any(feature = "pnm", feature = "bmp"))]
 fn checkerboard(w: usize, h: usize, bpp: usize) -> Vec<u8> {
     let mut pixels = vec![0u8; w * h * bpp];
     for y in 0..h {
@@ -22,6 +23,7 @@ fn checkerboard(w: usize, h: usize, bpp: usize) -> Vec<u8> {
     pixels
 }
 
+#[cfg(any(feature = "pnm", feature = "bmp"))]
 fn noise_pattern(w: usize, h: usize, bpp: usize) -> Vec<u8> {
     let mut pixels = vec![0u8; w * h * bpp];
     let mut state: u32 = 0xDEAD_BEEF;
@@ -36,6 +38,7 @@ fn noise_pattern(w: usize, h: usize, bpp: usize) -> Vec<u8> {
 
 // ── PNM roundtrips ───────────────────────────────────────────────────
 
+#[cfg(feature = "pnm")]
 #[test]
 fn flat_ppm_roundtrip() {
     let pixels = checkerboard(8, 6, 3);
@@ -45,6 +48,7 @@ fn flat_ppm_roundtrip() {
     assert!(decoded.is_borrowed());
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn flat_pgm_roundtrip() {
     let pixels = noise_pattern(16, 12, 1);
@@ -54,6 +58,7 @@ fn flat_pgm_roundtrip() {
     assert!(decoded.is_borrowed());
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn flat_pam_roundtrip_rgba() {
     let pixels = noise_pattern(5, 7, 4);
@@ -63,6 +68,7 @@ fn flat_pam_roundtrip_rgba() {
     assert!(decoded.is_borrowed());
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn flat_pam_roundtrip_gray() {
     let pixels = vec![0, 64, 128, 192, 255, 42];
@@ -72,6 +78,7 @@ fn flat_pam_roundtrip_gray() {
     assert!(decoded.is_borrowed());
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn flat_pam_roundtrip_rgb() {
     let pixels = checkerboard(4, 4, 3);
@@ -81,6 +88,7 @@ fn flat_pam_roundtrip_rgb() {
     assert!(decoded.is_borrowed());
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn flat_pfm_roundtrip_grayf32() {
     let floats: Vec<f32> = (0..12).map(|i| i as f32 / 11.0).collect();
@@ -100,6 +108,7 @@ fn flat_pfm_roundtrip_grayf32() {
     }
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn flat_pfm_roundtrip_rgbf32() {
     let floats: Vec<f32> = (0..24).map(|i| i as f32 / 23.0).collect();
@@ -142,6 +151,7 @@ fn flat_bmp_rgba_roundtrip() {
 // ── BGR/BGRA/BGRX support ───────────────────────────────────────────
 
 /// Build BGRA pixels: B at [0], G at [1], R at [2], A at [3].
+#[cfg(any(feature = "pnm", feature = "bmp"))]
 fn bgra_pattern(w: usize, h: usize) -> Vec<u8> {
     let mut pixels = vec![0u8; w * h * 4];
     let mut state: u32 = 0xCAFE_BABE;
@@ -158,6 +168,7 @@ fn bgra_pattern(w: usize, h: usize) -> Vec<u8> {
 }
 
 /// Build BGR pixels: B at [0], G at [1], R at [2].
+#[cfg(any(feature = "pnm", feature = "bmp"))]
 fn bgr_pattern(w: usize, h: usize) -> Vec<u8> {
     let mut pixels = vec![0u8; w * h * 3];
     let mut state: u32 = 0xBADF00D;
@@ -172,6 +183,7 @@ fn bgr_pattern(w: usize, h: usize) -> Vec<u8> {
     pixels
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn pgm_from_bgr_correct_luminance() {
     // Pure red in BGR: B=0, G=0, R=255
@@ -189,6 +201,7 @@ fn pgm_from_bgr_correct_luminance() {
     assert_eq!(decoded.pixels(), &[29]);
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn pgm_from_bgra_correct_luminance() {
     // Pure red in BGRA: B=0, G=0, R=255, A=255
@@ -198,6 +211,7 @@ fn pgm_from_bgra_correct_luminance() {
     assert_eq!(decoded.pixels(), &[76]);
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn pgm_from_bgrx_correct_luminance() {
     // Pure red in BGRX: B=0, G=0, R=255, X=0
@@ -207,6 +221,7 @@ fn pgm_from_bgrx_correct_luminance() {
     assert_eq!(decoded.pixels(), &[76]);
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn ppm_from_bgr_roundtrip_via_rgb() {
     let bgr = bgr_pattern(4, 3);
@@ -225,6 +240,7 @@ fn ppm_from_bgr_roundtrip_via_rgb() {
     }
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn ppm_from_bgra_drops_alpha() {
     let bgra = bgra_pattern(3, 2);
@@ -311,6 +327,7 @@ fn bmp_encode_from_bgrx_roundtrip() {
 
 // ── Edge cases ───────────────────────────────────────────────────────
 
+#[cfg(feature = "pnm")]
 #[test]
 fn single_pixel_ppm() {
     let pixels = vec![42, 100, 200];
@@ -320,6 +337,7 @@ fn single_pixel_ppm() {
     assert!(decoded.is_borrowed());
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn single_pixel_pgm() {
     let pixels = vec![128];
@@ -338,6 +356,7 @@ fn single_pixel_bmp() {
     assert_eq!(decoded.pixels(), &[255, 0, 128]);
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn wide_image_ppm() {
     let pixels = noise_pattern(1000, 1, 3);
@@ -347,6 +366,7 @@ fn wide_image_ppm() {
     assert!(decoded.is_borrowed());
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn tall_image_pgm() {
     let pixels = noise_pattern(1, 1000, 1);
@@ -376,6 +396,7 @@ fn bmp_width_1_padding() {
 
 // ── Limits ───────────────────────────────────────────────────────────
 
+#[cfg(feature = "pnm")]
 #[test]
 fn limits_max_width() {
     let encoded = encode_ppm(&[0u8; 12], 2, 2, PixelLayout::Rgb8, Unstoppable).unwrap();
@@ -386,6 +407,7 @@ fn limits_max_width() {
     assert!(decode_with_limits(&encoded, &limits, Unstoppable).is_err());
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn limits_max_height() {
     let encoded = encode_ppm(&[0u8; 12], 2, 2, PixelLayout::Rgb8, Unstoppable).unwrap();
@@ -409,6 +431,7 @@ fn limits_max_memory_bmp() {
 
 // ── Farbfeld roundtrips ──────────────────────────────────────────────
 
+#[cfg(feature = "farbfeld")]
 #[test]
 fn farbfeld_rgba16_roundtrip() {
     // Create RGBA16 pixel data (native endian u16 as bytes)
@@ -435,6 +458,7 @@ fn farbfeld_rgba16_roundtrip() {
     assert_eq!(decoded.pixels(), &pixels[..]);
 }
 
+#[cfg(feature = "farbfeld")]
 #[test]
 fn farbfeld_auto_detect() {
     // Farbfeld should be auto-detected by decode()
@@ -458,6 +482,7 @@ fn farbfeld_auto_detect() {
     assert_eq!(decoded.pixels(), &pixels[..]);
 }
 
+#[cfg(feature = "farbfeld")]
 #[test]
 fn farbfeld_from_rgb8() {
     // Encode RGB8 as farbfeld (expand to RGBA16), verify header
@@ -480,6 +505,7 @@ fn farbfeld_from_rgb8() {
     assert_eq!(a, 65535);
 }
 
+#[cfg(feature = "farbfeld")]
 #[test]
 fn farbfeld_from_gray8() {
     let pixels = vec![128]; // single gray pixel
@@ -492,6 +518,7 @@ fn farbfeld_from_gray8() {
     assert_eq!(a, 65535);
 }
 
+#[cfg(feature = "farbfeld")]
 #[test]
 fn farbfeld_limits_reject() {
     let pixels: Vec<u8> = vec![0; 4 * 8]; // 4 pixels × 8 bytes
@@ -639,6 +666,7 @@ mod bmp_fixtures {
 
 // ── External files ───────────────────────────────────────────────────
 
+#[cfg(feature = "pnm")]
 #[test]
 fn decode_external_ppm_if_available() {
     let path_buf = std::path::PathBuf::from(std::env::var("LIBWEBP_DIR").unwrap_or_else(|_| {

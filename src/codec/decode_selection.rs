@@ -237,6 +237,16 @@ impl DecodeRowConversion {
         )
     }
 
+    #[cfg_attr(
+        not(any(
+            feature = "pnm",
+            feature = "farbfeld",
+            feature = "bmp",
+            feature = "tga",
+            feature = "hdr"
+        )),
+        allow(dead_code)
+    )]
     pub(super) fn push(
         &mut self,
         sink: &mut dyn DecodeRowSink,

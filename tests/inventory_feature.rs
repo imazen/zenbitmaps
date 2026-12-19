@@ -1,3 +1,11 @@
+#![cfg(any(
+    feature = "pnm",
+    feature = "farbfeld",
+    feature = "bmp",
+    feature = "qoi",
+    feature = "tga",
+    feature = "hdr"
+))]
 #![cfg(feature = "zencodec")]
 use zencodec::decode::DecodeJob as _;
 
@@ -76,7 +84,9 @@ macro_rules! check_format {
         }
     };
 }
+#[cfg(feature = "pnm")]
 check_format!(pnm, zenbitmaps::PnmDecoderConfig);
+#[cfg(feature = "farbfeld")]
 check_format!(farbfeld, zenbitmaps::FarbfeldDecoderConfig);
 #[cfg(feature = "bmp")]
 check_format!(bmp, zenbitmaps::BmpDecoderConfig);

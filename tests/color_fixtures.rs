@@ -1,12 +1,21 @@
+#![cfg(any(
+    feature = "pnm",
+    feature = "farbfeld",
+    feature = "qoi",
+    feature = "tga",
+    feature = "hdr"
+))]
 use enough::Unstoppable;
 use zenbitmaps::decode;
 use zenpixels::PixelFormat;
 
+#[cfg(feature = "pnm")]
 const DEEP_RGBA: [u16; 24] = [
     0, 6406, 65535, 64, 65535, 32800, 6406, 65535, 1473, 2627, 5830, 0, 32735, 47085, 961, 22101,
     58424, 2691, 45227, 64, 8136, 8200, 8264, 8328,
 ];
 
+#[cfg(feature = "pnm")]
 #[test]
 fn pam_normalizes_to_the_netpbm_full_range_rgba_words() {
     let expected: Vec<_> = DEEP_RGBA.into_iter().flat_map(u16::to_ne_bytes).collect();
@@ -22,6 +31,7 @@ fn pam_normalizes_to_the_netpbm_full_range_rgba_words() {
     }
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn pam_cmyk_is_not_misread_as_rgba() {
     let file =
@@ -33,6 +43,7 @@ fn pam_cmyk_is_not_misread_as_rgba() {
     ));
 }
 
+#[cfg(feature = "farbfeld")]
 #[cfg(feature = "zencodec")]
 #[test]
 fn an_exact_color_preference_beats_an_earlier_layout_only_match() {
@@ -50,6 +61,7 @@ fn an_exact_color_preference_beats_an_earlier_layout_only_match() {
     assert_eq!(got.pixel_format(), &PixelFormat::RGBA16_SRGB);
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn pfm_reads_netpbm_float_words_in_display_order() {
     let expected: [u32; 18] = [
@@ -67,6 +79,7 @@ fn pfm_reads_netpbm_float_words_in_display_order() {
     );
 }
 
+#[cfg(feature = "farbfeld")]
 #[test]
 fn farbfeld_keeps_all_imagemagick_words_including_transparent_rgb() {
     let expected: [u16; 24] = [

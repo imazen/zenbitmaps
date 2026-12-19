@@ -207,7 +207,13 @@ def main():
     rename_old_package(scratch / "old" / "Cargo.toml")
     harness = scratch / "harness"
     (harness / "src").mkdir(parents=True)
-    shutil.copyfile(TOOL / "harness" / "Cargo.toml.in", harness / "Cargo.toml")
+    manifest = (TOOL / "harness" / "Cargo.toml.in").read_text()
+    for side in ("old", "new"):
+        source = tomllib.loads((scratch / side / "Cargo.toml").read_text())
+        if "farbfeld" in source.get("features", {}):
+            path = f'path = "../{side}"'
+            manifest = manifest.replace(path, path + ', features = ["farbfeld"]')
+    (harness / "Cargo.toml").write_text(manifest)
     shutil.copyfile(TOOL / "harness" / "src" / "main.rs", harness / "src" / "main.rs")
     lock = scratch / "new" / "Cargo.lock"
     if not lock.is_file():

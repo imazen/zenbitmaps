@@ -5,13 +5,28 @@
 //! - the whole bmp/pnm/farbfeld conformance corpus: coverage plus
 //!   prefix properties that tie the walkers' pixel extents to what the
 //!   decoders really consume.
+#![cfg(any(
+    feature = "pnm",
+    feature = "farbfeld",
+    feature = "bmp",
+    feature = "qoi",
+    feature = "tga",
+    feature = "hdr"
+))]
 #![cfg(feature = "inventory")]
 
+#[cfg(any(feature = "qoi", feature = "hdr", feature = "tga"))]
 use std::borrow::Cow;
 
-use zencodec::decode::{Decode, DecodeJob, DecoderConfig};
+#[cfg(any(feature = "qoi", feature = "hdr", feature = "tga"))]
+use zencodec::decode::Decode;
+use zencodec::decode::{DecodeJob, DecoderConfig};
 use zencodec::encode::{EncodeJob, Encoder, EncoderConfig};
-use zencodec::inventory::{Disposition, Inventory, PartId, PartKind};
+#[cfg(any(feature = "qoi", feature = "hdr", feature = "tga"))]
+use zencodec::inventory::Disposition;
+#[cfg(feature = "pnm")]
+use zencodec::inventory::PartKind;
+use zencodec::inventory::{Inventory, PartId};
 use zenpixels::{PixelFormat, PixelView, formats};
 
 // ── helpers ──────────────────────────────────────────────────────────
@@ -63,6 +78,7 @@ fn assert_parts(inv: &Inventory, expected: &[&str]) {
     );
 }
 
+#[cfg(any(feature = "qoi", feature = "hdr", feature = "tga"))]
 fn decode_pixels<C: DecoderConfig>(cfg: C, data: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
     let dec = cfg
         .job()
@@ -97,6 +113,7 @@ where
 }
 
 /// End of the last top-level `ImageData` part.
+#[cfg(any(feature = "qoi", feature = "hdr", feature = "tga"))]
 fn pixel_end(inv: &Inventory) -> u64 {
     inv.parts()
         .iter()
@@ -112,6 +129,7 @@ fn pixel_end(inv: &Inventory) -> u64 {
 /// - appending junk changes nothing (nothing after the ImageData is read);
 /// - when `necessary_slack` is `Some(n)`, cutting `n` bytes before the end no
 ///   longer decodes to the same pixels (the walker did not run long).
+#[cfg(any(feature = "qoi", feature = "hdr", feature = "tga"))]
 fn check_extent<C: DecoderConfig + Clone>(
     cfg: C,
     data: &[u8],
@@ -151,22 +169,33 @@ fn check_extent<C: DecoderConfig + Clone>(
 #[test]
 fn encoder_output_passes_check_inventory() {
     use zenbitmaps::*;
+    #[cfg(any(
+        feature = "pnm",
+        feature = "farbfeld",
+        feature = "bmp",
+        feature = "qoi",
+        feature = "tga"
+    ))]
     let rgb = &formats::RGB8_SRGB;
+    #[cfg(feature = "pnm")]
     zencodec_testkit::check_inventory(
         PnmDecoderConfig::new(),
         &encode(PnmEncoderConfig::new(), rgb, 3),
     )
     .unwrap();
+    #[cfg(feature = "pnm")]
     zencodec_testkit::check_inventory(
         PnmDecoderConfig::new(),
         &encode(PnmEncoderConfig::new(), &formats::RGBA8_SRGB, 4),
     )
     .unwrap();
+    #[cfg(feature = "pnm")]
     zencodec_testkit::check_inventory(
         PnmDecoderConfig::new(),
         &encode(PnmEncoderConfig::new(), &formats::GRAY8_SRGB, 1),
     )
     .unwrap();
+    #[cfg(feature = "farbfeld")]
     zencodec_testkit::check_inventory(
         FarbfeldDecoderConfig::new(),
         &encode(FarbfeldEncoderConfig::new(), rgb, 3),
@@ -208,7 +237,9 @@ fn encoder_output_passes_check_inventory() {
 #[test]
 fn every_decoder_declares_the_capability() {
     use zenbitmaps::*;
+    #[cfg(feature = "pnm")]
     assert!(PnmDecoderConfig::capabilities().inventory());
+    #[cfg(feature = "farbfeld")]
     assert!(FarbfeldDecoderConfig::capabilities().inventory());
     #[cfg(feature = "bmp")]
     assert!(BmpDecoderConfig::capabilities().inventory());
@@ -222,6 +253,7 @@ fn every_decoder_declares_the_capability() {
 
 // ── PNM ──────────────────────────────────────────────────────────────
 
+#[cfg(feature = "pnm")]
 fn pnm_fixture() -> Vec<u8> {
     let mut v = b"P6\n# first comment\n2 1\n#second\n255\n".to_vec();
     v.extend_from_slice(&[1, 2, 3, 4, 5, 6]);
@@ -229,6 +261,7 @@ fn pnm_fixture() -> Vec<u8> {
     v
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn pnm_pinned_comments_and_concatenated_image() {
     let data = pnm_fixture();
@@ -258,6 +291,7 @@ fn pnm_pinned_comments_and_concatenated_image() {
     );
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn pnm_pinned_pam_header_lines() {
     let mut v = b"P7\n# made by a tool\nWIDTH 1\nHEIGHT 1\nDEPTH 3\nMAXVAL 255\nTUPLTYPE RGB\nSERIAL 0042\nWIDTH 2\nENDHDR\n"
@@ -282,6 +316,7 @@ fn pnm_pinned_pam_header_lines() {
     );
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn pnm_pinned_ascii_comment_in_samples() {
     let v = b"P3\n2 1\n255\n1 2 3 # note in the data\n4 5 6\n trailing words";
@@ -300,6 +335,7 @@ fn pnm_pinned_ascii_comment_in_samples() {
 
 // ── farbfeld ─────────────────────────────────────────────────────────
 
+#[cfg(feature = "farbfeld")]
 #[test]
 fn farbfeld_pinned_trailing_data() {
     let mut v = b"farbfeld".to_vec();

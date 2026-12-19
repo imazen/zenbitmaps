@@ -7,19 +7,22 @@
 //!
 //! ## Quick Start
 //!
+//! Enable the `pnm` feature for this example.
+//!
 //! ```
-//! use zenbitmaps::*;
-//! use enough::Unstoppable;
+//! # #[cfg(feature = "pnm")]
+//! # {
+//! use zenbitmaps::{PnmTransfer, PnmVariant, Unstoppable, decode_pnm_raster, encode_pnm_variant};
+//! use zenpixels::{PixelFormat, PixelView};
 //!
-//! // Encode pixels to PPM
-//! let pixels = vec![255u8, 0, 0, 0, 255, 0]; // 2 RGB pixels
-//! let encoded = encode_ppm(&pixels, 2, 1, PixelLayout::Rgb8, Unstoppable)?;
-//!
-//! // Decode (auto-detects PNM/BMP/farbfeld from magic bytes)
-//! let decoded = decode(&encoded, Unstoppable)?;
-//! assert!(decoded.is_borrowed()); // zero-copy for PPM with maxval=255
-//! assert_eq!(decoded.pixels(), &pixels[..]);
-//! # Ok::<(), zenbitmaps::At<zenbitmaps::BitmapError>>(())
+//! let samples = [255u8, 0, 0, 0, 255, 0];
+//! let format = PixelFormat::RGB8_SRGB;
+//! let view = PixelView::from_bytes(&samples, 2, 1, &format)?;
+//! let encoded = encode_pnm_variant(view, PnmVariant::BinaryPpm, Unstoppable)?;
+//! let decoded = decode_pnm_raster(&encoded, PnmTransfer::Srgb, None, Unstoppable)?;
+//! assert_eq!(decoded.row(0), &samples);
+//! # }
+//! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
 //! ## Format Detection
@@ -28,9 +31,8 @@
 //!
 //! ```
 //! # use zenbitmaps::*;
-//! # use enough::Unstoppable;
-//! # let data = encode_ppm(&[0u8; 3], 1, 1, PixelLayout::Rgb8, Unstoppable).unwrap();
-//! match detect_format(&data) {
+//! # let data = b"P6\n1 1\n255\n\0\0\0";
+//! match detect_format(data) {
 //!     Some(ImageFormat::Pnm) => { /* PGM, PPM, PAM, or PFM */ }
 //!     Some(ImageFormat::Bmp) => { /* Windows bitmap */ }
 //!     Some(ImageFormat::Farbfeld) => { /* farbfeld RGBA16 */ }
@@ -52,6 +54,8 @@
 //! or `DecodeOutput::as_imgref()` for a zero-copy 2D view (with `imgref` feature):
 //!
 //! ```
+//! # #[cfg(feature = "pnm")]
+//! # {
 //! # use zenbitmaps::*;
 //! # use enough::Unstoppable;
 //! # let data = encode_ppm(&[0u8; 12], 2, 2, PixelLayout::Rgb8, Unstoppable).unwrap();
@@ -62,7 +66,8 @@
 //! // Zero-copy 2D view (no allocation)
 //! # #[cfg(feature = "imgref")]
 //! let img: imgref::ImgRef<'_, RGB8> = decoded.as_imgref()?;
-//! # Ok::<(), At<BitmapError>>(())
+//! # }
+//! # Ok::<(), zenbitmaps::At<zenbitmaps::BitmapError>>(())
 //! ```
 //!
 //! ## BGRA Pipeline
@@ -71,7 +76,7 @@
 //! skip the BGR→RGB swizzle and work in native byte order:
 //!
 //! ```ignore
-//! // Requires `bmp` feature
+//! // Requires the `bmp` and `pnm` features.
 //! use zenbitmaps::*;
 //! use enough::Unstoppable;
 //! let decoded = decode_bmp_native(bmp_data, Unstoppable)?;
@@ -86,13 +91,13 @@
 //!
 //! ## Supported Formats
 //!
-//! ### PNM family (always available)
+//! ### PNM family (`pnm` feature)
 //! - **P5** (PGM binary) — grayscale, 8-bit and 16-bit
 //! - **P6** (PPM binary) — RGB, 8-bit and 16-bit
 //! - **P7** (PAM) — arbitrary channels (grayscale, RGB, RGBA), 8-bit and 16-bit
 //! - **PFM** — floating-point grayscale and RGB (32-bit float per channel)
 //!
-//! ### Farbfeld (always available)
+//! ### Farbfeld (`farbfeld` feature)
 //! - RGBA 16-bit per channel
 //! - Auto-detected by [`decode()`] via `"farbfeld"` magic
 //!
@@ -129,6 +134,8 @@
 //! ## Resource Limits
 //!
 //! ```
+//! # #[cfg(feature = "pnm")]
+//! # {
 //! # use zenbitmaps::*;
 //! # use enough::Unstoppable;
 //! let limits = Limits {
@@ -140,7 +147,8 @@
 //! };
 //! # let data = encode_ppm(&[0u8; 3], 1, 1, PixelLayout::Rgb8, Unstoppable).unwrap();
 //! let decoded = decode_with_limits(&data, &limits, Unstoppable)?;
-//! # Ok::<(), At<BitmapError>>(())
+//! # }
+//! # Ok::<(), zenbitmaps::At<zenbitmaps::BitmapError>>(())
 //! ```
 //!
 //! ## Credits
@@ -162,18 +170,38 @@ extern crate alloc;
 whereat::define_at_crate_info!();
 
 #[cfg(feature = "rgb")]
-use rgb::{AsPixels as _, ComponentBytes as _};
+use rgb::AsPixels as _;
+#[cfg(all(feature = "rgb", any(feature = "pnm", feature = "bmp")))]
+use rgb::ComponentBytes as _;
 use whereat::at;
 
+#[cfg(any(
+    test,
+    feature = "pnm",
+    feature = "farbfeld",
+    feature = "bmp",
+    feature = "qoi",
+    feature = "tga",
+    feature = "hdr"
+))]
 mod alloc_util;
 mod decode;
 mod error;
 mod limits;
 mod pixel;
+#[cfg(any(
+    test,
+    feature = "pnm",
+    feature = "bmp",
+    feature = "qoi",
+    feature = "tga"
+))]
 mod swizzle;
 
+#[cfg(feature = "pnm")]
 mod pnm;
 
+#[cfg(feature = "farbfeld")]
 mod farbfeld;
 
 #[cfg(feature = "hdr")]
@@ -202,9 +230,29 @@ pub mod dib;
 #[cfg(feature = "rgb")]
 mod pixel_traits;
 
-#[cfg(feature = "zencodec")]
+#[cfg(all(
+    feature = "zencodec",
+    any(
+        feature = "pnm",
+        feature = "farbfeld",
+        feature = "bmp",
+        feature = "hdr",
+        feature = "qoi",
+        feature = "tga",
+    ),
+))]
 mod codec;
-#[cfg(feature = "inventory")]
+#[cfg(all(
+    feature = "inventory",
+    any(
+        feature = "pnm",
+        feature = "farbfeld",
+        feature = "bmp",
+        feature = "hdr",
+        feature = "qoi",
+        feature = "tga",
+    ),
+))]
 mod inventory;
 
 // zennode node definitions — disabled until zennode is published to crates.io
@@ -229,7 +277,7 @@ pub use bmp::array::{BmpArray, BmpArrayEntry, encode_bmp_array};
 #[cfg(feature = "rgb")]
 pub use pixel_traits::{DecodePixel, EncodePixel};
 
-#[cfg(feature = "zencodec")]
+#[cfg(all(feature = "zencodec", feature = "pnm"))]
 pub use codec::{
     PnmDecodeJob, PnmDecoder, PnmDecoderConfig, PnmEncodeJob, PnmEncoder, PnmEncoderConfig,
     PnmRowEncoder,
@@ -241,7 +289,7 @@ pub use codec::{
     BmpRowEncoder,
 };
 
-#[cfg(feature = "zencodec")]
+#[cfg(all(feature = "zencodec", feature = "farbfeld"))]
 pub use codec::{
     FarbfeldDecodeJob, FarbfeldDecoder, FarbfeldDecoderConfig, FarbfeldEncodeJob, FarbfeldEncoder,
     FarbfeldEncoderConfig, FarbfeldRowEncoder,
@@ -323,9 +371,6 @@ pub fn detect_format(data: &[u8]) -> Option<ImageFormat> {
         return Some(ImageFormat::Hdr);
     }
     // PNM magic: P followed by 1-7 (ASCII/binary PBM/PGM/PPM/PAM) or f/F (PFM).
-    // Matches zencodec's PNM detection. We only decode P5-P7 and PFM but
-    // detect all variants so the error message is "unsupported PNM variant"
-    // rather than "unrecognized format".
     if data.len() >= 2 && data[0] == b'P' {
         match data[1] {
             b'1'..=b'7' | b'f' | b'F' => return Some(ImageFormat::Pnm),
@@ -403,7 +448,7 @@ pub fn detect_format(data: &[u8]) -> Option<ImageFormat> {
 
 /// Decode any supported format (auto-detected from magic bytes).
 ///
-/// Detects PNM (P5/P6/P7/PFM), farbfeld, and BMP (if the `bmp` feature is enabled).
+/// The corresponding Cargo feature must be enabled to decode a recognized format.
 /// Zero-copy when possible — PNM with maxval=255 returns a borrowed slice.
 pub fn decode(data: &[u8], stop: impl Stop) -> Result<DecodeOutput<'_>> {
     decode_dispatch(data, None, &stop)
@@ -423,6 +468,16 @@ fn decode_dispatch<'a>(
     limits: Option<&Limits>,
     stop: &dyn enough::Stop,
 ) -> Result<DecodeOutput<'a>> {
+    #[cfg(not(any(
+        feature = "pnm",
+        feature = "farbfeld",
+        feature = "bmp",
+        feature = "hdr",
+        feature = "qoi",
+        feature = "tga",
+    )))]
+    let _ = (limits, stop);
+
     match detect_format(data) {
         Some(ImageFormat::Bmp) => {
             #[cfg(feature = "bmp")]
@@ -433,7 +488,15 @@ fn decode_dispatch<'a>(
                 "BMP support requires the 'bmp' feature".into(),
             )));
         }
-        Some(ImageFormat::Farbfeld) => farbfeld::decode(data, limits, stop),
+        Some(ImageFormat::Farbfeld) => {
+            #[cfg(feature = "farbfeld")]
+            return farbfeld::decode(data, limits, stop);
+            #[cfg(not(feature = "farbfeld"))]
+            return Err(at!(BitmapError::UnsupportedVariant(
+                UnsupportedKind::Type,
+                "Farbfeld support requires the 'farbfeld' feature".into(),
+            )));
+        }
         Some(ImageFormat::Qoi) => {
             #[cfg(feature = "qoi")]
             return qoi::decode(data, limits, stop);
@@ -443,7 +506,15 @@ fn decode_dispatch<'a>(
                 "QOI support requires the 'qoi' feature".into(),
             )));
         }
-        Some(ImageFormat::Pnm) => pnm::decode(data, limits, stop),
+        Some(ImageFormat::Pnm) => {
+            #[cfg(feature = "pnm")]
+            return pnm::decode(data, limits, stop);
+            #[cfg(not(feature = "pnm"))]
+            return Err(at!(BitmapError::UnsupportedVariant(
+                UnsupportedKind::Type,
+                "PNM support requires the 'pnm' feature".into(),
+            )));
+        }
         Some(ImageFormat::Hdr) => {
             #[cfg(feature = "hdr")]
             return hdr::decode(data, limits, stop);
@@ -468,10 +539,13 @@ fn decode_dispatch<'a>(
 
 // ── PNM encode ───────────────────────────────────────────────────────
 
+#[cfg(feature = "pnm")]
 pub use pnm::PamInfo;
+#[cfg(feature = "pnm")]
 pub use pnm::pfm::{PfmByteOrder, PfmOptions, PfmScaleConvention};
 
 /// Encode a linear zenpixels float view with explicit PFM byte order and scale.
+#[cfg(feature = "pnm")]
 pub fn encode_pfm_view(
     pixels: zenpixels::PixelView<'_>,
     options: PfmOptions,
@@ -481,6 +555,7 @@ pub fn encode_pfm_view(
 }
 
 /// Decode PFM to a linear zenpixels raster with an explicit scale convention.
+#[cfg(feature = "pnm")]
 pub fn decode_pfm_raster(
     data: &[u8],
     convention: PfmScaleConvention,
@@ -503,10 +578,12 @@ pub fn decode_pfm_raster(
     .map_err(crate::decode::buffer_error)
 }
 
+#[cfg(feature = "pnm")]
 pub use pnm::variants::{PnmIntegerOptions, PnmTransfer, PnmVariant};
 
 /// Decode Netpbm with an explicit transfer interpretation for integer samples.
 /// PFM remains linear.
+#[cfg(feature = "pnm")]
 pub fn decode_pnm_raster(
     data: &[u8],
     transfer: PnmTransfer,
@@ -524,6 +601,7 @@ pub fn decode_pnm_raster(
 /// Decode exact integer P1 through P7 sample codes and return MAXVAL.
 /// Interleaved codes use generic channels without transfer or normalization.
 /// For PBM, one is black, matching the file representation.
+#[cfg(feature = "pnm")]
 pub fn decode_pnm_codes(
     data: &[u8],
     limits: Option<&Limits>,
@@ -542,6 +620,7 @@ pub fn decode_pnm_codes(
 /// P4, P5, P6 and P7 images may follow one another without separators. The
 /// function stops exactly after the declared raster, even when its last
 /// byte is whitespace. Call again with the returned suffix for the next image.
+#[cfg(feature = "pnm")]
 pub fn decode_pnm_next<'a>(
     data: &'a [u8],
     transfer: PnmTransfer,
@@ -593,6 +672,7 @@ pub fn decode_pnm_next<'a>(
 
 /// Append a binary P4, P5, P6 or P7 image to a Netpbm sequence.
 /// The destination stays intact on an encoding error.
+#[cfg(feature = "pnm")]
 pub fn append_pnm_frame(
     out: &mut alloc::vec::Vec<u8>,
     pixels: zenpixels::PixelView<'_>,
@@ -617,6 +697,7 @@ pub fn append_pnm_frame(
 }
 
 /// Encode normalized integer pixels using an explicit Netpbm file representation.
+#[cfg(feature = "pnm")]
 pub fn encode_pnm_variant_with_options(
     pixels: zenpixels::PixelView<'_>,
     variant: PnmVariant,
@@ -635,6 +716,7 @@ pub fn encode_pnm_variant_with_options(
 
 /// Read a PAM header, including tuple types with no predefined color semantics.
 /// The payload is not needed and no pixel storage is allocated.
+#[cfg(feature = "pnm")]
 pub fn inspect_pam(data: &[u8]) -> Result<PamInfo> {
     pnm::decode::parse_pam_info(data)
 }
@@ -644,6 +726,7 @@ pub fn inspect_pam(data: &[u8]) -> Result<PamInfo> {
 /// Generic channels store unnormalized codes in native byte order. For
 /// depths above 255, each output row is a one-channel view of
 /// `info.width() * info.depth()` codes in file order.
+#[cfg(feature = "pnm")]
 pub fn decode_pam_codes(
     data: &[u8],
     limits: Option<&Limits>,
@@ -657,6 +740,7 @@ pub fn decode_pam_codes(
 ///
 /// Empty input returns `None`. The cursor advances by the declared raster
 /// length and supports any tuple interpretation and depth.
+#[cfg(feature = "pnm")]
 pub fn decode_pam_next_codes(
     data: &mut &[u8],
     limits: Option<&Limits>,
@@ -672,6 +756,7 @@ pub fn decode_pam_next_codes(
 
 /// Write unnormalized PAM sample codes from a generic U8 or U16 pixel view.
 /// The supplied maximum determines the on-disk width. The tuple type may be empty.
+#[cfg(feature = "pnm")]
 pub fn encode_pam_codes(
     pixels: zenpixels::PixelView<'_>,
     maxval: u16,
@@ -685,6 +770,7 @@ pub fn encode_pam_codes(
 ///
 /// The image width is the number of codes in the view's row divided by
 /// `depth`. Each row must contain a whole number of tuples.
+#[cfg(feature = "pnm")]
 pub fn encode_pam_code_rows(
     codes: zenpixels::PixelView<'_>,
     depth: u32,
@@ -699,6 +785,7 @@ pub fn encode_pam_code_rows(
 ///
 /// Pass sRGB Gray8/Gray16 for PBM or PGM and sRGB RGB8/RGB16 for PPM.
 /// PBM requires every sample to be either black (zero) or full-scale white.
+#[cfg(feature = "pnm")]
 pub fn encode_pnm_variant(
     pixels: zenpixels::PixelView<'_>,
     variant: PnmVariant,
@@ -708,6 +795,7 @@ pub fn encode_pnm_variant(
 }
 
 /// Encode pixels as PPM (P6, binary RGB).
+#[cfg(feature = "pnm")]
 pub fn encode_ppm(
     pixels: &[u8],
     width: u32,
@@ -719,6 +807,7 @@ pub fn encode_ppm(
 }
 
 /// Encode pixels as PGM (P5, binary grayscale).
+#[cfg(feature = "pnm")]
 pub fn encode_pgm(
     pixels: &[u8],
     width: u32,
@@ -730,6 +819,7 @@ pub fn encode_pgm(
 }
 
 /// Encode pixels as PAM (P7, arbitrary channels).
+#[cfg(feature = "pnm")]
 pub fn encode_pam(
     pixels: &[u8],
     width: u32,
@@ -741,6 +831,7 @@ pub fn encode_pam(
 }
 
 /// Encode pixels as PFM (floating-point).
+#[cfg(feature = "pnm")]
 pub fn encode_pfm(
     pixels: &[u8],
     width: u32,
@@ -757,11 +848,13 @@ pub fn encode_pfm(
 ///
 /// Also auto-detected by [`decode()`] via the `"farbfeld"` magic bytes.
 /// Output layout is always [`PixelLayout::Rgba16`].
+#[cfg(feature = "farbfeld")]
 pub fn decode_farbfeld(data: &[u8], stop: impl Stop) -> Result<DecodeOutput<'_>> {
     farbfeld::decode(data, None, &stop)
 }
 
 /// Decode farbfeld with resource limits.
+#[cfg(feature = "farbfeld")]
 pub fn decode_farbfeld_with_limits<'a>(
     data: &'a [u8],
     limits: &'a Limits,
@@ -774,6 +867,7 @@ pub fn decode_farbfeld_with_limits<'a>(
 ///
 /// Accepts `Rgba16` (direct), `Rgba8` (expand via val*257),
 /// `Rgb8` (expand + alpha=65535), or `Gray8` (expand to RGBA).
+#[cfg(feature = "farbfeld")]
 pub fn encode_farbfeld(
     pixels: &[u8],
     width: u32,
@@ -1355,7 +1449,7 @@ pub fn encode_bmp_rgba(
 
 // ── Typed pixel API (rgb feature) ────────────────────────────────────
 
-/// Decode any PNM format to typed pixels.
+/// Auto-detect and decode a supported format to typed pixels.
 #[cfg(feature = "rgb")]
 pub fn decode_pixels<P: DecodePixel>(
     data: &[u8],
@@ -1368,7 +1462,7 @@ where
     decoded_to_pixels(decoded)
 }
 
-/// Decode any PNM format to typed pixels with resource limits.
+/// Auto-detect and decode a supported format to typed pixels with resource limits.
 #[cfg(feature = "rgb")]
 pub fn decode_pixels_with_limits<P: DecodePixel>(
     data: &[u8],
@@ -1430,6 +1524,7 @@ where
 
 /// Encode typed pixels as PPM (P6).
 #[cfg(feature = "rgb")]
+#[cfg(feature = "pnm")]
 pub fn encode_ppm_pixels<P: EncodePixel>(
     pixels: &[P],
     width: u32,
@@ -1444,6 +1539,7 @@ where
 
 /// Encode typed pixels as PGM (P5).
 #[cfg(feature = "rgb")]
+#[cfg(feature = "pnm")]
 pub fn encode_pgm_pixels<P: EncodePixel>(
     pixels: &[P],
     width: u32,
@@ -1458,6 +1554,7 @@ where
 
 /// Encode typed pixels as PAM (P7).
 #[cfg(feature = "rgb")]
+#[cfg(feature = "pnm")]
 pub fn encode_pam_pixels<P: EncodePixel>(
     pixels: &[P],
     width: u32,
@@ -1472,6 +1569,7 @@ where
 
 /// Encode typed pixels as PFM (floating-point).
 #[cfg(feature = "rgb")]
+#[cfg(feature = "pnm")]
 pub fn encode_pfm_pixels<P: EncodePixel>(
     pixels: &[P],
     width: u32,
@@ -1629,6 +1727,7 @@ where
 ///
 /// Handles arbitrary stride by copying row-by-row when needed.
 #[cfg(feature = "imgref")]
+#[cfg(feature = "pnm")]
 pub fn encode_ppm_img<P: EncodePixel>(
     img: imgref::ImgRef<'_, P>,
     stop: impl Stop,
@@ -1642,6 +1741,7 @@ where
 
 /// Encode an [`imgref::ImgRef`] as PGM (P5).
 #[cfg(feature = "imgref")]
+#[cfg(feature = "pnm")]
 pub fn encode_pgm_img<P: EncodePixel>(
     img: imgref::ImgRef<'_, P>,
     stop: impl Stop,
@@ -1655,6 +1755,7 @@ where
 
 /// Encode an [`imgref::ImgRef`] as PAM (P7).
 #[cfg(feature = "imgref")]
+#[cfg(feature = "pnm")]
 pub fn encode_pam_img<P: EncodePixel>(
     img: imgref::ImgRef<'_, P>,
     stop: impl Stop,
@@ -1668,6 +1769,7 @@ where
 
 /// Encode an [`imgref::ImgRef`] as PFM.
 #[cfg(feature = "imgref")]
+#[cfg(feature = "pnm")]
 pub fn encode_pfm_img<P: EncodePixel>(
     img: imgref::ImgRef<'_, P>,
     stop: impl Stop,
@@ -1706,7 +1808,7 @@ where
 }
 
 /// Collect image rows into contiguous bytes, handling arbitrary stride.
-#[cfg(feature = "imgref")]
+#[cfg(all(feature = "imgref", any(feature = "pnm", feature = "bmp")))]
 fn collect_img_bytes<P: EncodePixel>(img: imgref::ImgRef<'_, P>) -> (alloc::vec::Vec<u8>, u32, u32)
 where
     [P]: rgb::ComponentBytes<u8>,

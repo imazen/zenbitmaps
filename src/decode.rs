@@ -1,4 +1,12 @@
 use alloc::borrow::Cow;
+#[cfg(any(
+    feature = "pnm",
+    feature = "farbfeld",
+    feature = "bmp",
+    feature = "qoi",
+    feature = "tga",
+    feature = "hdr"
+))]
 use alloc::vec::Vec;
 use zenpixels::{BufferError, PixelBuf, PixelFormat, PixelView};
 
@@ -9,6 +17,7 @@ use whereat::at;
 
 use crate::pixel::PixelLayout;
 
+#[cfg(any(feature = "pnm", feature = "bmp", feature = "qoi", feature = "hdr"))]
 pub(crate) fn buffer_error(error: whereat::At<BufferError>) -> crate::At<crate::BitmapError> {
     let detail = alloc::format!("{error}");
     whereat::at!(match error.error() {
@@ -56,12 +65,28 @@ impl<'a> DecodeOutput<'a> {
         PixelBuf::from_bytes(self.pixels.into_owned(), self.width, self.height, format)
     }
 
+    #[cfg(any(
+        feature = "pnm",
+        feature = "bmp",
+        feature = "qoi",
+        feature = "tga",
+        feature = "hdr"
+    ))]
     pub(crate) fn with_pixel_format(mut self, format: PixelFormat) -> Self {
         self.format = Some(format);
         self
     }
 
-    #[cfg(feature = "zencodec")]
+    #[cfg(all(
+        feature = "zencodec",
+        any(
+            feature = "pnm",
+            feature = "farbfeld",
+            feature = "bmp",
+            feature = "qoi",
+            feature = "tga"
+        )
+    ))]
     pub(crate) fn into_pixel_bytes(self) -> Vec<u8> {
         self.pixels.into_owned()
     }
@@ -82,6 +107,7 @@ impl<'a> DecodeOutput<'a> {
         matches!(self.pixels, Cow::Borrowed(_))
     }
 
+    #[cfg(feature = "pnm")]
     pub(crate) fn borrowed(data: &'a [u8], width: u32, height: u32, layout: PixelLayout) -> Self {
         Self {
             pixels: Cow::Borrowed(data),
@@ -92,6 +118,14 @@ impl<'a> DecodeOutput<'a> {
         }
     }
 
+    #[cfg(any(
+        feature = "pnm",
+        feature = "farbfeld",
+        feature = "bmp",
+        feature = "qoi",
+        feature = "tga",
+        feature = "hdr"
+    ))]
     pub(crate) fn owned(data: Vec<u8>, width: u32, height: u32, layout: PixelLayout) -> Self {
         Self {
             pixels: Cow::Owned(data),

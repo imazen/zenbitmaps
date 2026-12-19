@@ -15,8 +15,8 @@ Pure-Rust decoder and encoder for lossless bitmap image formats: PNM (PBM, PGM, 
 
 | Format | Feature | Decode | Encode | Detection |
 |--------|---------|--------|--------|-----------|
-| **PNM** (PBM/PGM/PPM/PAM/PFM) | *(default)* | P1–P7, Pf/PF | P1–P7, Pf/PF | `P1`-`P7`/`Pf`/`PF` magic |
-| **Farbfeld** | *(default)* | ✓ | ✓ | `farbfeld` magic |
+| **PNM** (PBM/PGM/PPM/PAM/PFM) | `pnm` | P1–P7, Pf/PF | P1–P7, Pf/PF | `P1`-`P7`/`Pf`/`PF` magic |
+| **Farbfeld** | `farbfeld` | ✓ | ✓ | `farbfeld` magic |
 | **BMP** | `bmp` | Indexed, truecolor, bitfields, Windows RLE, OS/2 RLE24 and Huffman | Indexed, RGB/RGBA, packed bitfields, Windows and OS/2 compression | `BM` magic |
 | **ICO** | `ico` | PNG and classic bitmap entries | RGBA8 PNG, indexed, RGB24, RGBA8 and bitfield entries | ICO directory |
 | **QOI** | `qoi` | ✓ | ✓ | `qoif` magic |
@@ -34,9 +34,9 @@ exposes the same typed codec for applications that use Netpbm or PFM.
 
 ```toml
 [dependencies]
-zenbitmaps = "0.2"                                       # PNM + farbfeld (default)
+zenbitmaps = { version = "0.3", features = ["pnm"] }
 zenpixels = "0.6"
-# zenbitmaps = { version = "0.2", features = ["all"] }     # + BMP, QOI, TGA, HDR, SIMD, typed pixels
+# zenbitmaps = { version = "0.3", features = ["all"] }
 ```
 
 ```rust
@@ -151,7 +151,7 @@ match detect_format(&data) {
 See [format conformance coverage](https://github.com/imazen/zenbitmaps/blob/main/docs/format-coverage.md) for implementation
 and reference-test status by variant.
 
-**PNM family** (always available):
+**PNM family** (`pnm` feature):
 - P1 (PBM ASCII), P4 (PBM binary) — 1-bit black/white
 - P2 (PGM ASCII), P5 (PGM binary) — grayscale, 8-bit and 16-bit
 - P3 (PPM ASCII), P6 (PPM binary) — RGB, 8-bit and 16-bit
@@ -161,7 +161,7 @@ and reference-test status by variant.
 - Decode and encode: P1–P7 and Pf/PF
 - Magic: `P1`-`P7`/`Pf`/`PF`
 
-**Farbfeld** (always available):
+**Farbfeld** (`farbfeld` feature):
 - RGBA 16-bit per channel, big-endian
 - Magic: `farbfeld`
 
@@ -398,9 +398,14 @@ directly (`tracing::error!("{e}")`) records where it came from.
 
 ## Features
 
+Enable each codec you use. Format detection recognizes signatures regardless of
+which codecs are enabled. When upgrading from 0.2, add `pnm`, `farbfeld`, or
+both to keep using those codecs.
+
 | Feature | What it adds |
 |---------|-------------|
-| *(default)* | PNM (P1-P7/PFM) + farbfeld decode/encode |
+| `pnm` | Netpbm (P1–P7) and PFM decode/encode |
+| `farbfeld` | Farbfeld RGBA16 decode/encode |
 | `bmp` | BMP decode/encode (all bit depths, RLE, bitfields, palettes) |
 | `ico` | Windows icons and both compressed DIB codecs |
 | `dib-png` | GDI BI_PNG DIB decode and wrapping via zenpng |
@@ -413,7 +418,7 @@ directly (`tracing::error!("{e}")`) records where it came from.
 | `imgref` | 2D buffer API (`ImgVec`/`ImgRef`, `as_imgref()`, `decode_into()`) — implies `rgb` |
 | `zencodec` | zencodec trait integration: streaming decode/encode, sans-I/O incremental decode and streaming encode output (see below), probe, CICP (implies `rgb` + `imgref`) |
 | `std` | Enable `std` support (not required — `no_std` + `alloc` by default) |
-| `all` | Built-in BMP, QOI, TGA, HDR, SIMD and typed pixel APIs |
+| `all` | PNM, farbfeld, BMP, QOI, TGA, HDR, SIMD and typed pixel APIs |
 
 The `zencodec` feature uses zencodec 0.2 and zenpixels 0.6. Pass an
 empty preference list for native output. Whole-image, push, incremental,

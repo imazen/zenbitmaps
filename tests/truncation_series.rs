@@ -10,7 +10,14 @@
 //! Covers all six zenbitmaps formats: PNM and farbfeld are always compiled in
 //! when the `zencodec` feature is on; BMP/QOI/HDR/TGA are additionally gated
 //! on their own feature.
-
+#![cfg(any(
+    feature = "pnm",
+    feature = "farbfeld",
+    feature = "bmp",
+    feature = "qoi",
+    feature = "tga",
+    feature = "hdr"
+))]
 #![cfg(feature = "zencodec")]
 
 use zencodec::encode::{EncodeJob, Encoder, EncoderConfig};
@@ -36,6 +43,7 @@ where
         .into_vec()
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn pnm_truncation_series_categorizes_as_incomplete_input() {
     let valid = valid_bytes(zenbitmaps::PnmEncoderConfig::new());
@@ -46,6 +54,7 @@ fn pnm_truncation_series_categorizes_as_incomplete_input() {
         );
 }
 
+#[cfg(feature = "farbfeld")]
 #[test]
 fn farbfeld_truncation_series_categorizes_as_incomplete_input() {
     let valid = valid_bytes(zenbitmaps::FarbfeldEncoderConfig::new());

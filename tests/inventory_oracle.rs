@@ -15,9 +15,15 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use zenbitmaps::{BmpDecoderConfig, FarbfeldDecoderConfig, PnmDecoderConfig};
+use zenbitmaps::BmpDecoderConfig;
+#[cfg(all(feature = "pnm", feature = "farbfeld"))]
+use zenbitmaps::FarbfeldDecoderConfig;
+#[cfg(feature = "pnm")]
+use zenbitmaps::PnmDecoderConfig;
 use zencodec::decode::{DecodeJob, DecoderConfig};
-use zencodec::inventory::{Disposition, Inventory, PartKind, PartTag};
+#[cfg(all(feature = "pnm", feature = "farbfeld"))]
+use zencodec::inventory::Disposition;
+use zencodec::inventory::{Inventory, PartKind, PartTag};
 
 fn tool(var: &str) -> String {
     std::env::var(var)
@@ -64,6 +70,7 @@ fn exiftool_v3(path: &Path) -> String {
 }
 
 /// `N` from the first line like `PPM header (13 bytes):`.
+#[cfg(feature = "pnm")]
 fn pnm_header_len(report: &str) -> Option<u64> {
     report.lines().find_map(|l| {
         let (_, rest) = l.split_once(" header (")?;
@@ -71,6 +78,7 @@ fn pnm_header_len(report: &str) -> Option<u64> {
     })
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 #[ignore = "needs exiftool and ImageMagick: run `just inventory-oracle`"]
 fn exiftool_agrees_on_pnm_header_lengths() {
@@ -261,6 +269,7 @@ fn bmp_embedded_color_matches_independent_profile_and_sample_readback() {
 }
 
 /// Decodes `data` with ImageMagick to raw 16-bit RGBA bytes.
+#[cfg(all(feature = "pnm", feature = "farbfeld"))]
 fn magick_pixels(data: &[u8], ext: &str, scratch: &Path, tag: &str) -> Option<Vec<u8>> {
     let src = scratch.join(format!("{tag}.{ext}"));
     std::fs::write(&src, data).unwrap();
@@ -272,6 +281,7 @@ fn magick_pixels(data: &[u8], ext: &str, scratch: &Path, tag: &str) -> Option<Ve
     out.status.success().then_some(out.stdout)
 }
 
+#[cfg(all(feature = "pnm", feature = "farbfeld"))]
 fn scratch_dir(name: &str) -> PathBuf {
     let d = PathBuf::from(std::env::var("HOME").unwrap())
         .join("tmp")
@@ -280,6 +290,7 @@ fn scratch_dir(name: &str) -> PathBuf {
     d
 }
 
+#[cfg(all(feature = "pnm", feature = "farbfeld"))]
 fn pixel_end(inv: &Inventory) -> Option<u64> {
     inv.parts()
         .iter()
@@ -289,6 +300,7 @@ fn pixel_end(inv: &Inventory) -> Option<u64> {
 }
 
 /// Files the extent check skips, by reason, as `"<reason>: <file name>"`.
+#[cfg(all(feature = "pnm", feature = "farbfeld"))]
 const MAGICK_SKIPPED: &[&str] = &[
     "imagemagick-rejects: pal2.bmp",
     "imagemagick-rejects: pal2color.bmp",
@@ -297,6 +309,7 @@ const MAGICK_SKIPPED: &[&str] = &[
     "no-image-data: grayscale_alpha_4x4.pam",
 ];
 
+#[cfg(all(feature = "pnm", feature = "farbfeld"))]
 fn magick_extent_check(
     sub: &[&str],
     ext: &str,
@@ -339,6 +352,7 @@ fn magick_extent_check(
     agreed
 }
 
+#[cfg(all(feature = "pnm", feature = "farbfeld"))]
 #[test]
 #[ignore = "needs exiftool and ImageMagick: run `just inventory-oracle`"]
 fn imagemagick_decodes_the_pixel_extent_alone() {

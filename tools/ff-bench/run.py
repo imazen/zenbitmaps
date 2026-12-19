@@ -233,7 +233,13 @@ def main():
     harness = scratch / "harness"
     (harness / "src" / "bin").mkdir(parents=True)
     (harness / "benches").mkdir()
-    shutil.copyfile(TOOL / "Cargo.toml.in", harness / "Cargo.toml")
+    manifest = (TOOL / "Cargo.toml.in").read_text()
+    for side in ("old", "new"):
+        source = tomllib.loads((scratch / side / "Cargo.toml").read_text())
+        if "farbfeld" in source.get("features", {}):
+            path = f'path = "../{side}"'
+            manifest = manifest.replace(path, path + ', features = ["farbfeld"]')
+    (harness / "Cargo.toml").write_text(manifest)
     shutil.copyfile(TOOL / "harness" / "lib.rs", harness / "src" / "common.rs")
     shutil.copyfile(TOOL / "harness" / "verify.rs", harness / "src" / "bin" / "verify.rs")
     shutil.copyfile(TOOL / "harness" / "ff.rs", harness / "benches" / "ff.rs")

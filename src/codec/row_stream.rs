@@ -12,8 +12,11 @@ use zencodec::encode::OutputBuffer;
 use enough::Stop;
 use whereat::At;
 use zencodec::CodecError;
-use zenpixels::{ChannelOrder, PixelFormat, PixelView, SampleType};
+#[cfg(feature = "pnm")]
+use zenpixels::{ChannelOrder, SampleType};
+use zenpixels::{PixelFormat, PixelView};
 
+#[cfg(any(feature = "pnm", feature = "farbfeld"))]
 use crate::PixelLayout;
 use crate::error::BitmapError;
 use crate::limits::Limits;
@@ -21,8 +24,11 @@ use crate::limits::Limits;
 /// Which file is being written.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum RowFile {
+    #[cfg(feature = "pnm")]
     Pnm(crate::pnm::PnmFormat, PixelLayout),
+    #[cfg(feature = "pnm")]
     PnmVariant(crate::pnm::variants::VariantWriter),
+    #[cfg(feature = "farbfeld")]
     Farbfeld(PixelLayout),
     #[cfg(feature = "hdr")]
     Hdr(crate::hdr::encode::HdrSamples),
@@ -34,13 +40,16 @@ impl RowFile {
         width: u32,
         height: u32,
         #[cfg(feature = "hdr")] format: &PixelFormat,
-        stop: &dyn Stop,
+        #[cfg_attr(not(feature = "pnm"), allow(unused_variables))] stop: &dyn Stop,
     ) -> crate::Result<Vec<u8>> {
         match self {
+            #[cfg(feature = "pnm")]
             Self::Pnm(fmt, layout) => {
                 crate::pnm::encode::encode_parts(&[], width, height, 0, layout, fmt, stop)
             }
+            #[cfg(feature = "pnm")]
             Self::PnmVariant(writer) => Ok(writer.header(width, height)),
+            #[cfg(feature = "farbfeld")]
             Self::Farbfeld(_) => {
                 if width == 0 {
                     return Err(whereat::at!(BitmapError::InvalidData(
@@ -76,10 +85,13 @@ impl RowFile {
         stop: &dyn Stop,
     ) -> crate::Result<()> {
         match self {
+            #[cfg(feature = "pnm")]
             Self::Pnm(fmt, layout) => {
                 crate::pnm::encode::append_rows(pixels, width, rows, layout, fmt, out, stop)
             }
+            #[cfg(feature = "pnm")]
             Self::PnmVariant(writer) => writer.append_rows(pixels, width, rows, out, stop),
+            #[cfg(feature = "farbfeld")]
             Self::Farbfeld(layout) => {
                 crate::farbfeld::append_rows(pixels, width, rows, layout, out, stop)
             }
@@ -145,6 +157,7 @@ impl RowStream {
                 crate::hdr::encode::EncodeScratch::new(width as usize, height as usize, samples)
                     .map_err(CodecError::of)?
             }
+            #[cfg(any(feature = "pnm", feature = "farbfeld"))]
             _ => crate::hdr::encode::EncodeScratch::default(),
         };
         Ok(Self {
@@ -256,6 +269,7 @@ impl RowStream {
 /// load-bearing narrowing a streaming encoder cannot know about in advance.
 /// `None` for PFM (stored bottom-up, so it cannot stream) and unsupported
 /// descriptors.
+#[cfg(feature = "pnm")]
 pub(crate) fn pnm_file(desc: &PixelFormat) -> Option<RowFile> {
     use crate::pnm::PnmFormat;
     Some(match (desc.layout().sample(), desc.layout().order()) {

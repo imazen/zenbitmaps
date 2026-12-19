@@ -2,6 +2,14 @@
 //! honor the borrowed per-step pulse. Every stop point surfaces as a typed
 //! `ErrorCategory::Stopped` (or `StepError::Cancelled`) carrying the original
 //! reason. The pulse here is a full `Pulse`, not the `StopOnly` adapter.
+#![cfg(any(
+    feature = "pnm",
+    feature = "farbfeld",
+    feature = "bmp",
+    feature = "qoi",
+    feature = "tga",
+    feature = "hdr"
+))]
 #![cfg(feature = "zencodec")]
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -158,6 +166,13 @@ where
     assert_timed_out(&error, &format!("{what} StopOnly adapter"));
 }
 
+#[cfg(any(
+    feature = "pnm",
+    feature = "farbfeld",
+    feature = "bmp",
+    feature = "qoi",
+    feature = "tga"
+))]
 fn rgb8(width: u32, height: u32) -> Vec<u8> {
     (0..height)
         .flat_map(|y| (0..width).flat_map(move |x| [x as u8, y as u8, (x ^ y) as u8]))
@@ -170,14 +185,30 @@ fn every_format_polls_the_retained_and_borrowed_pulse() {
     // Two 256 KiB strips plus a short one, so incremental decoding polls
     // between strips.
     let (w, h) = (512u32, 384u32);
+    #[cfg(any(
+        feature = "pnm",
+        feature = "farbfeld",
+        feature = "bmp",
+        feature = "qoi",
+        feature = "tga"
+    ))]
     let bytes = rgb8(w, h);
+    #[cfg(any(
+        feature = "pnm",
+        feature = "farbfeld",
+        feature = "bmp",
+        feature = "qoi",
+        feature = "tga"
+    ))]
     let pixels = || PixelView::new(&bytes, w, h, w as usize * 3, &formats::RGB8_SRGB).unwrap();
+    #[cfg(feature = "pnm")]
     check_format(
         "pnm",
         PnmEncoderConfig::new(),
         PnmDecoderConfig::new(),
         pixels(),
     );
+    #[cfg(feature = "farbfeld")]
     check_format(
         "farbfeld",
         FarbfeldEncoderConfig::new(),
@@ -219,6 +250,7 @@ fn every_format_polls_the_retained_and_borrowed_pulse() {
     }
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn negotiated_decode_polls_within_a_wide_row() {
     let data = zenbitmaps::encode_ppm(

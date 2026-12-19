@@ -318,7 +318,7 @@ checksum = "d107c80dd656e1a2c254dfb1d57ece73b7f515b8a8684c270c23cab68f4a440d"
 
 [[package]]
 name = "zenbitmaps"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "bytemuck",
  "ccitt",

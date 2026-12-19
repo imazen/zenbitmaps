@@ -1,7 +1,18 @@
+#![cfg(any(
+    feature = "pnm",
+    feature = "farbfeld",
+    feature = "bmp",
+    feature = "qoi",
+    feature = "tga",
+    feature = "hdr"
+))]
 #![cfg(feature = "zencodec")]
 
 use enough::Unstoppable;
-use zenbitmaps::{FarbfeldEncoderConfig, PnmEncoderConfig};
+#[cfg(feature = "farbfeld")]
+use zenbitmaps::FarbfeldEncoderConfig;
+#[cfg(feature = "pnm")]
+use zenbitmaps::PnmEncoderConfig;
 use zencodec::encode::{
     ConflictPolicy, CustomCodecParams, CustomParamsError, DecodeComplexity, DecodeComplexitySet,
     DynEncoderConfig, Effort, EffortError, EncodeDeclaration, EncodeJob, EncodeParams,
@@ -275,8 +286,22 @@ where
     expected.into_vec()
 }
 
+#[cfg(any(
+    feature = "pnm",
+    feature = "farbfeld",
+    feature = "bmp",
+    feature = "qoi",
+    feature = "tga"
+))]
 const RGB: [u8; 6] = [12, 34, 56, 78, 90, 123];
 
+#[cfg(any(
+    feature = "pnm",
+    feature = "farbfeld",
+    feature = "bmp",
+    feature = "qoi",
+    feature = "tga"
+))]
 fn verify_rgb<C>(config: C, magic: &[u8])
 where
     C: EncoderConfig + 'static,
@@ -300,11 +325,13 @@ where
     assert_eq!(decoded.pixels(), expected);
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn pnm_operating_points() {
     verify_rgb(PnmEncoderConfig::new(), b"P6\n");
 }
 
+#[cfg(feature = "farbfeld")]
 #[test]
 fn farbfeld_operating_points() {
     verify_rgb(FarbfeldEncoderConfig::new(), b"farbfeld");
@@ -358,7 +385,9 @@ fn hdr_operating_points() {
 #[test]
 fn bitmap_format_fingerprints_are_distinct() {
     let configs: &[&dyn DynEncoderConfig] = &[
+        #[cfg(feature = "pnm")]
         &PnmEncoderConfig::new(),
+        #[cfg(feature = "farbfeld")]
         &FarbfeldEncoderConfig::new(),
         #[cfg(feature = "bmp")]
         &zenbitmaps::BmpEncoderConfig::new(),

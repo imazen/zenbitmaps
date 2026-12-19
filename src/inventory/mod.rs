@@ -10,6 +10,7 @@
 //! decoding. The pinned tests and the corpus tests in `tests/inventory.rs`
 //! keep the two in step.
 
+#[cfg(any(feature = "pnm", feature = "bmp", feature = "tga", feature = "hdr"))]
 use alloc::borrow::Cow;
 use alloc::string::String;
 #[cfg(any(feature = "bmp", feature = "tga"))]
@@ -21,7 +22,9 @@ use zencodec::inventory::{
     Disposition, Inventory, InventoryError, Part, PartId, PartKind, PartTag,
 };
 
+#[cfg(feature = "farbfeld")]
 pub(crate) mod farbfeld;
+#[cfg(feature = "pnm")]
 pub(crate) mod pnm;
 
 #[cfg(feature = "bmp")]
@@ -56,6 +59,7 @@ impl<'a> WalkControl<'a> {
         }
         true
     }
+    #[cfg(any(feature = "pnm", feature = "hdr"))]
     pub(crate) fn find_byte(&self, bytes: &[u8], needle: u8) -> Option<usize> {
         for (i, chunk) in bytes.chunks(4096).enumerate() {
             if !self.check() {
@@ -75,10 +79,12 @@ impl<'a> WalkControl<'a> {
 pub(crate) type Res<T> = Result<T, InventoryError>;
 
 /// Longest label copied from a file.
+#[cfg(any(feature = "pnm", feature = "bmp", feature = "tga", feature = "hdr"))]
 const LABEL_MAX: usize = 64;
 
 /// A label from file bytes: at most [`LABEL_MAX`] bytes, lossy UTF-8, with
 /// trailing NULs and ASCII whitespace trimmed.
+#[cfg(any(feature = "pnm", feature = "bmp", feature = "tga", feature = "hdr"))]
 pub(crate) fn label(bytes: &[u8]) -> Cow<'static, str> {
     let bytes = &bytes[..bytes.len().min(LABEL_MAX)];
     let mut end = bytes.len();
@@ -111,6 +117,7 @@ pub(crate) fn u32_le(d: &[u8], at: u64) -> Option<u32> {
     ))
 }
 
+#[cfg(any(feature = "farbfeld", feature = "qoi"))]
 pub(crate) fn u32_be(d: &[u8], at: u64) -> Option<u32> {
     let at = usize::try_from(at).ok()?;
     Some(u32::from_be_bytes(
@@ -189,6 +196,13 @@ pub(crate) fn malformed_rest(
 }
 
 /// Record the bytes after the logical end as a `Trailer` part.
+#[cfg(any(
+    feature = "pnm",
+    feature = "farbfeld",
+    feature = "bmp",
+    feature = "qoi",
+    feature = "hdr"
+))]
 pub(crate) fn trailer(inv: &mut Inventory, from: u64, detail: Option<String>) -> Res<()> {
     let len = inv.input_len();
     if from < len {

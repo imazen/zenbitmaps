@@ -1,8 +1,10 @@
+#![cfg(any(feature = "pnm", feature = "bmp"))]
 #![cfg(feature = "imgref")]
 
 use enough::Unstoppable;
 use zenbitmaps::*;
 
+#[cfg(feature = "pnm")]
 #[test]
 fn ppm_pixels_roundtrip() {
     let pixels = vec![
@@ -17,6 +19,7 @@ fn ppm_pixels_roundtrip() {
     assert_eq!(decoded, pixels);
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn pam_rgba_pixels_roundtrip() {
     let pixels = vec![RGBA8::new(255, 0, 0, 255), RGBA8::new(0, 255, 0, 128)];
@@ -26,6 +29,7 @@ fn pam_rgba_pixels_roundtrip() {
     assert_eq!(decoded, pixels);
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn imgvec_roundtrip() {
     let img = imgref::ImgVec::new(
@@ -45,6 +49,7 @@ fn imgvec_roundtrip() {
     assert_eq!(decoded.buf(), img.buf());
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn decode_into_matching_dims() {
     let pixels = vec![RGB8::new(255, 0, 0); 6];
@@ -55,6 +60,7 @@ fn decode_into_matching_dims() {
     assert_eq!(output.buf(), &pixels);
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn decode_into_dimension_mismatch() {
     let pixels = vec![RGB8::new(255, 0, 0); 4];
@@ -64,6 +70,7 @@ fn decode_into_dimension_mismatch() {
     assert!(decode_into(&encoded, output.as_mut(), Unstoppable).is_err());
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn decode_into_layout_mismatch() {
     let pixels = vec![RGB8::new(255, 0, 0); 4];
@@ -73,6 +80,7 @@ fn decode_into_layout_mismatch() {
     assert!(decode_into(&encoded, output.as_mut(), Unstoppable).is_err());
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn strided_imgref_encode() {
     // Create a 4x3 image and take a 2x2 sub_image (which will have stride=4)
@@ -107,6 +115,7 @@ fn strided_imgref_encode() {
     );
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn strided_decode_into() {
     let pixels = vec![
@@ -136,6 +145,7 @@ fn strided_decode_into() {
     assert_eq!(buf[6], RGB8::new(0, 0, 0)); // padding
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn decode_output_as_pixels() {
     let pixels = vec![RGB8::new(100, 200, 50); 4];
@@ -146,6 +156,7 @@ fn decode_output_as_pixels() {
     assert_eq!(typed[0], RGB8::new(100, 200, 50));
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn decode_output_to_imgvec() {
     let pixels = vec![RGB8::new(1, 2, 3), RGB8::new(4, 5, 6)];
@@ -157,6 +168,7 @@ fn decode_output_to_imgvec() {
     assert_eq!(img.buf(), &pixels);
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn as_imgref_zero_copy_pnm() {
     let pixels = vec![RGB8::new(10, 20, 30), RGB8::new(40, 50, 60)];
@@ -185,6 +197,7 @@ fn as_imgref_owned_bmp() {
     assert_eq!(imgref.buf()[1], RGB8::new(0, 255, 0));
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn as_imgref_layout_mismatch() {
     let pixels = vec![RGB8::new(1, 2, 3)];
