@@ -40,7 +40,7 @@ pub(crate) fn decode_with_alloc_pref<'a>(
     alloc_pref: AllocPref,
     stop: &dyn Stop,
 ) -> crate::Result<DecodeOutput<'a>> {
-    Ok(decode_with_header_and_alloc_pref(data, limits, alloc_pref, stop)?.0)
+    Ok(decode_with_header_and_alloc_pref(data, limits, alloc_pref, false, stop)?.0)
 }
 
 /// Decode QOI data along with its parsed header metadata.
@@ -48,6 +48,7 @@ pub(crate) fn decode_with_header_and_alloc_pref<'a>(
     data: &'a [u8],
     limits: Option<&Limits>,
     alloc_pref: AllocPref,
+    strict: bool,
     stop: &dyn Stop,
 ) -> crate::Result<(DecodeOutput<'a>, decode::QoiHeaderInfo)> {
     let hdr = decode::parse_header(data)?;
@@ -65,7 +66,7 @@ pub(crate) fn decode_with_header_and_alloc_pref<'a>(
     limits::check_output_size(out_bytes, limits)?;
     stop.check()
         .map_err(|r| whereat::at!(BitmapError::from(r)))?;
-    let pixels = decode::decode_pixels(data, width, height, has_alpha, alloc_pref, stop)?;
+    let pixels = decode::decode_pixels(data, width, height, has_alpha, alloc_pref, strict, stop)?;
     let layout = if has_alpha {
         PixelLayout::Rgba8
     } else {

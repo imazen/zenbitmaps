@@ -1,6 +1,5 @@
 //! QOI walker: 14-byte header, a stream of ops that fills `width*height`
-//! pixels, then the 8-byte end marker. The decoder stops after the last
-//! pixel and never reads the end marker (`QoiDecodeState::decode_into`).
+//! pixels, then the 8-byte end marker. Only strict decoding validates the marker.
 
 use alloc::format;
 
@@ -9,9 +8,9 @@ use zencodec::inventory::{Disposition, Inventory, MetadataKind, Part, PartKind, 
 
 use super::{Res, malformed_rest, trailer, u32_be};
 
-const END_MARKER: [u8; 8] = [0, 0, 0, 0, 0, 0, 0, 1];
+use crate::qoi::decode::END_MARKER;
 
-pub(crate) fn walk(data: &[u8], control: &super::WalkControl<'_>) -> Res<Inventory> {
+pub(crate) fn walk(data: &[u8], control: &super::WalkControl<'_>, strict: bool) -> Res<Inventory> {
     let len = data.len() as u64;
     let mut inv = Inventory::new(ImageFormat::Qoi, len);
     if data.is_empty() {
@@ -67,6 +66,7 @@ pub(crate) fn walk(data: &[u8], control: &super::WalkControl<'_>) -> Res<Invento
     let mut pos: u64 = 14;
     let mut remaining: u128 = w * h;
     let mut truncated = false;
+    let mut overlong_run = false;
     let mut ignored_alpha = false;
     while remaining > 0 {
         if !control.check() {
@@ -91,6 +91,7 @@ pub(crate) fn walk(data: &[u8], control: &super::WalkControl<'_>) -> Res<Invento
             break;
         }
         pos += size;
+        overlong_run |= pixels > remaining;
         remaining = remaining.saturating_sub(pixels);
     }
     if pos > 14 {
@@ -104,6 +105,17 @@ pub(crate) fn walk(data: &[u8], control: &super::WalkControl<'_>) -> Res<Invento
             p.set_disposition(Disposition::Malformed);
             p = p.with_detail(
                 "truncated: the op stream ends before all pixels are filled; the decoder rejects the file",
+            );
+        } else if strict && overlong_run {
+            p.set_disposition(Disposition::Malformed);
+            p = p.with_detail("run exceeds the declared pixel count");
+        } else if strict
+            && data
+                .get(pos as usize..)
+                .is_none_or(|tail| !tail.starts_with(&END_MARKER))
+        {
+            p = p.with_detail(
+                "strict decoding requires a complete QOI end marker after these pixels",
             );
         } else if ignored_alpha {
             p = p.with_detail(
@@ -130,13 +142,31 @@ pub(crate) fn walk(data: &[u8], control: &super::WalkControl<'_>) -> Res<Invento
                 PartKind::Block,
                 PartTag::Name("end-marker".into()),
                 pos..pos + 8,
-                Disposition::Skipped,
+                if strict {
+                    Disposition::Structure
+                } else {
+                    Disposition::Skipped
+                },
             )
-            .with_detail("the decoder stops after the last pixel and never reads the end marker"),
+            .with_detail(if strict {
+                "end marker checked by strict decode"
+            } else {
+                "the decoder stops after the last pixel and never reads the end marker"
+            }),
         )?;
         end = pos + 8;
     }
-    trailer(&mut inv, end, None)?;
+    if strict {
+        malformed_rest(
+            &mut inv,
+            None,
+            end,
+            len,
+            "invalid end marker or trailing bytes",
+        )?;
+    } else {
+        trailer(&mut inv, end, None)?;
+    }
     inv.fill_gaps(None, Disposition::Trailing)?;
     Ok(inv)
 }

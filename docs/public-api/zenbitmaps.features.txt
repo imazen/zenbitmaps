@@ -12,7 +12,7 @@
 #   pub modules                                 2
 #   pub types (struct/enum/trait/alias)        53
 #   pub consts/statics                          1
-#   free functions                             46
+#   free functions                             48
 #   inherent methods                           23
 #   struct fields                               7
 #   enum variants                               8
@@ -22,11 +22,11 @@
 #   auto-trait exceptions                      30
 #
 # per-module pub lines:
-#   (root)                          129
+#   (root)                          131
 #   dib                               6
 #   ico                               6
 
-## items (141 lines)
+## items (143 lines)
 
 pub mod dib
 #[non_exhaustive] pub enum dib::Compression
@@ -143,6 +143,7 @@ pub fn decode_into<P: DecodePixel>(&[u8], imgref::ImgRefMut<'_, P>, impl enough:
 pub fn decode_pixels<P: DecodePixel>(&[u8], impl enough::Stop) -> Result<(alloc::vec::Vec<P>, u32, u32)> where [u8]: rgb::legacy::internal::convert::AsPixels<P>
 pub fn decode_pixels_with_limits<P: DecodePixel>(&[u8], &Limits, impl enough::Stop) -> Result<(alloc::vec::Vec<P>, u32, u32)> where [u8]: rgb::legacy::internal::convert::AsPixels<P>
 pub fn decode_qoi(&[u8], impl enough::Stop) -> Result<DecodeOutput<'_>>
+pub fn decode_qoi_strict<'a>(&'a [u8], core::option::Option<&Limits>, impl enough::Stop) -> Result<DecodeOutput<'a>>
 pub fn decode_qoi_with_limits<'a>(&'a [u8], &'a Limits, impl enough::Stop) -> Result<DecodeOutput<'a>>
 pub fn decode_tga(&[u8], impl enough::Stop) -> Result<DecodeOutput<'_>>
 pub fn decode_tga_with_limits<'a>(&'a [u8], &'a Limits, impl enough::Stop) -> Result<DecodeOutput<'a>>
@@ -162,6 +163,7 @@ pub fn encode_pgm_pixels<P: EncodePixel>(&[P], u32, u32, impl enough::Stop) -> R
 pub fn encode_ppm_img<P: EncodePixel>(imgref::ImgRef<'_, P>, impl enough::Stop) -> Result<alloc::vec::Vec<u8>> where [P]: rgb::legacy::internal::pixel::ComponentBytes<u8>
 pub fn encode_ppm_pixels<P: EncodePixel>(&[P], u32, u32, impl enough::Stop) -> Result<alloc::vec::Vec<u8>> where [P]: rgb::legacy::internal::pixel::ComponentBytes<u8>
 pub fn encode_qoi(&[u8], u32, u32, PixelLayout, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
+pub fn encode_qoi_view(zenpixels::pixel::view::PixelView<'_>, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
 pub fn encode_tga(&[u8], u32, u32, PixelLayout, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
 pub fn encode_tga_view(zenpixels::pixel::view::PixelView<'_>, TgaCompression, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
 pub fn probe_bmp(&[u8]) -> Result<BmpMetadata>

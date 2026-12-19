@@ -659,3 +659,92 @@ fn qoi_roundtrips_linear_transfer_through_every_encode_path() {
         assert_eq!(decoded.pixels(), expected);
     }
 }
+
+#[test]
+fn strict_qoi_validates_pixel_count_and_marker_in_all_decode_paths() {
+    use std::borrow::Cow;
+    use zencodec::decode::{Decode, DecodeJob, DecodePolicy, DecoderConfig, StreamingDecode};
+    use zencodec_io::{CollectSink, drive_from_slice};
+
+    let valid = b"qoif\0\0\0\x01\0\0\0\x01\x03\0\xfe\x12\x34\x56\0\0\0\0\0\0\0\x01";
+    let mut wrong_marker = valid.to_vec();
+    *wrong_marker.last_mut().unwrap() = 2;
+    let mut trailer = valid.to_vec();
+    trailer.push(0);
+    let overlong = b"qoif\0\0\0\x01\0\0\0\x01\x03\0\xc1\0\0\0\0\0\0\0\x01";
+    for (data, accept) in [
+        (&valid[..], true),
+        (&valid[..valid.len() - 1], false),
+        (&wrong_marker, false),
+        (&trailer, false),
+        (&overlong[..], false),
+    ] {
+        let job = || {
+            zenbitmaps::QoiDecoderConfig::new()
+                .job()
+                .try_with_policy(DecodePolicy::none().with_strict(true))
+                .unwrap()
+        };
+        assert_eq!(
+            zenbitmaps::decode_qoi_strict(data, None, enough::Unstoppable).is_ok(),
+            accept
+        );
+        assert_eq!(
+            job()
+                .decoder(Cow::Borrowed(data), &[])
+                .unwrap()
+                .decode()
+                .is_ok(),
+            accept
+        );
+        assert_eq!(
+            job()
+                .streaming_decoder(Cow::Borrowed(data), &[])
+                .unwrap()
+                .next_batch()
+                .is_ok(),
+            accept
+        );
+        let mut increment = job().dyn_incremental_decoder(&[]).unwrap();
+        assert_eq!(
+            drive_from_slice(&mut *increment, data, &mut CollectSink::new(), None, 2).is_ok(),
+            accept
+        );
+    }
+}
+
+#[test]
+fn strict_qoi_keeps_all_opcodes_and_both_transfer_flags() {
+    use zenpixels::{PixelView, Transfer, formats};
+
+    // RGBA, RGB, DIFF, LUMA, RUN (spans rows), INDEX, RGBA.
+    let stream = [
+        0xff, 17, 33, 65, 123, 0xfe, 30, 60, 90, 0x5e, 0xa4, 0x7a, 0xc2, 40, 0xff, 1, 2, 3, 0,
+    ];
+    let expected = [
+        [17, 33, 65, 123],
+        [30, 60, 90, 123],
+        [29, 61, 90, 123],
+        [32, 65, 96, 123],
+        [32, 65, 96, 123],
+        [32, 65, 96, 123],
+        [32, 65, 96, 123],
+        [17, 33, 65, 123],
+        [1, 2, 3, 0],
+    ];
+    for (flag, transfer) in [(0, Transfer::Srgb), (1, Transfer::Linear)] {
+        let format = formats::RGBA8_SRGB.clone().with_transfer(transfer).unwrap();
+        let view = PixelView::from_bytes(expected.as_flattened(), 3, 3, &format).unwrap();
+        let encoded = zenbitmaps::encode_qoi_view(view, enough::Unstoppable).unwrap();
+        assert_eq!(encoded[13], flag);
+        let mut manual = b"qoif\0\0\0\x03\0\0\0\x03\x04\0".to_vec();
+        manual[13] = flag;
+        manual.extend_from_slice(&stream);
+        manual.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 1]);
+        for data in [&encoded, &manual] {
+            let decoded = zenbitmaps::decode_qoi_strict(data, None, enough::Unstoppable).unwrap();
+            assert_eq!(decoded.pixel_format(), format);
+            assert_eq!(decoded.pixels(), expected.as_flattened());
+        }
+    }
+}

@@ -98,8 +98,10 @@ on decode and typed zencodec encode. The byte encoder emits sRGB. Existing
 tests compare exact one-shot and row-encoded bytes and independent RGBA
 samples.
 
-- [ ] Verify all valid chunk and transfer combinations with a reference
-  implementation. Audit end-marker and length validation across entry points.
+- [x] Support both transfer flags in the standalone zenpixels writer. Verify
+  all six opcodes and both transfer flags against the upstream reference.
+- [x] Validate the exact pixel count and end marker in opt-in strict decode,
+  including streaming and incremental delivery.
 
 Reference: [QOI specification](https://qoiformat.org/qoi-specification.pdf).
 
