@@ -1,5 +1,5 @@
 # zenbitmaps public API — additions from non-default features
-# features: all,bmp,hdr,imgref,inventory,qoi,rgb,simd,std,tga,zencodec
+# features: all,bmp,dib-jpeg,dib-png,hdr,ico,imgref,inventory,qoi,rgb,simd,std,tga,zencodec
 # (regenerated on every `cargo test` by zenutils-apidoc; ZEN_API_DOC=check verifies, =off skips).
 # Encodings: crate-name prefix stripped; auto traits collapse to a
 # count + exceptions; trait impls collapse to one roster line per
@@ -9,25 +9,48 @@
 
 ## summary
 #
-#   pub types (struct/enum/trait/alias)        50
-#   free functions                             40
-#   inherent methods                           19
+#   pub modules                                 2
+#   pub types (struct/enum/trait/alias)        53
+#   pub consts/statics                          1
+#   free functions                             46
+#   inherent methods                           23
 #   struct fields                               7
-#   enum variants                               4
-#   trait roster entries (type × trait)        99
-#   auto-trait-complete types                  14
+#   enum variants                               8
+#   re-exports                                  1
+#   trait roster entries (type × trait)       111
+#   auto-trait-complete types                  17
 #   auto-trait exceptions                      30
 #
 # per-module pub lines:
-#   (root)                          120
+#   (root)                          129
+#   dib                               6
+#   ico                               6
 
-## items (120 lines)
+## items (141 lines)
 
+pub mod dib
+#[non_exhaustive] pub enum dib::Compression
+pub dib::Compression::Jpeg
+pub dib::Compression::Png
+pub fn dib::compressed_dib_header(dib::Compression, &[u8], core::option::Option<&Limits>, impl enough::Stop) -> Result<[u8; 40]>
+pub fn dib::decode_dib(&[u8], &[u8], core::option::Option<&Limits>, impl enough::Stop) -> Result<zenpixels::pixel::buf::PixelBuf>
+pub fn dib::wrap_bmp(dib::Compression, &[u8], core::option::Option<&Limits>, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
+pub mod ico
+pub use ico::SharedPulse
+pub struct ico::Ico<'a>
+pub fn ico::Ico<'a>::decode(&self, u16, core::option::Option<&Limits>, impl enough::Stop) -> Result<zenpixels::pixel::buf::PixelBuf>
+pub fn ico::Ico<'a>::dimensions(&self, u16) -> Result<(u32, u32)>
+pub const fn ico::Ico<'a>::entry_count(&self) -> u16
+pub fn ico::Ico<'a>::parse(&'a [u8]) -> Result<Self>
+pub fn ico::encode(&[zenpixels::pixel::view::PixelView<'_>], how_far::pulse::SharedPulse) -> Result<alloc::vec::Vec<u8>>
 pub BitmapError::UnsupportedOperation(zencodec::capabilities::UnsupportedOperation)
 pub enum BmpPermissiveness
 pub BmpPermissiveness::Permissive
 pub BmpPermissiveness::Standard
 pub BmpPermissiveness::Strict
+#[non_exhaustive] pub enum TgaCompression
+pub TgaCompression::RunLength
+pub TgaCompression::Uncompressed
 pub struct BmpDecodeJob
 pub struct BmpDecoder<'a>
 pub struct BmpDecoderConfig
@@ -94,6 +117,7 @@ pub struct TgaEncodeJob
 pub struct TgaEncoder
 pub struct TgaEncoderConfig
 pub fn TgaEncoderConfig::new() -> Self
+pub fn TgaEncoderConfig::with_compression(self, TgaCompression) -> Self
 pub struct TgaRowEncoder
 pub trait DecodePixel: core::marker::Copy + 'static + pixel_traits::private::Sealed
 pub fn DecodePixel::layout() -> PixelLayout
@@ -109,6 +133,7 @@ pub fn decode_bmp_permissive(&[u8], BmpPermissiveness, impl enough::Stop) -> Res
 pub fn decode_bmp_permissive_with_limits<'a>(&'a [u8], BmpPermissiveness, &'a Limits, impl enough::Stop) -> Result<DecodeOutput<'a>>
 pub fn decode_bmp_pixels<P: DecodePixel>(&[u8], impl enough::Stop) -> Result<(alloc::vec::Vec<P>, u32, u32)> where [u8]: rgb::legacy::internal::convert::AsPixels<P>
 pub fn decode_bmp_pixels_with_limits<P: DecodePixel>(&[u8], &Limits, impl enough::Stop) -> Result<(alloc::vec::Vec<P>, u32, u32)> where [u8]: rgb::legacy::internal::convert::AsPixels<P>
+pub fn decode_bmp_raster(&[u8], core::option::Option<&Limits>, impl enough::Stop) -> Result<zenpixels::pixel::buf::PixelBuf>
 pub fn decode_bmp_with_limits<'a>(&'a [u8], &'a Limits, impl enough::Stop) -> Result<DecodeOutput<'a>>
 pub fn decode_hdr(&[u8], impl enough::Stop) -> Result<DecodeOutput<'_>>
 pub fn decode_hdr_with_limits<'a>(&'a [u8], &'a Limits, impl enough::Stop) -> Result<DecodeOutput<'a>>
@@ -138,13 +163,14 @@ pub fn encode_ppm_img<P: EncodePixel>(imgref::ImgRef<'_, P>, impl enough::Stop) 
 pub fn encode_ppm_pixels<P: EncodePixel>(&[P], u32, u32, impl enough::Stop) -> Result<alloc::vec::Vec<u8>> where [P]: rgb::legacy::internal::pixel::ComponentBytes<u8>
 pub fn encode_qoi(&[u8], u32, u32, PixelLayout, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
 pub fn encode_tga(&[u8], u32, u32, PixelLayout, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
+pub fn encode_tga_view(zenpixels::pixel::view::PixelView<'_>, TgaCompression, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
 pub fn probe_bmp(&[u8]) -> Result<BmpMetadata>
 pub type BGR8 = rgb::formats::bgr::Bgr<u8>
 pub type BGRA8 = rgb::formats::bgra::Bgra<u8>
 pub type RGB8 = rgb::formats::rgb::Rgb<u8>
 pub type RGBA8 = rgb::formats::rgba::Rgba<u8>
 
-## trait impls (51 types)
+## trait impls (54 types)
 
 BitmapError: From<zencodec::capabilities::UnsupportedOperation>, zencodec::error::CategorizedError
 BmpDecodeJob: zencodec::traits::decoding::DecodeJob<'a>
@@ -184,6 +210,7 @@ QoiEncodeJob: zencodec::traits::encoding::EncodeJob
 QoiEncoder: zencodec::traits::encoder::Encoder
 QoiEncoderConfig: Clone, Debug, Default, zencodec::traits::encoding::EncoderConfig
 QoiRowEncoder: zencodec::traits::encoder::RowEncoder
+TgaCompression: Clone, Copy, Debug, Default, Eq, PartialEq
 TgaDecodeJob: zencodec::traits::decoding::DecodeJob<'a>
 TgaDecoder<'_>: zencodec::traits::decoder::Decode
 TgaDecoderConfig: Clone, Debug, Default, zencodec::traits::decoding::DecoderConfig
@@ -191,6 +218,8 @@ TgaEncodeJob: zencodec::traits::encoding::EncodeJob
 TgaEncoder: zencodec::traits::encoder::Encoder
 TgaEncoderConfig: Clone, Debug, Default, zencodec::traits::encoding::EncoderConfig
 TgaRowEncoder: zencodec::traits::encoder::RowEncoder
+dib::Compression: Clone, Copy, Debug, Eq, PartialEq
+ico::Ico<'a>: Debug
 rgb::formats::bgr::Bgr<u8>: DecodePixel, EncodePixel
 rgb::formats::bgra::Bgra<u8>: DecodePixel, EncodePixel
 rgb::formats::rgb::Rgb<u16>: DecodePixel, EncodePixel
@@ -200,7 +229,7 @@ whereat::at::At<zencodec::error::CodecError>: From<BitmapError>
 
 ## auto traits
 
-14 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+17 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
 BmpDecodeJob: !RefUnwindSafe !UnwindSafe
 BmpDecoder<'a>: !RefUnwindSafe !UnwindSafe
 BmpEncodeJob: !RefUnwindSafe !UnwindSafe
