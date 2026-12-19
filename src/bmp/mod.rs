@@ -7,6 +7,7 @@ pub(crate) mod color;
 pub use color::{BmpCalibration, BmpColorReference};
 pub(crate) mod decode;
 pub(crate) mod encode;
+pub(crate) mod huffman;
 pub(crate) mod rle24;
 mod utils;
 pub(crate) mod variants;
@@ -185,6 +186,7 @@ pub(crate) fn check_limits(
         .checked_mul(height as usize)
         .and_then(|px| px.checked_mul(header.layout.bytes_per_pixel()))
         .and_then(|bytes| bytes.checked_add(profile_bytes))
+        .and_then(|bytes| bytes.checked_add(header.decode_workspace))
         .ok_or_else(|| {
             whereat::at!(BitmapError::OutOfMemory(
                 "output size overflows usize".into()

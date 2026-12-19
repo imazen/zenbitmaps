@@ -77,3 +77,32 @@ fn shortened_os2_header_stops_at_complete_fields() {
         assert_eq!(image.as_view().row(0), pixels);
     }
 }
+
+#[test]
+fn os2_huffman_roundtrips_bilevel_rows() {
+    use zenbitmaps::encode_bmp_os2_huffman;
+
+    let data = [0, 255, 255, 0, 255, 0, 255, 255, 0, 0, 0, 0, 255, 255];
+    let format = PixelFormat::GRAY8_SRGB;
+    let view = PixelView::from_bytes(&data, 7, 2, &format).unwrap();
+    let file = encode_bmp_os2_huffman(view, Unstoppable).unwrap();
+    assert_eq!(&file[30..34], &[3, 0, 0, 0]);
+    let decoded = decode_bmp_raster(&file, None, Unstoppable).unwrap();
+    let expected: Vec<_> = data.into_iter().flat_map(|value| [value; 3]).collect();
+    assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap(), expected);
+}
+
+#[test]
+fn os2_rle24_with_40_byte_header_dispatches_as_bitmap() {
+    let pixels = [15, 23, 28, 8, 19, 132, 87, 3, 200];
+    let format = PixelFormat::RGB8_SRGB;
+    let view = PixelView::from_bytes(&pixels, 3, 1, &format).unwrap();
+    let mut file = encode_bmp_os2_rle24(view, Unstoppable).unwrap();
+    file.drain(54..78);
+    let file_len = file.len() as u32;
+    file[2..6].copy_from_slice(&file_len.to_le_bytes());
+    file[10..14].copy_from_slice(&54u32.to_le_bytes());
+    file[14..18].copy_from_slice(&40u32.to_le_bytes());
+    let decoded = decode_bmp_raster(&file, None, Unstoppable).unwrap();
+    assert_eq!(decoded.as_view().row(0), pixels);
+}

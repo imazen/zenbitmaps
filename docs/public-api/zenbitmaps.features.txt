@@ -12,7 +12,7 @@
 #   pub modules                                 2
 #   pub types (struct/enum/trait/alias)        68
 #   pub consts/statics                         18
-#   free functions                             62
+#   free functions                             63
 #   inherent methods                           58
 #   struct fields                               9
 #   enum variants                              28
@@ -22,11 +22,11 @@
 #   auto-trait exceptions                      33
 #
 # per-module pub lines:
-#   (root)                          230
+#   (root)                          231
 #   dib                               6
 #   ico                              10
 
-## items (246 lines)
+## items (247 lines)
 
 pub mod dib
 #[non_exhaustive] pub enum dib::Compression
@@ -245,6 +245,7 @@ pub fn encode_bmp_bitfields(zenpixels::pixel::view::PixelView<'_>, BmpRasterOpti
 pub fn encode_bmp_color_reference(zenpixels::pixel::view::PixelView<'_>, BmpColorReference<'_>, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
 pub fn encode_bmp_img<P: EncodePixel>(imgref::ImgRef<'_, P>, impl enough::Stop) -> Result<alloc::vec::Vec<u8>> where [P]: rgb::legacy::internal::pixel::ComponentBytes<u8>
 pub fn encode_bmp_indexed(zenpixels::pixel::view::PixelView<'_>, zenpixels::pixel::view::PixelView<'_>, BmpIndexEncoding, BmpRasterOptions, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
+pub fn encode_bmp_os2_huffman(zenpixels::pixel::view::PixelView<'_>, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
 pub fn encode_bmp_os2_rle24(zenpixels::pixel::view::PixelView<'_>, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
 pub fn encode_bmp_pixels<P: EncodePixel>(&[P], u32, u32, impl enough::Stop) -> Result<alloc::vec::Vec<u8>> where [P]: rgb::legacy::internal::pixel::ComponentBytes<u8>
 pub fn encode_bmp_rgba(&[u8], u32, u32, PixelLayout, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>

@@ -19,6 +19,7 @@ include = [
 
 [dependencies]
 bytemuck = { version = "1.25.2", default-features = false, features = ["extern_crate_alloc"] }
+ccitt = { version = "0.1.0", default-features = false, optional = true }
 # Core (always available)
 enough = "0.4.5"
 linear-srgb = { version = "0.7.1", default-features = false, optional = true }
@@ -68,7 +69,7 @@ default = []
 std = ["enough/std", "whereat/std", "zenpixels/std"]
 
 # Format groups
-bmp = []   # Full BMP support (all bit depths, RLE, bitfields, palettes)
+bmp = ["dep:ccitt"]   # Full BMP support (all bit depths, RLE, bitfields, palettes)
 ico = ["dib-png", "dib-jpeg", "dep:zencodec"]
 dib-png = ["bmp", "dep:zenpng"]
 dib-jpeg = ["bmp", "dep:zenjpeg"]

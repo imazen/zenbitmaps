@@ -478,26 +478,37 @@ pub(crate) fn walk(
     } else {
         let known_comp = matches!(comp_raw, 0..=3 | 6);
         let rle = matches!(comp_raw, 1 | 2);
-        let os2_rle24 = (ihsize == 64 || short_os2) && comp_raw == 4 && bpp == 24;
-        let (end, disposition, detail): (u64, Disposition, Option<String>) = if os2_rle24 {
-            let result = crate::bmp::rle24::validate(
-                &data[pixel_start as usize..],
-                width as usize,
-                height as usize,
-                || {
-                    if control.check() {
-                        Ok(())
-                    } else {
-                        Err(whereat::at!(crate::BitmapError::from(
-                            control
-                                .reason()
-                                .expect("failed checkpoint has a stop reason"),
-                        )))
-                    }
-                },
-            );
+        let os2_rle24 = ihsize <= 64 && comp_raw == 4 && bpp == 24;
+        let os2_huffman = ihsize <= 64 && bpp == 1 && comp_raw == 3;
+        let checkpoint = || {
+            if control.check() {
+                Ok(())
+            } else {
+                Err(whereat::at!(crate::BitmapError::from(
+                    control
+                        .reason()
+                        .expect("failed checkpoint has a stop reason"),
+                )))
+            }
+        };
+        let (end, disposition, detail): (u64, Disposition, Option<String>) = if os2_rle24
+            || os2_huffman
+        {
+            let compressed = &data[pixel_start as usize..];
+            let result = if os2_huffman {
+                crate::bmp::huffman::walk(
+                    compressed,
+                    width as u32,
+                    height as u32,
+                    checkpoint,
+                    |_| Ok(()),
+                )
+            } else {
+                crate::bmp::rle24::validate(compressed, width as usize, height as usize, checkpoint)
+                    .map(|(_, end)| end)
+            };
             match result {
-                Ok((_, consumed)) => (pixel_start + consumed as u64, Disposition::ImageData, None),
+                Ok(consumed) => (pixel_start + consumed as u64, Disposition::ImageData, None),
                 Err(error) => (len, Disposition::Malformed, Some(error.error().to_string())),
             }
         } else if !known_comp {
