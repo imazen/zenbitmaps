@@ -45,6 +45,87 @@ pub(crate) fn encode_bmp(
     }
 }
 
+pub(crate) fn encode_view(
+    view: zenpixels::PixelView<'_>,
+    options: super::variants::BmpRasterOptions,
+    stop: &dyn Stop,
+) -> crate::Result<Vec<u8>> {
+    use zenpixels::{AlphaMode, ColorSpace, PixelFormat, PixelView, SampleLayout};
+
+    const GRAY_PALETTE: [u8; 768] = {
+        let mut palette = [0; 768];
+        let mut index = 0;
+        while index < 768 {
+            palette[index] = (index / 3) as u8;
+            index += 1;
+        }
+        palette
+    };
+    let format = view.format();
+    let (width, height) = (view.width(), view.height());
+    if width == 0 || height == 0 {
+        return Err(at!(BitmapError::DimensionsTooLarge { width, height }));
+    }
+    if format == &PixelFormat::GRAY8_SRGB {
+        let palette = PixelFormat::RGB8_SRGB;
+        let palette = PixelView::from_bytes(&GRAY_PALETTE, 256, 1, &palette)
+            .expect("the grayscale table contains 256 RGB entries");
+        return super::variants::encode_indexed(
+            view,
+            palette,
+            super::variants::BmpIndexEncoding::Indexed8,
+            options,
+            stop,
+        );
+    }
+    let unsupported = || {
+        at!(BitmapError::UnsupportedVariant(
+            UnsupportedKind::Feature,
+            "BMP requires RGB8 or straight RGBA8 with sRGB or an RGB ICC profile".into()
+        ))
+    };
+    let (bpp, swap) = match (format.layout(), format.alpha()) {
+        (SampleLayout::RGB8, AlphaMode::None) => (3, true),
+        (SampleLayout::BGR8, AlphaMode::None) => (3, false),
+        (SampleLayout::RGBA8, AlphaMode::Straight) => (4, true),
+        (SampleLayout::BGRA8, AlphaMode::Straight) => (4, false),
+        _ => return Err(unsupported()),
+    };
+    let profile = match format.color() {
+        ColorSpace::Icc {
+            profile, intent, ..
+        } => Some(EmbeddedProfile::new(profile, *intent).ok_or_else(unsupported)?),
+        color if color == &ColorSpace::SRGB || color == &ColorSpace::SRGB_ALPHA => None,
+        _ => return Err(unsupported()),
+    };
+    stop.check()
+        .map_err(|reason| at!(BitmapError::from(reason)))?;
+    let active = (width as usize)
+        .checked_mul(bpp)
+        .ok_or_else(|| at!(BitmapError::DimensionsTooLarge { width, height }))?;
+    let stride = active
+        .checked_add(3)
+        .map(|n| n & !3)
+        .ok_or_else(|| at!(BitmapError::DimensionsTooLarge { width, height }))?;
+    let (mut output, pixel_end) =
+        start_bmp(width, height, stride, (bpp * 8) as u16, profile, bpp == 4)?;
+    options.write_raster_fields(&mut output, height)?;
+    let offset = output.len();
+    output.resize(pixel_end, 0);
+    for (file_row, row) in output[offset..].chunks_exact_mut(stride).enumerate() {
+        stop.check()
+            .map_err(|reason| at!(BitmapError::from(reason)))?;
+        let src = &view.row(options.source_y(file_row as u32, height))[..active];
+        let dst = &mut row[..active];
+        match (swap, bpp) {
+            (true, 3) => crate::swizzle::bgr_to_rgb_into(src, dst),
+            (true, 4) => crate::swizzle::swap_rb_4_into(src, dst),
+            _ => dst.copy_from_slice(src),
+        }
+    }
+    finish_bmp(output, pixel_end, profile, stop)
+}
+
 fn encode_24bit(
     pixels: &[u8],
     width: u32,
@@ -60,7 +141,7 @@ fn encode_24bit(
         .and_then(|r| r.checked_add(3))
         .map(|r| r & !3)
         .ok_or_else(|| at!(BitmapError::DimensionsTooLarge { width, height }))?;
-    let (mut out, pixel_end) = start_bmp(width, height, row_stride, 24, profile)?;
+    let (mut out, pixel_end) = start_bmp(width, height, row_stride, 24, profile, false)?;
 
     if layout == PixelLayout::Rgb8 {
         let data_offset = out.len();
@@ -116,7 +197,7 @@ fn encode_32bit(
     let row_stride = (width as usize)
         .checked_mul(4)
         .ok_or_else(|| at!(BitmapError::DimensionsTooLarge { width, height }))?;
-    let (mut out, pixel_end) = start_bmp(width, height, row_stride, 32, profile)?;
+    let (mut out, pixel_end) = start_bmp(width, height, row_stride, 32, profile, false)?;
 
     let w = width as usize;
     if layout == PixelLayout::Rgba8 {
@@ -223,12 +304,15 @@ fn start_bmp(
     row_stride: usize,
     bpp: u16,
     profile: Option<EmbeddedProfile<'_>>,
+    declare_alpha: bool,
 ) -> crate::Result<(Vec<u8>, usize)> {
     let too_large = || at!(BitmapError::DimensionsTooLarge { width, height });
     let signed_width = i32::try_from(width).map_err(|_| too_large())?;
     let signed_height = i32::try_from(height).map_err(|_| too_large())?;
     let data_offset = if profile.is_some() {
         V5_PIXEL_OFFSET
+    } else if declare_alpha {
+        14 + 108
     } else {
         14 + 40
     };
@@ -242,7 +326,7 @@ fn start_bmp(
         .ok_or_else(too_large)?;
     let profile_len = profile.map_or(0, |profile| profile.bytes.len() as u32);
     let file_size = pixel_end.checked_add(profile_len).ok_or_else(too_large)?;
-    let bitfields = profile.is_some() && bpp == 32;
+    let bitfields = (profile.is_some() || declare_alpha) && bpp == 32;
     let mut out = Vec::new();
     out.try_reserve_exact(file_size as usize)
         .map_err(|_| at!(BitmapError::OutOfMemory("BMP output allocation".into())))?;
@@ -264,7 +348,7 @@ fn start_bmp(
     out.extend_from_slice(&2835u32.to_le_bytes());
     out.extend_from_slice(&[0u8; 8]); // colors used / important colors
 
-    if let Some(profile) = profile {
+    if dib_size >= 108 {
         let masks = if bitfields {
             [0x00ff_0000u32, 0x0000_ff00, 0x0000_00ff, 0xff00_0000]
         } else {
@@ -273,8 +357,15 @@ fn start_bmp(
         for mask in masks {
             out.extend_from_slice(&mask.to_le_bytes());
         }
-        out.extend_from_slice(&CS_EMBEDDED.to_le_bytes());
+        let color_type = if profile.is_some() {
+            CS_EMBEDDED
+        } else {
+            0x7352_4742
+        };
+        out.extend_from_slice(&color_type.to_le_bytes());
         out.extend_from_slice(&[0u8; 48]); // calibrated RGB endpoints and gamma
+    }
+    if let Some(profile) = profile {
         out.extend_from_slice(&profile.intent.to_le_bytes());
         out.extend_from_slice(&(pixel_end - 14).to_le_bytes()); // DIB-relative
         out.extend_from_slice(&profile_len.to_le_bytes());

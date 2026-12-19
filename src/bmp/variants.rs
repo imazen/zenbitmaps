@@ -83,12 +83,30 @@ impl BmpRasterOptions {
         self
     }
 
-    fn source_y(self, file_row: u32, height: u32) -> u32 {
+    pub(super) fn source_y(self, file_row: u32, height: u32) -> u32 {
         if self.top_down {
             file_row
         } else {
             height - file_row - 1
         }
+    }
+    pub(super) fn write_raster_fields(self, output: &mut [u8], height: u32) -> Result<()> {
+        if self
+            .pels_per_meter
+            .iter()
+            .any(|&value| value > i32::MAX as u32)
+        {
+            return Err(invalid("BMP resolution does not fit a signed 32-bit field"));
+        }
+        let height = if self.top_down {
+            -(height as i32)
+        } else {
+            height as i32
+        };
+        output[22..26].copy_from_slice(&height.to_le_bytes());
+        output[38..42].copy_from_slice(&self.pels_per_meter[0].to_le_bytes());
+        output[42..46].copy_from_slice(&self.pels_per_meter[1].to_le_bytes());
+        Ok(())
     }
 }
 
@@ -322,13 +340,6 @@ fn header(
     if width == 0 || height == 0 || width > i32::MAX as u32 || height > i32::MAX as u32 {
         return Err(at!(BitmapError::DimensionsTooLarge { width, height }));
     }
-    if options
-        .pels_per_meter
-        .iter()
-        .any(|&value| value > i32::MAX as u32)
-    {
-        return Err(invalid("BMP resolution does not fit a signed 32-bit field"));
-    }
     let mut output = Vec::new();
     reserve(&mut output, offset)?;
     output.resize(offset, 0);
@@ -336,17 +347,10 @@ fn header(
     output[10..14].copy_from_slice(&(offset as u32).to_le_bytes());
     output[14..18].copy_from_slice(&(dib_len as u32).to_le_bytes());
     output[18..22].copy_from_slice(&width.to_le_bytes());
-    let height = if options.top_down {
-        -(height as i32)
-    } else {
-        height as i32
-    };
-    output[22..26].copy_from_slice(&height.to_le_bytes());
     output[26..28].copy_from_slice(&1_u16.to_le_bytes());
     output[28..30].copy_from_slice(&bits.to_le_bytes());
     output[30..34].copy_from_slice(&compression.to_le_bytes());
-    output[38..42].copy_from_slice(&options.pels_per_meter[0].to_le_bytes());
-    output[42..46].copy_from_slice(&options.pels_per_meter[1].to_le_bytes());
+    options.write_raster_fields(&mut output, height)?;
     Ok(output)
 }
 

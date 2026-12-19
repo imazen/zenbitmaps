@@ -1180,6 +1180,16 @@ pub fn encode_bmp_color_reference(
 #[cfg(feature = "bmp")]
 pub use bmp::variants::{BmpIndexEncoding, BmpRasterOptions};
 
+/// Encode a zenpixels RGB, RGBA or grayscale view with BMP raster options.
+#[cfg(feature = "bmp")]
+pub fn encode_bmp_view(
+    pixels: zenpixels::PixelView<'_>,
+    options: BmpRasterOptions,
+    stop: impl Stop,
+) -> Result<alloc::vec::Vec<u8>> {
+    bmp::encode::encode_view(pixels, options, &stop)
+}
+
 /// Encode explicit U8 palette indices and a one-row RGB8 or BGR8 sRGB palette.
 #[cfg(feature = "bmp")]
 pub fn encode_bmp_indexed(
