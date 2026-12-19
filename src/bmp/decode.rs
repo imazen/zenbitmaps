@@ -45,6 +45,7 @@ enum BmpCompression {
     Rgb,
     Rle8,
     Rle4,
+    Rle24,
     Bitfields,
     /// Unknown compression type (only used in Permissive mode).
     Unknown(u32),
@@ -676,10 +677,10 @@ impl<'a> BmpDecoderState<'a> {
                         )));
                     }
                     // OS/2 uses 3 for Huffman and 4 for RLE24, not Windows bitfields.
-                    let compression = if ihsize == 64 && code > 2 {
-                        None
-                    } else {
-                        BmpCompression::from_u32(code, is_permissive)
+                    let compression = match (ihsize, code, bpp) {
+                        (64, 4, 24) => Some(BmpCompression::Rle24),
+                        (64, 3.., _) => None,
+                        _ => BmpCompression::from_u32(code, is_permissive),
                     };
                     match compression {
                         Some(c) => c,
@@ -807,7 +808,10 @@ impl<'a> BmpDecoderState<'a> {
         // RLE + top-down is forbidden by spec (Standard and Strict reject)
         if !is_permissive
             && !self.flip_vertically
-            && matches!(compression, BmpCompression::Rle4 | BmpCompression::Rle8)
+            && matches!(
+                compression,
+                BmpCompression::Rle4 | BmpCompression::Rle8 | BmpCompression::Rle24
+            )
         {
             return Err(at!(BitmapError::InvalidData(
                 "RLE compression with top-down row order is forbidden by BMP spec".into(),
@@ -968,13 +972,20 @@ impl<'a> BmpDecoderState<'a> {
         // if the data offset is too small (malformed BMP with wrong bfOffBits).
         let pixel_data_start = (hsize as usize).max(self.bytes.pos);
         self.bytes.set_position(pixel_data_start)?;
+        if check_available_bytes && compression == BmpCompression::Rle24 {
+            let available = self.bytes.data.len().saturating_sub(self.bytes.pos);
+            check_rle_amplification(self.output_buf_size()?, available)?;
+        }
 
         // For non-RLE (uncompressed) formats, validate that the available
         // pixel data is sufficient for the claimed dimensions. Without this,
         // a tiny file claiming millions of pixels causes a huge allocation
         // and an extremely slow iteration over zero-padded rows.
         if check_available_bytes
-            && !matches!(compression, BmpCompression::Rle4 | BmpCompression::Rle8)
+            && !matches!(
+                compression,
+                BmpCompression::Rle4 | BmpCompression::Rle8 | BmpCompression::Rle24
+            )
         {
             let available_bytes = self.bytes.data.len().saturating_sub(self.bytes.pos);
             // Width is read as u32 from the header; on 32-bit usize platforms
@@ -1064,6 +1075,19 @@ impl<'a> BmpDecoderState<'a> {
         // Unknown compression (Permissive only): zero-fill output
         if let BmpCompression::Unknown(_) = self.comp {
             buf.fill(0);
+            return Ok(());
+        }
+
+        if self.comp == BmpCompression::Rle24 {
+            let data = &self.bytes.data[self.bytes.pos..];
+            buf.fill(0);
+            super::rle24::decode(data, self.width, self.height, buf, || {
+                stop.check()
+                    .map_err(|reason| at!(BitmapError::from(reason)))
+            })?;
+            if PRESERVE_BGRA {
+                crate::swizzle::swap_rb_3(buf);
+            }
             return Ok(());
         }
 
@@ -1526,18 +1550,7 @@ impl<'a> BmpDecoderState<'a> {
         // 158-byte file declaring ~2.7e8 pixels otherwise cost ~18 s of work
         // (fuzz DoS). The 256× factor leaves ~2× headroom over the worst legit
         // ratio; the 64 KiB floor keeps small images decodable from tiny input.
-        const MAX_RLE_RATIO: usize = 256;
-        let ratio_cap = self
-            .bytes
-            .data
-            .len()
-            .saturating_mul(MAX_RLE_RATIO)
-            .max(64 * 1024);
-        if alloc_size > ratio_cap {
-            return Err(at!(BitmapError::DecompressionBomb(
-                "RLE output far exceeds the compressed size".into(),
-            )));
-        }
+        check_rle_amplification(alloc_size, self.bytes.data.len())?;
 
         // RLE-decompressed output sized from the header-declared `alloc_size`
         // (already bomb-ratio-guarded above) → default fallible.
@@ -1880,6 +1893,16 @@ impl<'a> BmpDecoderState<'a> {
         }
         Ok(())
     }
+}
+
+fn check_rle_amplification(output: usize, input: usize) -> crate::Result<()> {
+    let ratio_cap = input.saturating_mul(256).max(64 * 1024);
+    if output > ratio_cap {
+        return Err(at!(BitmapError::DecompressionBomb(
+            "RLE output far exceeds the compressed size".into(),
+        )));
+    }
+    Ok(())
 }
 
 /// Pre-validated state for zero-allocation strip decoding of uncompressed BMPs.

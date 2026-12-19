@@ -1126,6 +1126,15 @@ pub fn encode_bmp_bitfields(
     bmp::variants::encode_bitfields(pixels, options, &stop)
 }
 
+/// Encode an OS/2 2.x BMP with 24-bit run-length compression.
+#[cfg(feature = "bmp")]
+pub fn encode_bmp_os2_rle24(
+    pixels: zenpixels::PixelView<'_>,
+    stop: impl Stop,
+) -> Result<alloc::vec::Vec<u8>> {
+    bmp::rle24::encode(pixels, &stop)
+}
+
 /// Probe BMP metadata without decoding pixels.
 ///
 /// Returns resolution (DPI), pixel layout, dimensions, and color table

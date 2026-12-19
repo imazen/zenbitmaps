@@ -6,6 +6,7 @@ pub(crate) mod color;
 pub use color::{BmpCalibration, BmpColorReference};
 pub(crate) mod decode;
 pub(crate) mod encode;
+pub(crate) mod rle24;
 mod utils;
 pub(crate) mod variants;
 
