@@ -90,12 +90,40 @@ impl<'a> Ico<'a> {
     }
 }
 
+/// Choose the file representation of one icon image.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub enum IcoEntry<'a> {
+    /// PNG with straight RGBA8 samples.
+    Png(PixelView<'a>),
+    /// Classic Windows bitmap with straight RGBA8 or BGRA8 samples and an AND mask.
+    Bitmap(PixelView<'a>),
+}
+
 /// Encode a multi-image icon with straight-alpha RGBA8 PNG entries.
 /// RGB under fully transparent pixels and the zenpixels color description are
 /// passed through to the PNG encoder. Each dimension must be 1 through 256.
 pub fn encode(images: &[PixelView<'_>], pulse: SharedPulse) -> Result<Vec<u8>> {
+    write_entries(
+        images.iter().cloned().map(IcoEntry::Png),
+        images.len(),
+        pulse,
+    )
+}
+
+/// Encode a multi-image ICO directory with independently chosen PNG or bitmap entries.
+/// Each image dimension must be 1 through 256.
+pub fn encode_entries(images: &[IcoEntry<'_>], pulse: SharedPulse) -> Result<Vec<u8>> {
+    write_entries(images.iter().cloned(), images.len(), pulse)
+}
+
+fn write_entries<'a>(
+    images: impl Iterator<Item = IcoEntry<'a>>,
+    count: usize,
+    pulse: SharedPulse,
+) -> Result<Vec<u8>> {
     stop_check(&pulse)?;
-    let count = u16::try_from(images.len()).map_err(|_| bad_header("too many ICO entries"))?;
+    let count = u16::try_from(count).map_err(|_| bad_header("too many ICO entries"))?;
     if count == 0 {
         return Err(bad_header("empty ICO directory"));
     }
@@ -105,40 +133,23 @@ pub fn encode(images: &[PixelView<'_>], pulse: SharedPulse) -> Result<Vec<u8>> {
     file[..4].copy_from_slice(&[0, 0, 1, 0]);
     file[4..6].copy_from_slice(&count.to_le_bytes());
 
-    for (index, view) in images.iter().enumerate() {
+    for (index, image) in images.enumerate() {
         stop_check(&pulse)?;
+        let (bitmap, view) = match image {
+            IcoEntry::Bitmap(view) => (true, view),
+            IcoEntry::Png(view) => (false, view),
+        };
         let (width, height) = (view.width(), view.height());
         if !(1..=256).contains(&width) || !(1..=256).contains(&height) {
             return Err(bad_header("ICO dimensions must be 1 through 256"));
         }
-        if view.format().layout() != SampleLayout::RGBA8
-            || view.format().alpha() != AlphaMode::Straight
-        {
-            return Err(at!(BitmapError::UnsupportedVariant(
-                UnsupportedKind::Feature,
-                "ICO PNG encoding requires straight RGBA8".into()
-            )));
-        }
-        let output = zenpng::PngEncoderConfig::new()
-            .with_preserve_transparent_rgb(true)
-            .with_downcast(zenpng::DowncastFlags::none())
-            .with_max_threads(1)
-            .job()
-            .with_pulse(pulse.clone())
-            .encoder()
-            .and_then(|encoder| encoder.encode(view.clone()))
-            .map_err(|error| {
-                if let Some(zenpng::PngError::Stopped(reason)) =
-                    zencodec::errors::find_cause(&error)
-                {
-                    at!(BitmapError::from(*reason))
-                } else {
-                    bad_data(error)
-                }
-            })?;
-        let png = output.into_vec();
+        let bytes = if bitmap {
+            encode_bitmap(view, &pulse)?
+        } else {
+            encode_png(view, pulse.clone())?
+        };
         let offset = u32::try_from(file.len()).map_err(|_| bad_header("ICO file exceeds 4 GiB"))?;
-        let len = u32::try_from(png.len()).map_err(|_| bad_header("ICO entry exceeds 4 GiB"))?;
+        let len = u32::try_from(bytes.len()).map_err(|_| bad_header("ICO entry exceeds 4 GiB"))?;
         offset
             .checked_add(len)
             .ok_or_else(|| bad_header("ICO file exceeds 4 GiB"))?;
@@ -149,9 +160,100 @@ pub fn encode(images: &[PixelView<'_>], pulse: SharedPulse) -> Result<Vec<u8>> {
         entry[4..8].copy_from_slice(&[1, 0, 32, 0]);
         entry[8..12].copy_from_slice(&len.to_le_bytes());
         entry[12..16].copy_from_slice(&offset.to_le_bytes());
-        append(&mut file, &png)?;
+        append(&mut file, &bytes)?;
     }
     Ok(file)
+}
+
+fn encode_png(view: PixelView<'_>, pulse: SharedPulse) -> Result<Vec<u8>> {
+    if view.format().layout() != SampleLayout::RGBA8 || view.format().alpha() != AlphaMode::Straight
+    {
+        return Err(at!(BitmapError::UnsupportedVariant(
+            UnsupportedKind::Feature,
+            "ICO PNG encoding requires straight RGBA8".into(),
+        )));
+    }
+    let output = zenpng::PngEncoderConfig::new()
+        .with_preserve_transparent_rgb(true)
+        .with_downcast(zenpng::DowncastFlags::none())
+        .with_max_threads(1)
+        .job()
+        .with_pulse(pulse)
+        .encoder()
+        .and_then(|encoder| encoder.encode(view))
+        .map_err(|error| {
+            if let Some(zenpng::PngError::Stopped(reason)) = zencodec::errors::find_cause(&error) {
+                at!(BitmapError::from(*reason))
+            } else {
+                bad_data(error)
+            }
+        })?;
+    Ok(output.into_vec())
+}
+
+fn encode_bitmap(view: PixelView<'_>, stop: &dyn Stop) -> Result<Vec<u8>> {
+    use crate::{PixelLayout, bmp::color::EmbeddedProfile};
+    let reject = || {
+        at!(BitmapError::UnsupportedVariant(
+            UnsupportedKind::Feature,
+            "ICO bitmap encoding requires straight RGBA8 or BGRA8 with sRGB or an RGB ICC profile"
+                .into(),
+        ))
+    };
+    let format = view.format();
+    let layout = match format.layout() {
+        SampleLayout::RGBA8 => PixelLayout::Rgba8,
+        SampleLayout::BGRA8 => PixelLayout::Bgra8,
+        _ => return Err(reject()),
+    };
+    if format.alpha() != AlphaMode::Straight {
+        return Err(reject());
+    }
+    let profile = match format.color() {
+        ColorSpace::Icc {
+            profile, intent, ..
+        } => Some(EmbeddedProfile::new(profile, *intent).ok_or_else(reject)?),
+        color if color == &ColorSpace::SRGB_ALPHA => None,
+        _ => return Err(reject()),
+    };
+    let (width, height) = (view.width(), view.height());
+    let pixels = view.to_contiguous_bytes().map_err(buffer_error)?;
+    let mut output =
+        crate::bmp::encode::encode_bmp(&pixels, width, height, layout, true, profile, stop)?;
+    output.drain(..14);
+    output[8..12].copy_from_slice(&(height * 2).to_le_bytes());
+    let stride = (width as usize).div_ceil(32) * 4;
+    let mask_len = stride * height as usize;
+    let xor_end = output.len() - profile.map_or(0, |p| p.bytes.len());
+    let before_mask = output.len();
+    output
+        .try_reserve_exact(mask_len)
+        .map_err(|_| at!(BitmapError::OutOfMemory("ICO AND mask".into())))?;
+    output.resize(before_mask + mask_len, 0);
+    if profile.is_some() {
+        output.copy_within(xor_end..before_mask, xor_end + mask_len);
+        output[112..116].copy_from_slice(&((xor_end + mask_len) as u32).to_le_bytes());
+    }
+    for (y, mask) in output[xor_end..xor_end + mask_len]
+        .chunks_mut(stride)
+        .enumerate()
+    {
+        stop_check(stop)?;
+        mask.fill(0);
+        let row = view.row(height - 1 - y as u32);
+        for (x, &[_, _, _, alpha]) in row
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .take(width as usize)
+            .enumerate()
+        {
+            if alpha == 0 {
+                mask[x / 8] |= 0x80 >> (x % 8);
+            }
+        }
+    }
+    Ok(output)
 }
 
 // Packed icon DIBs store twice the logical height for the XOR image and AND

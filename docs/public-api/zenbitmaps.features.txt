@@ -10,23 +10,23 @@
 ## summary
 #
 #   pub modules                                 2
-#   pub types (struct/enum/trait/alias)        54
+#   pub types (struct/enum/trait/alias)        55
 #   pub consts/statics                          1
-#   free functions                             50
+#   free functions                             51
 #   inherent methods                           30
 #   struct fields                               7
-#   enum variants                               8
+#   enum variants                              10
 #   re-exports                                  1
-#   trait roster entries (type × trait)       114
+#   trait roster entries (type × trait)       116
 #   auto-trait-complete types                  18
-#   auto-trait exceptions                      30
+#   auto-trait exceptions                      31
 #
 # per-module pub lines:
 #   (root)                          141
 #   dib                               6
-#   ico                               6
+#   ico                              10
 
-## items (153 lines)
+## items (157 lines)
 
 pub mod dib
 #[non_exhaustive] pub enum dib::Compression
@@ -37,12 +37,16 @@ pub fn dib::decode_dib(&[u8], &[u8], core::option::Option<&Limits>, impl enough:
 pub fn dib::wrap_bmp(dib::Compression, &[u8], core::option::Option<&Limits>, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
 pub mod ico
 pub use ico::SharedPulse
+#[non_exhaustive] pub enum ico::IcoEntry<'a>
+pub ico::IcoEntry::Bitmap(zenpixels::pixel::view::PixelView<'a>)
+pub ico::IcoEntry::Png(zenpixels::pixel::view::PixelView<'a>)
 pub struct ico::Ico<'a>
 pub fn ico::Ico<'a>::decode(&self, u16, core::option::Option<&Limits>, impl enough::Stop) -> Result<zenpixels::pixel::buf::PixelBuf>
 pub fn ico::Ico<'a>::dimensions(&self, u16) -> Result<(u32, u32)>
 pub const fn ico::Ico<'a>::entry_count(&self) -> u16
 pub fn ico::Ico<'a>::parse(&'a [u8]) -> Result<Self>
 pub fn ico::encode(&[zenpixels::pixel::view::PixelView<'_>], how_far::pulse::SharedPulse) -> Result<alloc::vec::Vec<u8>>
+pub fn ico::encode_entries(&[ico::IcoEntry<'_>], how_far::pulse::SharedPulse) -> Result<alloc::vec::Vec<u8>>
 pub BitmapError::UnsupportedOperation(zencodec::capabilities::UnsupportedOperation)
 pub enum BmpPermissiveness
 pub BmpPermissiveness::Permissive
@@ -182,7 +186,7 @@ pub type BGRA8 = rgb::formats::bgra::Bgra<u8>
 pub type RGB8 = rgb::formats::rgb::Rgb<u8>
 pub type RGBA8 = rgb::formats::rgba::Rgba<u8>
 
-## trait impls (55 types)
+## trait impls (56 types)
 
 BitmapError: From<zencodec::capabilities::UnsupportedOperation>, zencodec::error::CategorizedError
 BmpDecodeJob: zencodec::traits::decoding::DecodeJob<'a>
@@ -233,6 +237,7 @@ TgaExtension<'a>: Clone, Copy, Debug
 TgaRowEncoder: zencodec::traits::encoder::RowEncoder
 dib::Compression: Clone, Copy, Debug, Eq, PartialEq
 ico::Ico<'a>: Debug
+ico::IcoEntry<'a>: Clone, Debug
 rgb::formats::bgr::Bgr<u8>: DecodePixel, EncodePixel
 rgb::formats::bgra::Bgra<u8>: DecodePixel, EncodePixel
 rgb::formats::rgb::Rgb<u16>: DecodePixel, EncodePixel
@@ -273,3 +278,4 @@ TgaDecoder<'a>: !RefUnwindSafe !UnwindSafe
 TgaEncodeJob: !RefUnwindSafe !UnwindSafe
 TgaEncoder: !RefUnwindSafe !UnwindSafe
 TgaRowEncoder: !RefUnwindSafe !UnwindSafe
+ico::IcoEntry<'a>: !RefUnwindSafe !UnwindSafe

@@ -265,3 +265,47 @@ mod dib {
         assert!(matches!(err.error(), BitmapError::UnsupportedVariant(..)));
     }
 }
+
+#[cfg(feature = "ico")]
+#[test]
+fn ico_classic_entries_keep_mask_samples_and_profile() {
+    use zenbitmaps::ico::{Ico, IcoEntry, encode_entries};
+    use zenpixels::{PixelFormat, PixelView};
+
+    let input = [
+        19, 25, 49, 0, 100, 22, 14, 128, 90, 14, 33, 255, 7, 1, 3, 0, 6, 5, 4, 0, 80, 44, 24, 0,
+    ];
+    let srgb = PixelFormat::RGBA8_SRGB;
+    let view = PixelView::from_bytes(&input, 3, 2, &srgb).unwrap();
+    let bytes = encode_entries(&[IcoEntry::Bitmap(view)], Default::default()).unwrap();
+    let dib = &bytes[22..];
+    assert_eq!(&dib[..4], &40u32.to_le_bytes());
+    assert_eq!(&dib[8..12], &4u32.to_le_bytes());
+    assert_eq!(&dib[64..72], &[0xe0, 0, 0, 0, 0x80, 0, 0, 0]);
+    let decoded = Ico::parse(&bytes)
+        .unwrap()
+        .decode(0, None, enough::Unstoppable)
+        .unwrap();
+    assert_eq!(decoded.format(), &srgb);
+    assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap(), input);
+
+    let png = include_bytes!("fixtures/dib-pillow-display-p3.png");
+    let p3 = zenpng::decode(
+        png,
+        &zenpng::PngDecodeConfig::strict(),
+        &enough::Unstoppable,
+    )
+    .unwrap()
+    .pixels;
+    let bytes = encode_entries(&[IcoEntry::Bitmap(p3.as_view())], Default::default()).unwrap();
+    assert_eq!(&bytes[22..26], &124u32.to_le_bytes());
+    let decoded = Ico::parse(&bytes)
+        .unwrap()
+        .decode(0, None, enough::Unstoppable)
+        .unwrap();
+    assert_eq!(decoded.format().color(), p3.format().color());
+    assert_eq!(
+        decoded.as_view().as_contiguous_bytes().unwrap(),
+        p3.as_view().as_contiguous_bytes().unwrap()
+    );
+}
