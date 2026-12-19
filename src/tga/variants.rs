@@ -38,11 +38,35 @@ impl TgaOrigin {
     }
 }
 
+/// Legacy TGA scanline interleave, available without a TGA 2.0 footer.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum TgaInterleave {
+    /// Store rows consecutively.
+    #[default]
+    None,
+    /// Store the even rows followed by the odd rows.
+    TwoWay,
+    /// Store rows in four groups by their origin-relative row index.
+    FourWay,
+}
+
+impl TgaInterleave {
+    fn step(self) -> usize {
+        match self {
+            Self::None => 1,
+            Self::TwoWay => 2,
+            Self::FourWay => 4,
+        }
+    }
+}
+
 /// File order, compression, and optional TGA 2.0 color metadata.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct TgaWriteOptions<'a> {
     compression: TgaCompression,
     origin: TgaOrigin,
+    interleave: TgaInterleave,
     gamma: Option<(u16, u16)>,
     aspect: Option<(u16, u16)>,
     extension: bool,
@@ -62,6 +86,11 @@ impl<'a> TgaWriteOptions<'a> {
     /// Select file order. The source view always starts at its top-left.
     pub fn with_origin(mut self, origin: TgaOrigin) -> Self {
         self.origin = origin;
+        self
+    }
+    /// Select a legacy scanline interleave.
+    pub fn with_interleave(mut self, interleave: TgaInterleave) -> Self {
+        self.interleave = interleave;
         self
     }
     /// Include TGA 2.0 metadata, even when no gamma or aspect is specified.
@@ -320,7 +349,19 @@ pub(crate) fn encode(
     };
     output[2] = image_type + if rle { 8 } else { 0 };
     output[16] = pixel_bits;
-    let descriptor = options.origin.descriptor();
+    let step = options.interleave.step();
+    let metadata = &options.metadata;
+    let write_extension = options.extension
+        || options.gamma.is_some()
+        || options.aspect.is_some()
+        || color.alpha_type == 4
+        || metadata.has_extension();
+    if step != 1 && (write_extension || !metadata.developer.is_empty()) {
+        return Err(invalid(
+            "legacy TGA interleave cannot be combined with a TGA 2.0 footer",
+        ));
+    }
+    let descriptor = options.origin.descriptor() | ((step as u8).trailing_zeros() as u8) << 6;
     output[17] = descriptor | color.alpha_bits;
     let bpp = pixels.format().layout().bytes_per_pixel();
     let row_bytes = width as usize * bpp;
@@ -333,10 +374,12 @@ pub(crate) fn encode(
         }
         stop.check()
             .map_err(|reason| at!(BitmapError::from(reason)))?;
+        let row_from_origin =
+            super::decode::origin_row(height as usize, step, file_y as usize) as u32;
         let source_y = if descriptor & 0x20 != 0 {
-            file_y
+            row_from_origin
         } else {
-            height - file_y - 1
+            height - row_from_origin - 1
         };
         let data = &pixels.row(source_y)[..row_bytes];
         row.clear();
@@ -371,15 +414,9 @@ pub(crate) fn encode(
             output.extend_from_slice(&row);
         }
     }
-    let metadata = &options.metadata;
     let developer_offset = write_developer(&mut output, metadata.developer, stop)?;
     let mut extension_offset = 0;
-    if options.extension
-        || options.gamma.is_some()
-        || options.aspect.is_some()
-        || color.alpha_type == 4
-        || metadata.has_extension()
-    {
+    if write_extension {
         use super::extension::SIZE;
         let mut extension = [0u8; SIZE];
         extension[..2].copy_from_slice(&(SIZE as u16).to_le_bytes());
