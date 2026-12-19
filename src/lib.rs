@@ -465,7 +465,38 @@ fn decode_dispatch<'a>(
 
 // ── PNM encode ───────────────────────────────────────────────────────
 
+pub use pnm::PamInfo;
 pub use pnm::variants::PnmVariant;
+
+/// Read a PAM header, including tuple types with no predefined color semantics.
+/// The payload is not needed and no pixel storage is allocated.
+pub fn inspect_pam(data: &[u8]) -> Result<PamInfo> {
+    pnm::decode::parse_pam_info(data)
+}
+
+/// Decode PAM sample codes exactly and return their declared tuple metadata.
+///
+/// The output uses generic channels and untagged color. The codes are not
+/// normalized, and multi-byte codes are stored in native byte order. Support
+/// for interleaved zenpixels layouts limits the depth to 255 channels.
+pub fn decode_pam_codes(
+    data: &[u8],
+    limits: Option<&Limits>,
+    stop: impl Stop,
+) -> Result<(PamInfo, zenpixels::PixelBuf)> {
+    pnm::decode_pam_codes(data, limits, &stop)
+}
+
+/// Write unnormalized PAM sample codes from a generic U8 or U16 pixel view.
+/// The supplied maximum determines the on-disk width. The tuple type may be empty.
+pub fn encode_pam_codes(
+    pixels: zenpixels::PixelView<'_>,
+    maxval: u16,
+    tuple_type: &str,
+    stop: impl Stop,
+) -> Result<alloc::vec::Vec<u8>> {
+    pnm::encode_pam_codes(pixels, maxval, tuple_type, &stop)
+}
 
 /// Encode a zenpixels view as plain PBM/PGM/PPM or packed PBM.
 ///

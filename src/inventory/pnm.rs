@@ -238,24 +238,16 @@ fn scan_pam(
             return pos;
         };
         let t = text.trim();
-        let kind = if t == "ENDHDR" {
-            PamLine::EndHdr
-        } else if t.starts_with("WIDTH ") {
-            PamLine::Key("WIDTH")
-        } else if t.starts_with("HEIGHT ") {
-            PamLine::Key("HEIGHT")
-        } else if t.starts_with("DEPTH ") {
-            PamLine::Key("DEPTH")
-        } else if t.starts_with("MAXVAL ") {
-            PamLine::Key("MAXVAL")
-        } else if t.starts_with("TUPLTYPE ") {
-            PamLine::Tupltype
-        } else if t.starts_with('#') {
-            PamLine::Comment
-        } else if t.is_empty() {
-            PamLine::Blank
-        } else {
-            PamLine::Unknown
+        let kind = match crate::pnm::decode::pam_line(t) {
+            ("ENDHDR", "") => PamLine::EndHdr,
+            ("WIDTH", _) => PamLine::Key("WIDTH"),
+            ("HEIGHT", _) => PamLine::Key("HEIGHT"),
+            ("DEPTH", _) => PamLine::Key("DEPTH"),
+            ("MAXVAL", _) => PamLine::Key("MAXVAL"),
+            ("TUPLTYPE", _) => PamLine::Tupltype,
+            ("", _) => PamLine::Blank,
+            _ if t.starts_with('#') => PamLine::Comment,
+            _ => PamLine::Unknown,
         };
         if pos < line_end && lines.len() < MAX_RECORDED {
             lines.push((pos..line_end, kind));
@@ -340,12 +332,12 @@ fn push_header_children(
             }
             PamLine::Tupltype => {
                 let t = core::str::from_utf8(text).unwrap_or("").trim();
-                let v = &t.as_bytes()["TUPLTYPE ".len().min(t.len())..];
+                let (_, value) = crate::pnm::decode::pam_line(t);
                 (
                     "TUPLTYPE",
                     Disposition::Dropped,
-                    Some(v),
-                    Some("parsed and dropped (parse_p7_header)".into()),
+                    Some(value.as_bytes()),
+                    Some("used to select the sample layout; available via inspect_pam".into()),
                 )
             }
             PamLine::Comment => {

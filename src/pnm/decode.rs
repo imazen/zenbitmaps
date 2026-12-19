@@ -130,7 +130,13 @@ fn parse_pbm_header(data: &[u8]) -> crate::Result<PnmHeader> {
     })
 }
 
-fn parse_p7_header(data: &[u8]) -> crate::Result<PnmHeader> {
+pub(crate) fn parse_pam_info(data: &[u8]) -> crate::Result<super::PamInfo> {
+    if data.len() < 3 {
+        return Err(whereat::at!(BitmapError::UnexpectedEof));
+    }
+    if &data[..2] != b"P7" {
+        return Err(whereat::at!(BitmapError::UnrecognizedFormat));
+    }
     let mut pos = 2;
     pos = skip_whitespace_and_comments(data, pos)?;
 
@@ -138,7 +144,7 @@ fn parse_p7_header(data: &[u8]) -> crate::Result<PnmHeader> {
     let mut height: Option<u32> = None;
     let mut depth: Option<u32> = None;
     let mut maxval: Option<u32> = None;
-    let mut tupltype: Option<String> = None;
+    let mut tuple_type = String::new();
 
     loop {
         let line_end = data[pos..]
@@ -146,43 +152,39 @@ fn parse_p7_header(data: &[u8]) -> crate::Result<PnmHeader> {
             .position(|&b| b == b'\n')
             .map(|i| pos + i)
             .unwrap_or(data.len());
-        let line = core::str::from_utf8(&data[pos..line_end])
-            .map_err(|_| whereat::at!(BitmapError::InvalidHeader("non-UTF8 in PAM header".into())))?
-            .trim();
-
-        if line == "ENDHDR" {
-            pos = line_end + 1;
-            break;
-        }
-
-        if let Some(rest) = line.strip_prefix("WIDTH ") {
-            width = Some(
-                rest.trim()
-                    .parse()
-                    .map_err(|_| whereat::at!(BitmapError::InvalidHeader("bad WIDTH".into())))?,
-            );
-        } else if let Some(rest) = line.strip_prefix("HEIGHT ") {
-            height = Some(
-                rest.trim()
-                    .parse()
-                    .map_err(|_| whereat::at!(BitmapError::InvalidHeader("bad HEIGHT".into())))?,
-            );
-        } else if let Some(rest) = line.strip_prefix("DEPTH ") {
-            depth = Some(
-                rest.trim()
-                    .parse()
-                    .map_err(|_| whereat::at!(BitmapError::InvalidHeader("bad DEPTH".into())))?,
-            );
-        } else if let Some(rest) = line.strip_prefix("MAXVAL ") {
-            maxval = Some(
-                rest.trim()
-                    .parse()
-                    .map_err(|_| whereat::at!(BitmapError::InvalidHeader("bad MAXVAL".into())))?,
-            );
-        } else if let Some(rest) = line.strip_prefix("TUPLTYPE ") {
-            tupltype = Some(rest.trim().into());
-        } else if line.starts_with('#') {
-            // comment, skip
+        let line = core::str::from_utf8(&data[pos..line_end]).map_err(|_| {
+            whereat::at!(BitmapError::InvalidHeader("non-UTF8 in PAM header".into()))
+        })?;
+        let (key, value) = pam_line(line);
+        let parse = || {
+            value
+                .parse()
+                .map_err(|_| whereat::at!(BitmapError::InvalidHeader(alloc::format!("bad {key}"))))
+        };
+        match key {
+            "ENDHDR" if value.is_empty() && line_end < data.len() => {
+                pos = line_end + 1;
+                break;
+            }
+            "WIDTH" => width = Some(parse()?),
+            "HEIGHT" => height = Some(parse()?),
+            "DEPTH" => depth = Some(parse()?),
+            "MAXVAL" => maxval = Some(parse()?),
+            "TUPLTYPE" => {
+                if value.is_empty() {
+                    return Err(whereat::at!(BitmapError::InvalidHeader(
+                        "empty TUPLTYPE".into()
+                    )));
+                }
+                tuple_type
+                    .try_reserve(value.len() + 1)
+                    .map_err(|_| whereat::at!(BitmapError::OutOfMemory("PAM tuple type".into())))?;
+                if !tuple_type.is_empty() {
+                    tuple_type.push(' ');
+                }
+                tuple_type.push_str(value);
+            }
+            _ => {}
         }
 
         pos = if line_end < data.len() {
@@ -222,7 +224,31 @@ fn parse_p7_header(data: &[u8]) -> crate::Result<PnmHeader> {
             "PAM MAXVAL {maxval} must be in 1..=65535"
         ))));
     }
-    let tuple = tupltype.as_deref().unwrap_or_default();
+    Ok(super::PamInfo {
+        width,
+        height,
+        depth,
+        maxval: maxval as u16,
+        tuple_type,
+        raster_offset: pos,
+    })
+}
+
+pub(crate) fn pam_line(line: &str) -> (&str, &str) {
+    let line = line.trim_ascii();
+    line.split_once(|c: char| c.is_ascii_whitespace())
+        .map_or((line, ""), |(key, rest)| (key, rest.trim_ascii()))
+}
+
+fn parse_p7_header(data: &[u8]) -> crate::Result<PnmHeader> {
+    let info = parse_pam_info(data)?;
+    let (width, height, depth, maxval) = (
+        info.width(),
+        info.height(),
+        info.depth(),
+        u32::from(info.maxval()),
+    );
+    let tuple = info.tuple_type();
     if matches!(tuple, "BLACKANDWHITE" | "BLACKANDWHITE_ALPHA") && maxval != 1 {
         return Err(whereat::at!(BitmapError::InvalidHeader(
             "PAM black-and-white tuples require MAXVAL 1".into()
@@ -254,7 +280,7 @@ fn parse_p7_header(data: &[u8]) -> crate::Result<PnmHeader> {
         depth,
         layout,
         pfm_scale: 0.0,
-        data_offset: pos,
+        data_offset: info.raster_offset(),
     })
 }
 

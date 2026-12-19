@@ -12,6 +12,7 @@ use crate::decode::DecodeOutput;
 use crate::error::BitmapError;
 use crate::limits::{self, Limits};
 use crate::pixel::PixelLayout;
+use alloc::vec::Vec;
 use enough::Stop;
 
 /// Which PNM sub-format to use (internal).
@@ -22,6 +23,207 @@ pub(crate) enum PnmFormat {
     Ppm,
     Pam,
     Pfm,
+}
+
+/// The dimensions and sample encoding declared by a PAM header.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PamInfo {
+    width: u32,
+    height: u32,
+    depth: u32,
+    maxval: u16,
+    tuple_type: alloc::string::String,
+    raster_offset: usize,
+}
+
+impl PamInfo {
+    /// Width of the PAM raster in pixels.
+    pub fn width(&self) -> u32 {
+        self.width
+    }
+    /// Height of the PAM raster in pixels.
+    pub fn height(&self) -> u32 {
+        self.height
+    }
+    /// Number of sample codes per pixel.
+    pub fn depth(&self) -> u32 {
+        self.depth
+    }
+    /// Largest valid sample code in the file.
+    pub fn maxval(&self) -> u16 {
+        self.maxval
+    }
+    /// Tuple type, joining repeated `TUPLTYPE` values with a space.
+    pub fn tuple_type(&self) -> &str {
+        &self.tuple_type
+    }
+    /// Byte offset of the raster from the start of this PAM image.
+    pub fn raster_offset(&self) -> usize {
+        self.raster_offset
+    }
+}
+
+pub(crate) fn decode_pam_codes(
+    data: &[u8],
+    limits: Option<&Limits>,
+    stop: &dyn Stop,
+) -> crate::Result<(PamInfo, zenpixels::PixelBuf)> {
+    use crate::error::UnsupportedKind;
+    use whereat::at;
+    use zenpixels::{
+        AlphaMode, ChannelOrder, ColorSpace, PixelBuf, PixelFormat, SampleLayout, SampleType,
+    };
+
+    stop.check()
+        .map_err(|reason| at!(BitmapError::from(reason)))?;
+    let info = decode::parse_pam_info(data)?;
+    let (width, height) = (info.width, info.height);
+    limits::check_dimensions(width, height, limits)?;
+    let depth = u8::try_from(info.depth).map_err(|_| {
+        at!(BitmapError::UnsupportedVariant(
+            UnsupportedKind::Feature,
+            "interleaved PAM output supports at most 255 channels".into(),
+        ))
+    })?;
+    let wide = info.maxval > 255;
+    let sample = if wide {
+        SampleType::U16
+    } else {
+        SampleType::U8
+    };
+    let layout = SampleLayout::new(sample, ChannelOrder::Generic(depth));
+    let format = PixelFormat::new(layout, ColorSpace::untagged(depth, AlphaMode::None))
+        .map_err(|error| at!(BitmapError::InvalidData(alloc::format!("{error}"))))?;
+    let len = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|n| n.checked_mul(layout.bytes_per_pixel()))
+        .ok_or_else(|| at!(BitmapError::DimensionsTooLarge { width, height }))?;
+    limits::check_output_size(len, limits)?;
+    let source = data[info.raster_offset..]
+        .get(..len)
+        .ok_or_else(|| at!(BitmapError::UnexpectedEof))?;
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve_exact(len)
+        .map_err(|_| at!(BitmapError::OutOfMemory("PAM samples".into())))?;
+    let maxval = info.maxval;
+    for block in source.chunks(16_384) {
+        stop.check()
+            .map_err(|reason| at!(BitmapError::from(reason)))?;
+        if wide {
+            for &word in block.as_chunks::<2>().0 {
+                let value = u16::from_be_bytes(word);
+                if value > maxval {
+                    return Err(at!(BitmapError::InvalidData(
+                        "PAM sample exceeds MAXVAL".into()
+                    )));
+                }
+                bytes.extend_from_slice(&value.to_ne_bytes());
+            }
+        } else {
+            if maxval < 255 && block.iter().any(|&value| u16::from(value) > maxval) {
+                return Err(at!(BitmapError::InvalidData(
+                    "PAM sample exceeds MAXVAL".into()
+                )));
+            }
+            bytes.extend_from_slice(block);
+        }
+    }
+    let pixels =
+        PixelBuf::from_bytes(bytes, width, height, format).map_err(crate::decode::buffer_error)?;
+    Ok((info, pixels))
+}
+
+pub(crate) fn encode_pam_codes(
+    pixels: zenpixels::PixelView<'_>,
+    maxval: u16,
+    tuple_type: &str,
+    stop: &dyn Stop,
+) -> crate::Result<Vec<u8>> {
+    use whereat::at;
+    use zenpixels::{ChannelOrder, SampleType};
+
+    let format = pixels.format();
+    let ChannelOrder::Generic(depth) = format.order() else {
+        return Err(at!(BitmapError::InvalidData(
+            "PAM codes require generic channels".into()
+        )));
+    };
+    if !format.packing().is_full() || !matches!(format.sample(), SampleType::U8 | SampleType::U16) {
+        return Err(at!(BitmapError::InvalidData(
+            "PAM codes require packed U8 or U16".into()
+        )));
+    }
+    if maxval == 0
+        || tuple_type
+            .bytes()
+            .any(|b| !matches!(b, b' '..=b'~' | b'\t'))
+    {
+        return Err(at!(BitmapError::InvalidHeader(
+            "invalid PAM MAXVAL or tuple type".into()
+        )));
+    }
+    let (width, height) = (pixels.width(), pixels.height());
+    if width == 0 || height == 0 || depth == 0 {
+        return Err(at!(BitmapError::InvalidHeader(
+            "PAM width, height, and depth must be nonzero".into()
+        )));
+    }
+    let tuple_type = tuple_type.trim_ascii();
+    let header =
+        alloc::format!("P7\nWIDTH {width}\nHEIGHT {height}\nDEPTH {depth}\nMAXVAL {maxval}\n");
+    let bytes_per_code = if maxval > 255 { 2 } else { 1 };
+    let samples_per_row = (width as usize).checked_mul(usize::from(depth));
+    let size = samples_per_row
+        .and_then(|n| n.checked_mul(height as usize))
+        .and_then(|n| n.checked_mul(bytes_per_code))
+        .and_then(|n| n.checked_add(header.len()))
+        .and_then(|n| n.checked_add(tuple_type.len()))
+        .and_then(|n| n.checked_add(16))
+        .ok_or_else(|| at!(BitmapError::DimensionsTooLarge { width, height }))?;
+    stop.check()
+        .map_err(|reason| at!(BitmapError::from(reason)))?;
+    let mut out = Vec::new();
+    out.try_reserve_exact(size)
+        .map_err(|_| at!(BitmapError::OutOfMemory("PAM output".into())))?;
+    out.extend_from_slice(header.as_bytes());
+    if !tuple_type.is_empty() {
+        out.extend_from_slice(b"TUPLTYPE ");
+        out.extend_from_slice(tuple_type.as_bytes());
+        out.push(b'\n');
+    }
+    out.extend_from_slice(b"ENDHDR\n");
+    let stride = width as usize * format.layout().bytes_per_pixel();
+    for y in 0..height {
+        for block in pixels.row(y)[..stride].chunks(16_384) {
+            stop.check()
+                .map_err(|reason| at!(BitmapError::from(reason)))?;
+            if format.sample() == SampleType::U8 {
+                for &code in block {
+                    push_pam_code(&mut out, u16::from(code), maxval)?;
+                }
+            } else {
+                for &code in block.as_chunks::<2>().0 {
+                    push_pam_code(&mut out, u16::from_ne_bytes(code), maxval)?;
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn push_pam_code(out: &mut Vec<u8>, code: u16, maxval: u16) -> crate::Result<()> {
+    if code > maxval {
+        return Err(whereat::at!(BitmapError::InvalidData(
+            "PAM sample exceeds MAXVAL".into()
+        )));
+    }
+    if maxval > 255 {
+        out.extend_from_slice(&code.to_be_bytes());
+    } else {
+        out.push(code as u8);
+    }
+    Ok(())
 }
 
 /// Parsed PNM header (internal).
