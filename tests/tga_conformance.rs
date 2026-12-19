@@ -986,3 +986,64 @@ fn tga_aspect_only_extension_preserves_default_color() {
     assert_eq!(decoded.format(), &format);
     assert_eq!(decoded.as_view().row(0), pixels);
 }
+
+#[test]
+fn tga_ancillary_fields_preserve_offsets_and_payloads() {
+    use zenbitmaps::{
+        TgaMetadata, TgaWriteOptions, encode_tga_with_options, inspect_tga_developer,
+        inspect_tga_extension,
+    };
+    use zenpixels::{PixelFormat, PixelView};
+
+    let data = [19, 25, 49, 100, 22, 14, 90, 14, 33, 7, 1, 3];
+    let format = PixelFormat::RGB8_SRGB;
+    let view = PixelView::from_bytes(&data, 2, 2, &format).unwrap();
+    let stamp = PixelView::from_bytes(&data[..3], 1, 1, &format).unwrap();
+    let developer: [(u16, &[u8]); 2] = [(42, b"data"), (256, b"")];
+    let correction = [0x37; 2048];
+    let metadata = TgaMetadata::new()
+        .with_author("Bitmap Test")
+        .with_color_correction(&correction)
+        .with_scanline_table(true)
+        .with_postage_stamp(&stamp)
+        .with_developer_entries(&developer);
+    let bytes = encode_tga_with_options(
+        view,
+        TgaWriteOptions::new().with_metadata(metadata),
+        Unstoppable,
+    )
+    .unwrap();
+
+    let extension = inspect_tga_extension(&bytes).unwrap().unwrap();
+    assert_eq!(extension.author(), b"Bitmap Test");
+    assert_eq!(
+        extension.color_correction_table().unwrap(),
+        Some(&correction)
+    );
+    assert_eq!(
+        extension.postage_stamp().unwrap().unwrap(),
+        &[1, 1, 49, 25, 19]
+    );
+    let lines = extension.scanline_table().unwrap().unwrap();
+    assert_eq!(lines.len(), 2);
+    assert_eq!(u32::from_le_bytes(lines[0]), 18);
+    assert_eq!(u32::from_le_bytes(lines[1]), 24);
+
+    let directory = inspect_tga_developer(&bytes).unwrap().unwrap();
+    assert_eq!(directory.len(), 2);
+    assert_eq!(directory.entry(0).unwrap(), developer[0]);
+    assert_eq!(directory.entry(1).unwrap(), developer[1]);
+    assert!(directory.entry(2).is_err());
+
+    let mut malformed = bytes.clone();
+    let footer = malformed.len() - 26;
+    let directory = u32::from_le_bytes(*malformed[footer + 4..].first_chunk().unwrap()) as usize;
+    malformed[directory + 4..directory + 8].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert!(
+        inspect_tga_developer(&malformed)
+            .unwrap()
+            .unwrap()
+            .entry(0)
+            .is_err()
+    );
+}

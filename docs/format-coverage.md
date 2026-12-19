@@ -71,7 +71,7 @@ stored samples and attach extension gamma and alpha association.
 
 - [x] Read the TGA 2.0 extension and honor gamma and alpha association.
 - [x] Write v2 gamma, pixel aspect and alpha association.
-- [ ] Support developer data, color corrections, postage stamps, scanline
+- [x] Read and write developer data, color corrections, postage stamps, scanline
   tables and author fields.
 - [x] Write raw and RLE palette files and packed truecolor variants with
   all four origins. Support both 8-bit and 16-bit palette indices.

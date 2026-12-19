@@ -785,7 +785,13 @@ pub fn decode_tga_with_limits<'a>(
 }
 
 #[cfg(feature = "tga")]
-pub use tga::{TgaCompression, TgaExtension};
+pub use tga::{TgaCompression, TgaDeveloperDirectory, TgaExtension};
+
+/// Inspect the developer directory referenced by a TGA 2.0 footer.
+#[cfg(feature = "tga")]
+pub fn inspect_tga_developer(data: &[u8]) -> Result<Option<TgaDeveloperDirectory<'_>>> {
+    tga::extension::inspect_developer(data)
+}
 
 /// Inspect the TGA 2.0 extension without decoding pixels.
 #[cfg(feature = "tga")]
@@ -812,13 +818,13 @@ pub fn decode_tga_raster(
 }
 
 #[cfg(feature = "tga")]
-pub use tga::variants::{TgaOrigin, TgaWriteOptions};
+pub use tga::variants::{TgaMetadata, TgaOrigin, TgaWriteOptions};
 
 /// Encode a truecolor or grayscale TGA, including RGB555 and ARGB1555 views.
 #[cfg(feature = "tga")]
 pub fn encode_tga_with_options(
     pixels: zenpixels::PixelView<'_>,
-    options: TgaWriteOptions,
+    options: TgaWriteOptions<'_>,
     stop: impl Stop,
 ) -> Result<alloc::vec::Vec<u8>> {
     tga::variants::encode(pixels, None, options, &stop)
@@ -831,7 +837,7 @@ pub fn encode_tga_indexed(
     indices: zenpixels::PixelView<'_>,
     palette: zenpixels::PixelView<'_>,
     palette_start: u16,
-    options: TgaWriteOptions,
+    options: TgaWriteOptions<'_>,
     stop: impl Stop,
 ) -> Result<alloc::vec::Vec<u8>> {
     tga::variants::encode(indices, Some((palette, palette_start)), options, &stop)
