@@ -90,6 +90,11 @@ jobs:
       - name: Check (--all-features)
         run: cargo check --all-features
 
+      - name: Test zenpnm with and without optional features
+        run: |
+          cargo test --locked -p zenpnm --no-default-features
+          cargo test --locked -p zenpnm --all-features
+
   i686:
     name: Test (i686)
     runs-on: ubuntu-latest

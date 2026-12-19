@@ -12,7 +12,9 @@
 
 use alloc::borrow::Cow;
 use alloc::string::String;
+#[cfg(any(feature = "bmp", feature = "tga"))]
 use alloc::vec::Vec;
+#[cfg(any(feature = "bmp", feature = "tga"))]
 use core::ops::Range;
 
 use zencodec::inventory::{
@@ -87,11 +89,13 @@ pub(crate) fn label(bytes: &[u8]) -> Cow<'static, str> {
 }
 
 /// The bytes of a NUL-terminated field (the whole slice when no NUL).
+#[cfg(any(feature = "bmp", feature = "tga"))]
 pub(crate) fn cstr(bytes: &[u8]) -> &[u8] {
     let n = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
     &bytes[..n]
 }
 
+#[cfg(any(feature = "bmp", feature = "tga"))]
 pub(crate) fn u16_le(d: &[u8], at: u64) -> Option<u16> {
     let at = usize::try_from(at).ok()?;
     Some(u16::from_le_bytes(
@@ -99,6 +103,7 @@ pub(crate) fn u16_le(d: &[u8], at: u64) -> Option<u16> {
     ))
 }
 
+#[cfg(any(feature = "bmp", feature = "tga"))]
 pub(crate) fn u32_le(d: &[u8], at: u64) -> Option<u32> {
     let at = usize::try_from(at).ok()?;
     Some(u32::from_le_bytes(
@@ -114,6 +119,7 @@ pub(crate) fn u32_be(d: &[u8], at: u64) -> Option<u32> {
 }
 
 /// The input as a byte slice for a clipped range.
+#[cfg(any(feature = "bmp", feature = "tga"))]
 pub(crate) fn slice<'a>(d: &'a [u8], r: &Range<u64>) -> &'a [u8] {
     let s = usize::try_from(r.start).unwrap_or(usize::MAX).min(d.len());
     let e = usize::try_from(r.end).unwrap_or(usize::MAX).min(d.len());
@@ -121,6 +127,7 @@ pub(crate) fn slice<'a>(d: &'a [u8], r: &Range<u64>) -> &'a [u8] {
 }
 
 /// `start..start+len`, clipped to the input. `None` when nothing is left.
+#[cfg(any(feature = "bmp", feature = "tga"))]
 pub(crate) fn clip(start: u64, len: u64, input_len: u64) -> Option<Range<u64>> {
     let end = start.checked_add(len)?.min(input_len);
     (start < end).then_some(start..end)
@@ -129,11 +136,13 @@ pub(crate) fn clip(start: u64, len: u64, input_len: u64) -> Option<Range<u64>> {
 /// Top-level byte ranges already claimed, so optional parts (a profile, a
 /// developer area) that a corrupt offset points into other parts are dropped
 /// instead of producing overlapping siblings.
+#[cfg(any(feature = "bmp", feature = "tga"))]
 #[derive(Default)]
 pub(crate) struct Claimed {
     ranges: Vec<Range<u64>>,
 }
 
+#[cfg(any(feature = "bmp", feature = "tga"))]
 impl Claimed {
     pub(crate) fn is_free(&self, r: &Range<u64>) -> bool {
         self.ranges
@@ -200,6 +209,7 @@ pub(crate) fn trailer(inv: &mut Inventory, from: u64, detail: Option<String>) ->
 /// Cover every hole in `span` among the top-level parts with a gap part.
 ///
 /// `disposition_for(hole)` picks the disposition and detail for each hole.
+#[cfg(any(feature = "bmp", feature = "tga"))]
 pub(crate) fn fill_top_level_holes(
     inv: &mut Inventory,
     span: Range<u64>,

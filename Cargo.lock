@@ -1223,7 +1223,7 @@ dependencies = [
 
 [[package]]
 name = "zenbitmaps"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "archmage",
  "bytemuck",
@@ -1422,6 +1422,16 @@ dependencies = [
  "zenpixels",
  "zenpixels-convert",
  "zenquant",
+]
+
+[[package]]
+name = "zenpnm"
+version = "0.2.0"
+dependencies = [
+ "zenbitmaps",
+ "zencodec",
+ "zencodec-io",
+ "zenpixels",
 ]
 
 [[package]]
