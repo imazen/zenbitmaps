@@ -782,6 +782,7 @@ impl zencodec::decode::DecoderConfig for QoiDecoderConfig {
             pulse: zencodec::SharedPulse::default(),
             max_input_bytes: None,
             alloc_pref: AllocPref::CodecDefault,
+            strict: false,
         }
     }
 }
@@ -795,6 +796,7 @@ pub struct QoiDecodeJob {
     pulse: zencodec::SharedPulse,
     max_input_bytes: Option<u64>,
     alloc_pref: AllocPref,
+    strict: bool,
 }
 
 fn qoi_cicp(is_linear: bool) -> zencodec::Cicp {
@@ -832,6 +834,31 @@ impl<'a> zencodec::decode::DecodeJob<'a> for QoiDecodeJob {
         self
     }
 
+    fn try_set_policy(
+        &mut self,
+        policy: zencodec::decode::DecodePolicy,
+    ) -> Result<(), zencodec::UnsupportedOperation> {
+        let mut remainder = policy;
+        remainder.strict = None;
+        for setting in [
+            &mut remainder.allow_icc,
+            &mut remainder.allow_exif,
+            &mut remainder.allow_xmp,
+            &mut remainder.allow_progressive,
+            &mut remainder.allow_animation,
+            &mut remainder.allow_truncated,
+        ] {
+            if *setting == Some(false) {
+                *setting = None;
+            }
+        }
+        if remainder != zencodec::decode::DecodePolicy::none() {
+            return Err(zencodec::UnsupportedOperation::DecodePolicy);
+        }
+        self.strict = policy.strict == Some(true) || policy.allow_truncated == Some(false);
+        Ok(())
+    }
+
     fn probe(&self, data: &[u8]) -> Result<ImageInfo, Self::Error> {
         let hdr = crate::qoi::decode::parse_header(data).map_err(zencodec::CodecError::of)?;
         Ok(qoi_image_info(&hdr))
@@ -857,7 +884,7 @@ impl<'a> zencodec::decode::DecodeJob<'a> for QoiDecodeJob {
             self.max_input_bytes,
             limits,
             output,
-            crate::inventory::qoi::walk,
+            |data, control| crate::inventory::qoi::walk(data, control, self.strict),
         )
     }
 
@@ -882,6 +909,7 @@ impl<'a> zencodec::decode::DecodeJob<'a> for QoiDecodeJob {
             pulse: self.pulse,
             alloc_pref: self.alloc_pref,
             preferred: preferred.to_vec(),
+            strict: self.strict,
         })
     }
 
@@ -946,7 +974,16 @@ impl<'a> zencodec::decode::DecodeJob<'a> for QoiDecodeJob {
             limits.as_ref(),
         )?;
         QoiStreamingDecoder::create(
-            data, info, descriptor, width, height, has_alpha, row_bytes, self.pulse, conversion,
+            data,
+            info,
+            descriptor,
+            width,
+            height,
+            has_alpha,
+            row_bytes,
+            self.pulse,
+            conversion,
+            self.strict,
         )
     }
 
@@ -1000,6 +1037,7 @@ impl QoiDecodeJob {
             pulse: self.pulse,
             limits,
             max_input_bytes: self.max_input_bytes,
+            strict: self.strict,
         })
     }
 }
@@ -1036,6 +1074,7 @@ pub struct QoiIncrementalDecoder {
     pulse: zencodec::SharedPulse,
     limits: Option<Limits>,
     max_input_bytes: Option<u64>,
+    strict: bool,
 }
 
 type QoiStepError = zencodec::decode::StepError<At<zencodec::CodecError>>;
@@ -1148,16 +1187,29 @@ impl QoiIncrementalDecoder {
             }
             return Ok(self.need(QOI_HEADER_BYTES));
         }
-        let desc = self.descriptor.as_ref().expect("set with info");
         let (width, height, row_bytes) = (self.width, self.height, self.row_bytes);
 
         if self.next_row >= height {
+            let used = if self.strict {
+                let marker = crate::qoi::decode::END_MARKER.len();
+                if !at_end && here.len() <= marker {
+                    return Ok(self.need(marker + usize::from(here.len() == marker)));
+                }
+                self.state.validate_end(here).map_err(|error| {
+                    zencodec::decode::StepError::Codec(zencodec::CodecError::of(error))
+                })?;
+                self.advance(marker)?;
+                marker
+            } else {
+                0
+            };
             sink.finish().map_err(zencodec::decode::StepError::Sink)?;
+            let desc = self.descriptor.as_ref().expect("set with info");
             let output = self.conversion.as_ref().map_or(desc, |c| c.format());
             let info = zencodec::decode::OutputInfo::full_decode(width, height, output.clone())
                 .with_alpha(self.has_alpha);
             self.done = Some(info.clone());
-            return Ok(Progress::new(0, Event::Done(info)));
+            return Ok(Progress::new(used, Event::Done(info)));
         }
 
         let remaining = height - self.next_row;
@@ -1177,6 +1229,7 @@ impl QoiIncrementalDecoder {
         }
 
         let y = self.next_row;
+        let desc = self.descriptor.as_ref().expect("set with info");
         let used = super::decode_selection::decode_rows(
             self.conversion.as_mut(),
             sink,
@@ -1266,6 +1319,7 @@ pub struct QoiDecoder<'a> {
     pulse: zencodec::SharedPulse,
     alloc_pref: AllocPref,
     preferred: Vec<PixelFormat>,
+    strict: bool,
 }
 
 impl QoiDecoder<'_> {
@@ -1284,6 +1338,7 @@ impl zencodec::decode::Decode for QoiDecoder<'_> {
             &self.data,
             limits,
             self.alloc_pref,
+            self.strict,
             stop,
         )
         .map_err(zencodec::CodecError::of)?;
@@ -1311,6 +1366,7 @@ pub struct QoiStreamingDecoder<'a> {
     byte_offset: usize,
     state: crate::qoi::decode::QoiDecodeState,
     pulse: zencodec::SharedPulse,
+    strict: bool,
 }
 
 impl<'a> QoiStreamingDecoder<'a> {
@@ -1325,6 +1381,7 @@ impl<'a> QoiStreamingDecoder<'a> {
         row_bytes: usize,
         pulse: zencodec::SharedPulse,
         conversion: Option<super::decode_selection::DecodeRowConversion>,
+        strict: bool,
     ) -> Result<Self, At<zencodec::CodecError>> {
         Ok(Self {
             conversion,
@@ -1339,6 +1396,7 @@ impl<'a> QoiStreamingDecoder<'a> {
             byte_offset: 14, // skip QOI header
             state: crate::qoi::decode::QoiDecodeState::new(),
             pulse,
+            strict,
         })
     }
 }
@@ -1376,6 +1434,11 @@ impl zencodec::decode::StreamingDecode for QoiStreamingDecoder<'_> {
 
         let y = self.current_row;
         self.current_row += 1;
+        if self.strict && self.current_row == self.height {
+            self.state
+                .validate_end(&self.data[self.byte_offset..])
+                .map_err(zencodec::CodecError::of)?;
+        }
         let stride = self.row_buf.len();
         let slice = PixelView::new(&self.row_buf, self.width, 1, stride, &self.descriptor)
             .map_err(|inner| {

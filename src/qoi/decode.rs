@@ -11,6 +11,8 @@ use crate::alloc_util::{self, AllocPref};
 use crate::error::{BitmapError, UnsupportedKind};
 use crate::qoi::rapid_qoi;
 
+pub(crate) const END_MARKER: [u8; 8] = [0, 0, 0, 0, 0, 0, 0, 1];
+
 /// Parsed QOI header info.
 pub(crate) struct QoiHeaderInfo {
     pub width: u32,
@@ -106,6 +108,7 @@ pub(crate) fn decode_pixels(
     height: u32,
     has_alpha: bool,
     alloc_pref: AllocPref,
+    strict: bool,
     stop: &dyn Stop,
 ) -> crate::Result<Vec<u8>> {
     let channels: usize = if has_alpha { 4 } else { 3 };
@@ -125,10 +128,9 @@ pub(crate) fn decode_pixels(
         .get(14..)
         .ok_or_else(|| whereat::at!(BitmapError::UnexpectedEof))?;
 
+    let mut state = QoiDecodeState::new();
+    let mut offset = 0;
     if has_alpha {
-        let mut state = QoiDecodeState::new();
-        let mut offset = 0;
-
         for row_idx in 0..height as usize {
             if row_idx % 16 == 0 {
                 stop.check()
@@ -142,9 +144,6 @@ pub(crate) fn decode_pixels(
             offset += consumed;
         }
     } else {
-        let mut state = QoiDecodeState::new();
-        let mut offset = 0;
-
         for row_idx in 0..height as usize {
             if row_idx % 16 == 0 {
                 stop.check()
@@ -159,6 +158,9 @@ pub(crate) fn decode_pixels(
         }
     }
 
+    if strict {
+        state.validate_end(&encoded[offset..])?;
+    }
     Ok(output)
 }
 
@@ -191,6 +193,23 @@ impl QoiDecodeState {
             px: [0, 0, 0, 255],
             run: 0,
         }
+    }
+
+    pub(crate) fn validate_end(&self, remaining: &[u8]) -> crate::Result<()> {
+        if self.run != 0 {
+            return Err(whereat::at!(BitmapError::InvalidData(
+                "QOI run exceeds image dimensions".into()
+            )));
+        }
+        if remaining.len() < END_MARKER.len() {
+            return Err(whereat::at!(BitmapError::UnexpectedEof));
+        }
+        if remaining != END_MARKER {
+            return Err(whereat::at!(BitmapError::InvalidData(
+                "QOI requires an end marker with no trailing bytes".into()
+            )));
+        }
+        Ok(())
     }
 
     /// Decode QOI chunks from `bytes` into `out`, filling exactly `out.len()`

@@ -741,6 +741,64 @@ pub fn encode_qoi(
     qoi::encode(pixels, width, height, layout, false, &stop)
 }
 
+/// Decode a complete QOI file, requiring a valid end marker and exact pixel count.
+#[cfg(feature = "qoi")]
+pub fn decode_qoi_strict<'a>(
+    data: &'a [u8],
+    limits: Option<&Limits>,
+    stop: impl Stop,
+) -> Result<DecodeOutput<'a>> {
+    Ok(qoi::decode_with_header_and_alloc_pref(
+        data,
+        limits,
+        alloc_util::AllocPref::CodecDefault,
+        true,
+        &stop,
+    )?
+    .0)
+}
+
+/// Encode a zenpixels view as QOI with its sRGB or linear-sRGB transfer flag.
+/// Supports RGB/BGR and straight-alpha RGBA/BGRA with 8-bit samples.
+#[cfg(feature = "qoi")]
+pub fn encode_qoi_view(
+    view: zenpixels::PixelView<'_>,
+    stop: impl Stop,
+) -> Result<alloc::vec::Vec<u8>> {
+    use zenpixels::{AlphaMode, ChannelOrder, ColorSpace, SampleType};
+    let unsupported = || {
+        whereat::at!(BitmapError::UnsupportedVariant(
+            crate::UnsupportedKind::Feature,
+            "QOI requires 8-bit sRGB or linear-sRGB pixels".into()
+        ))
+    };
+    let format = view.format();
+    let layout = match (format.sample(), format.order(), format.alpha()) {
+        (SampleType::U8, ChannelOrder::Rgb, AlphaMode::None) => PixelLayout::Rgb8,
+        (SampleType::U8, ChannelOrder::Bgr, AlphaMode::None) => PixelLayout::Bgr8,
+        (SampleType::U8, ChannelOrder::Rgba, AlphaMode::Straight) => PixelLayout::Rgba8,
+        (SampleType::U8, ChannelOrder::Bgra, AlphaMode::Straight) => PixelLayout::Bgra8,
+        _ => return Err(unsupported()),
+    };
+    if !format.packing().is_full() {
+        return Err(unsupported());
+    }
+    let color = format.color().clone().with_alpha(AlphaMode::None);
+    let linear = if color == ColorSpace::LINEAR_SRGB {
+        true
+    } else if color == ColorSpace::SRGB {
+        false
+    } else {
+        return Err(unsupported());
+    };
+    stop.check()
+        .map_err(|reason| whereat::at!(BitmapError::from(reason)))?;
+    let bytes = view
+        .to_contiguous_bytes()
+        .map_err(crate::decode::buffer_error)?;
+    qoi::encode(&bytes, view.width(), view.height(), layout, linear, &stop)
+}
+
 // ── BMP (auto-detected, or explicit) ─────────────────────────────────
 
 /// Probe BMP metadata without decoding pixels.
