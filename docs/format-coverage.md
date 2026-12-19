@@ -47,7 +47,8 @@ sRGB convention.
 - [x] Inspect arbitrary PAM tuple names and repeated TUPLTYPE values, and
   read and write exact sample codes in generic zenpixels layouts through 255
   channels. Recognized grayscale and RGB alpha tuples also have display paths.
-- [ ] Add a representation for PAM depths beyond interleaved zenpixels capacity.
+- [x] Read and write PAM depths beyond the interleaved layout capacity using
+  one-channel zenpixels rows of exact codes.
 - [x] Read and write binary multi-image sequences and select BT.709, sRGB, or linear transfer explicitly.
 - [x] Write either PFM byte order and non-unit scales in the historical
   zenbitmaps or Netpbm convention. Validate the Netpbm writer and reader with

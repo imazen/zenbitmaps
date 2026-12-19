@@ -234,3 +234,42 @@ fn pam_named_tuple_keeps_exact_codes_and_joins_tuple_lines() {
     );
     assert!(zenbitmaps::decode_pam_codes(&data[..data.len() - 1], None, Unstoppable).is_err());
 }
+
+#[test]
+fn wide_pam_tuples_use_exact_single_channel_rows() {
+    use zenbitmaps::{decode_pam_codes, encode_pam_code_rows};
+
+    let mut data =
+        b"P7\nWIDTH 2\nHEIGHT 2\nDEPTH 257\nMAXVAL 4095\nTUPLTYPE SPECTRAL\nENDHDR\n".to_vec();
+    let codes: Vec<u16> = (0..1028).map(|i| (i * 253) as u16 % 4096).collect();
+    for &value in &codes {
+        data.extend_from_slice(&value.to_be_bytes());
+    }
+    let (info, buffer) = decode_pam_codes(&data, None, Unstoppable).unwrap();
+    assert_eq!((info.width(), info.height(), info.depth()), (2, 2, 257));
+    let view = buffer.as_view();
+    assert_eq!((view.width(), view.height()), (514, 2));
+    for y in 0..2 {
+        for (&bytes, &code) in view
+            .row(y)
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .zip(&codes[y as usize * 514..])
+        {
+            assert_eq!(u16::from_ne_bytes(bytes), code);
+        }
+    }
+    assert_eq!(
+        encode_pam_code_rows(
+            view.clone(),
+            info.depth(),
+            info.maxval(),
+            info.tuple_type(),
+            Unstoppable
+        )
+        .unwrap(),
+        data
+    );
+    assert!(encode_pam_code_rows(view, 256, 4095, "SPECTRAL", Unstoppable).is_err());
+}

@@ -69,7 +69,6 @@ pub(crate) fn decode_pam_codes(
     limits: Option<&Limits>,
     stop: &dyn Stop,
 ) -> crate::Result<(PamInfo, zenpixels::PixelBuf)> {
-    use crate::error::UnsupportedKind;
     use whereat::at;
     use zenpixels::{
         AlphaMode, ChannelOrder, ColorSpace, PixelBuf, PixelFormat, SampleLayout, SampleType,
@@ -80,22 +79,24 @@ pub(crate) fn decode_pam_codes(
     let info = decode::parse_pam_info(data)?;
     let (width, height) = (info.width, info.height);
     limits::check_dimensions(width, height, limits)?;
-    let depth = u8::try_from(info.depth).map_err(|_| {
-        at!(BitmapError::UnsupportedVariant(
-            UnsupportedKind::Feature,
-            "interleaved PAM output supports at most 255 channels".into(),
-        ))
-    })?;
+    let (stored_width, channels) = if let Ok(channels) = u8::try_from(info.depth) {
+        (width, channels)
+    } else {
+        let samples = width
+            .checked_mul(info.depth)
+            .ok_or_else(|| at!(BitmapError::DimensionsTooLarge { width, height }))?;
+        (samples, 1)
+    };
     let wide = info.maxval > 255;
     let sample = if wide {
         SampleType::U16
     } else {
         SampleType::U8
     };
-    let layout = SampleLayout::new(sample, ChannelOrder::Generic(depth));
-    let format = PixelFormat::new(layout, ColorSpace::untagged(depth, AlphaMode::None))
+    let layout = SampleLayout::new(sample, ChannelOrder::Generic(channels));
+    let format = PixelFormat::new(layout, ColorSpace::untagged(channels, AlphaMode::None))
         .map_err(|error| at!(BitmapError::InvalidData(alloc::format!("{error}"))))?;
-    let len = (width as usize)
+    let len = (stored_width as usize)
         .checked_mul(height as usize)
         .and_then(|n| n.checked_mul(layout.bytes_per_pixel()))
         .ok_or_else(|| at!(BitmapError::DimensionsTooLarge { width, height }))?;
@@ -130,13 +131,14 @@ pub(crate) fn decode_pam_codes(
             bytes.extend_from_slice(block);
         }
     }
-    let pixels =
-        PixelBuf::from_bytes(bytes, width, height, format).map_err(crate::decode::buffer_error)?;
+    let pixels = PixelBuf::from_bytes(bytes, stored_width, height, format)
+        .map_err(crate::decode::buffer_error)?;
     Ok((info, pixels))
 }
 
 pub(crate) fn encode_pam_codes(
     pixels: zenpixels::PixelView<'_>,
+    row_depth: Option<u32>,
     maxval: u16,
     tuple_type: &str,
     stop: &dyn Stop,
@@ -164,7 +166,20 @@ pub(crate) fn encode_pam_codes(
             "invalid PAM MAXVAL or tuple type".into()
         )));
     }
-    let (width, height) = (pixels.width(), pixels.height());
+    let height = pixels.height();
+    let (width, depth) = match row_depth {
+        Some(tuple_depth)
+            if depth == 1 && tuple_depth > 0 && pixels.width().is_multiple_of(tuple_depth) =>
+        {
+            (pixels.width() / tuple_depth, tuple_depth)
+        }
+        Some(_) => {
+            return Err(at!(BitmapError::InvalidData(
+                "PAM code rows require one channel and a whole number of tuples per row".into(),
+            )));
+        }
+        None => (pixels.width(), u32::from(depth)),
+    };
     if width == 0 || height == 0 || depth == 0 {
         return Err(at!(BitmapError::InvalidHeader(
             "PAM width, height, and depth must be nonzero".into()
@@ -174,7 +189,7 @@ pub(crate) fn encode_pam_codes(
     let header =
         alloc::format!("P7\nWIDTH {width}\nHEIGHT {height}\nDEPTH {depth}\nMAXVAL {maxval}\n");
     let bytes_per_code = if maxval > 255 { 2 } else { 1 };
-    let samples_per_row = (width as usize).checked_mul(usize::from(depth));
+    let samples_per_row = (width as usize).checked_mul(depth as usize);
     let size = samples_per_row
         .and_then(|n| n.checked_mul(height as usize))
         .and_then(|n| n.checked_mul(bytes_per_code))
@@ -194,7 +209,7 @@ pub(crate) fn encode_pam_codes(
         out.push(b'\n');
     }
     out.extend_from_slice(b"ENDHDR\n");
-    let stride = width as usize * format.layout().bytes_per_pixel();
+    let stride = pixels.width() as usize * format.layout().bytes_per_pixel();
     for y in 0..height {
         for block in pixels.row(y)[..stride].chunks(16_384) {
             stop.check()
