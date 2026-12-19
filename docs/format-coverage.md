@@ -18,7 +18,8 @@ grayscale variant.
   linked ICC names and support caller-provided profile resolution.
 - [x] Read and write OS/2 v2 RLE24 and validate it against Deark.
 - [x] Accept OS/2 headers shortened at complete field boundaries.
-- [ ] Cover OS/2 bitmap arrays and Huffman 1D.
+- [ ] Cover OS/2 Huffman 1D.
+- [x] Read and write arrays of OS/2 bitmap members, preserving display sizes.
 - [x] Write Windows indexed files with explicit palettes, 1/2/4/8-bit
   indices, RLE4/RLE8, packed bitfields, top-down rows and resolution.
 

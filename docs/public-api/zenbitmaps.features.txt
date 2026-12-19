@@ -10,23 +10,23 @@
 ## summary
 #
 #   pub modules                                 2
-#   pub types (struct/enum/trait/alias)        65
+#   pub types (struct/enum/trait/alias)        67
 #   pub consts/statics                         18
-#   free functions                             61
-#   inherent methods                           53
+#   free functions                             62
+#   inherent methods                           57
 #   struct fields                               9
 #   enum variants                              25
 #   re-exports                                  1
-#   trait roster entries (type × trait)       164
-#   auto-trait-complete types                  26
+#   trait roster entries (type × trait)       168
+#   auto-trait-complete types                  28
 #   auto-trait exceptions                      33
 #
 # per-module pub lines:
-#   (root)                          218
+#   (root)                          225
 #   dib                               6
 #   ico                              10
 
-## items (234 lines)
+## items (241 lines)
 
 pub mod dib
 #[non_exhaustive] pub enum dib::Compression
@@ -76,6 +76,12 @@ pub TgaOrigin::BottomLeft
 pub TgaOrigin::BottomRight
 pub TgaOrigin::TopLeft
 pub TgaOrigin::TopRight
+pub struct BmpArray<'a>
+pub fn BmpArray<'a>::decode(&self, usize, core::option::Option<&Limits>, impl enough::Stop) -> Result<zenpixels::pixel::buf::PixelBuf>
+pub fn BmpArray<'a>::entries(&self) -> &[BmpArrayEntry]
+pub fn BmpArray<'a>::parse(&'a [u8], impl enough::Stop) -> Result<Self>
+pub struct BmpArrayEntry
+pub fn BmpArrayEntry::display_size(&self) -> (u16, u16)
 pub struct BmpCalibration
 pub const fn BmpCalibration::endpoints(self) -> [[i32; 3]; 3]
 pub const fn BmpCalibration::gamma(self) -> [u32; 3]
@@ -229,6 +235,7 @@ pub fn decode_tga(&[u8], impl enough::Stop) -> Result<DecodeOutput<'_>>
 pub fn decode_tga_raster(&[u8], core::option::Option<&Limits>, impl enough::Stop) -> Result<zenpixels::pixel::buf::PixelBuf>
 pub fn decode_tga_with_limits<'a>(&'a [u8], &'a Limits, impl enough::Stop) -> Result<DecodeOutput<'a>>
 pub fn encode_bmp(&[u8], u32, u32, PixelLayout, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
+pub fn encode_bmp_array(&[(zenpixels::pixel::view::PixelView<'_>, (u16, u16))], impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
 pub fn encode_bmp_bitfields(zenpixels::pixel::view::PixelView<'_>, BmpRasterOptions, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
 pub fn encode_bmp_color_reference(zenpixels::pixel::view::PixelView<'_>, BmpColorReference<'_>, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
 pub fn encode_bmp_img<P: EncodePixel>(imgref::ImgRef<'_, P>, impl enough::Stop) -> Result<alloc::vec::Vec<u8>> where [P]: rgb::legacy::internal::pixel::ComponentBytes<u8>
@@ -263,9 +270,11 @@ pub type BGRA8 = rgb::formats::bgra::Bgra<u8>
 pub type RGB8 = rgb::formats::rgb::Rgb<u8>
 pub type RGBA8 = rgb::formats::rgba::Rgba<u8>
 
-## trait impls (67 types)
+## trait impls (69 types)
 
 BitmapError: From<zencodec::capabilities::UnsupportedOperation>, zencodec::error::CategorizedError
+BmpArray<'a>: Clone, Debug
+BmpArrayEntry: Clone, Debug
 BmpCalibration: Clone, Copy, Debug, Eq, PartialEq
 BmpColorReference<'a>: Clone, Copy, Debug, Eq, PartialEq
 BmpDecodeJob: zencodec::traits::decoding::DecodeJob<'a>
@@ -335,7 +344,7 @@ whereat::at::At<zencodec::error::CodecError>: From<BitmapError>
 
 ## auto traits
 
-26 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+28 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
 BmpDecodeJob: !RefUnwindSafe !UnwindSafe
 BmpDecoder<'a>: !RefUnwindSafe !UnwindSafe
 BmpEncodeJob: !RefUnwindSafe !UnwindSafe

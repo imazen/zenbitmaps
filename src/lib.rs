@@ -223,6 +223,9 @@ pub use whereat::At;
 #[cfg(feature = "bmp")]
 pub use bmp::{BmpMetadata, BmpPermissiveness};
 
+#[cfg(feature = "bmp")]
+pub use bmp::array::{BmpArray, BmpArrayEntry, encode_bmp_array};
+
 #[cfg(feature = "rgb")]
 pub use pixel_traits::{DecodePixel, EncodePixel};
 
