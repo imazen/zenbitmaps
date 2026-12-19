@@ -14,7 +14,7 @@ layouts, bitfields, RLE4/RLE8, both vertical orientations, and V5 embedded RGB I
 read and write. Writers emit uncompressed RGB, RGBA, or the legacy palette-free
 grayscale variant.
 
-- [ ] Read and write calibrated V4/V5 RGB endpoints, gamma, and intent. Preserve
+- [x] Read and write calibrated V4/V5 RGB endpoints, gamma, and intent. Preserve
   linked ICC names and support caller-provided profile resolution.
 - [ ] Check the valid OS/2 header and bitmap-array variants, Huffman 1D and
   RLE24.

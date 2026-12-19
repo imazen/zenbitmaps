@@ -474,3 +474,57 @@ fn bmp_checked_icc_retention_requires_the_same_active_pixel_profile() {
     assert!(capped().plan_encode(&decl).is_err());
     assert!(capped().encoder().unwrap().encode(view).is_err());
 }
+
+#[test]
+fn bmp_keeps_calibrated_endpoints_and_resolves_linked_profiles_explicitly() {
+    use zenbitmaps::{
+        BmpCalibration, BmpColorReference, decode_bmp_resolving_color, encode_bmp_color_reference,
+        inspect_bmp_color_reference,
+    };
+    use zenpixels::PixelView;
+
+    let format = PixelFormat::RGB8_SRGB;
+    let pixels = PixelView::from_bytes(&RGB, 2, 2, &format).unwrap();
+    let calibration = BmpCalibration::new(
+        [
+            [687194768, 354334802, 32212254],
+            [322122547, 644245094, 107374182],
+            [161061274, 64424509, 848256041],
+        ],
+        [144179, 117965, 163840],
+    );
+    for calibration in [calibration, calibration.with_intent(2)] {
+        let reference = BmpColorReference::Calibrated(calibration);
+        let file = encode_bmp_color_reference(pixels.clone(), reference, Unstoppable).unwrap();
+        assert_eq!(
+            inspect_bmp_color_reference(&file, Unstoppable).unwrap(),
+            Some(reference)
+        );
+        assert_eq!(
+            zenbitmaps::decode_bmp(&file, Unstoppable).unwrap().pixels(),
+            RGB
+        );
+    }
+    let reference = BmpColorReference::Linked {
+        name: b"Display P3.icc",
+        intent: 2,
+    };
+    let linked = encode_bmp_color_reference(pixels, reference, Unstoppable).unwrap();
+    assert_eq!(
+        inspect_bmp_color_reference(&linked, Unstoppable).unwrap(),
+        Some(reference)
+    );
+    let typed = decode_bmp_resolving_color(&linked, None, Unstoppable, |actual| {
+        assert_eq!(actual, reference);
+        Ok(Some((&BMP[PROFILE_START..]).into()))
+    })
+    .unwrap();
+    assert_profile(typed.format());
+    assert_eq!(typed.as_view().as_contiguous_bytes().unwrap(), RGB);
+    assert!(
+        decode_bmp_resolving_color(&linked, None, Unstoppable, |_| Ok(Some(
+            (&[1u8, 2][..]).into()
+        )))
+        .is_err()
+    );
+}
