@@ -51,6 +51,7 @@ enum BmpCompression {
     Rle8,
     Rle4,
     Rle24,
+    Huffman,
     Bitfields,
     /// Unknown compression type (only used in Permissive mode).
     Unknown(u32),
@@ -258,6 +259,7 @@ pub(crate) struct BmpHeader {
     pub height: u32,
     pub layout: PixelLayout,
     pub color: super::color::BmpColor,
+    pub decode_workspace: usize,
     /// Whether the decoded output carries a real alpha channel. An Rgba16
     /// decode without an alpha mask is opaque.
     #[cfg_attr(not(feature = "zencodec"), allow(dead_code))]
@@ -535,6 +537,11 @@ impl<'a> BmpDecoderState<'a> {
             height: self.height as u32,
             layout,
             color: super::color::BmpColor::parse(self.bytes.data, self.ihsize, pixel_end),
+            decode_workspace: if self.comp == BmpCompression::Huffman {
+                super::huffman::decode_workspace(self.width as u32)
+            } else {
+                0
+            },
             has_alpha,
             #[cfg(feature = "zencodec")]
             bit_depth,
@@ -636,9 +643,15 @@ impl<'a> BmpDecoderState<'a> {
         // Reserved (4 bytes)
         self.bytes.skip(4)?;
 
-        // Strict: validate file size field matches actual data length
+        let hsize = self.bytes.get_u32_le_err()?;
+        let ihsize = self.bytes.get_u32_le_err()?;
+
+        // OS/2 can record the combined size of the file and info headers.
+        let os2_header_size = (ihsize == 12 || ihsize == 64 || is_short_os2_header(ihsize))
+            && file_size_field == 14 + ihsize;
         if is_strict
             && file_size_field != 0
+            && !os2_header_size
             && let Some(data_len) = known_total_len
             && u64::from(file_size_field) != data_len
         {
@@ -646,9 +659,6 @@ impl<'a> BmpDecoderState<'a> {
                 "BMP file size field ({file_size_field}) doesn't match actual size ({data_len})"
             ))));
         }
-
-        let hsize = self.bytes.get_u32_le_err()?;
-        let ihsize = self.bytes.get_u32_le_err()?;
 
         if ihsize.saturating_add(14) > hsize {
             return Err(at!(BitmapError::InvalidHeader(
@@ -684,7 +694,8 @@ impl<'a> BmpDecoderState<'a> {
                     // OS/2 uses 3 for Huffman and 4 for RLE24, not Windows bitfields.
                     let os2 = ihsize == 64 || is_short_os2_header(ihsize);
                     let compression = match (os2, code, bpp) {
-                        (true, 4, 24) => Some(BmpCompression::Rle24),
+                        (_, 3, 1) if ihsize <= 64 => Some(BmpCompression::Huffman),
+                        (_, 4, 24) if ihsize <= 64 => Some(BmpCompression::Rle24),
                         (true, 3.., _) => None,
                         _ => BmpCompression::from_u32(code, is_permissive),
                     };
@@ -823,7 +834,10 @@ impl<'a> BmpDecoderState<'a> {
             && !self.flip_vertically
             && matches!(
                 compression,
-                BmpCompression::Rle4 | BmpCompression::Rle8 | BmpCompression::Rle24
+                BmpCompression::Rle4
+                    | BmpCompression::Rle8
+                    | BmpCompression::Rle24
+                    | BmpCompression::Huffman
             )
         {
             return Err(at!(BitmapError::InvalidData(
@@ -990,6 +1004,15 @@ impl<'a> BmpDecoderState<'a> {
             check_rle_amplification(self.output_buf_size()?, available)?;
         }
 
+        if check_available_bytes && compression == BmpCompression::Huffman {
+            let available = self.bytes.data.len().saturating_sub(self.bytes.pos);
+            if self.output_buf_size()? > available.saturating_mul(8192).max(64 * 1024) {
+                return Err(at!(BitmapError::DecompressionBomb(
+                    "Huffman output far exceeds the compressed size".into(),
+                )));
+            }
+        }
+
         // For non-RLE (uncompressed) formats, validate that the available
         // pixel data is sufficient for the claimed dimensions. Without this,
         // a tiny file claiming millions of pixels causes a huge allocation
@@ -997,7 +1020,10 @@ impl<'a> BmpDecoderState<'a> {
         if check_available_bytes
             && !matches!(
                 compression,
-                BmpCompression::Rle4 | BmpCompression::Rle8 | BmpCompression::Rle24
+                BmpCompression::Rle4
+                    | BmpCompression::Rle8
+                    | BmpCompression::Rle24
+                    | BmpCompression::Huffman
             )
         {
             let available_bytes = self.bytes.data.len().saturating_sub(self.bytes.pos);
@@ -1088,6 +1114,44 @@ impl<'a> BmpDecoderState<'a> {
         // Unknown compression (Permissive only): zero-fill output
         if let BmpCompression::Unknown(_) = self.comp {
             buf.fill(0);
+            return Ok(());
+        }
+
+        if self.comp == BmpCompression::Huffman {
+            let mut packed =
+                alloc_util::alloc_zeroed(self.alloc_pref, true, self.width.div_ceil(8))?;
+            let data = &self.bytes.data[self.bytes.pos..];
+            let stride = self.width * 3;
+            super::huffman::walk(
+                data,
+                self.width as u32,
+                self.height as u32,
+                || {
+                    stop.check()
+                        .map_err(|reason| at!(BitmapError::from(reason)))
+                },
+                |row| {
+                    let y = self.height - 1 - row.index() as usize;
+                    row.paint(&mut packed)
+                        .expect("row buffer matches declared width");
+                    let out = &mut buf[y * stride..(y + 1) * stride];
+                    for (x, pixel) in out.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+                        let index = usize::from((packed[x / 8] >> (7 - x % 8)) & 1);
+                        if index >= self.palette_numbers {
+                            return Err(at!(BitmapError::InvalidData(
+                                "OS/2 Huffman palette index is out of range".into(),
+                            )));
+                        }
+                        let entry = self.palette[index];
+                        *pixel = if PRESERVE_BGRA {
+                            [entry.blue, entry.green, entry.red]
+                        } else {
+                            [entry.red, entry.green, entry.blue]
+                        };
+                    }
+                    Ok(())
+                },
+            )?;
             return Ok(());
         }
 

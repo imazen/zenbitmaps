@@ -1158,6 +1158,15 @@ pub fn encode_bmp_os2_rle24(
     bmp::rle24::encode(pixels, &stop)
 }
 
+/// Encode a black-and-white Gray8 sRGB view using OS/2 Huffman compression.
+#[cfg(feature = "bmp")]
+pub fn encode_bmp_os2_huffman(
+    pixels: zenpixels::PixelView<'_>,
+    stop: impl Stop,
+) -> Result<alloc::vec::Vec<u8>> {
+    bmp::huffman::encode(pixels, &stop)
+}
+
 /// Probe BMP metadata without decoding pixels.
 ///
 /// Returns resolution (DPI), pixel layout, dimensions, and color table

@@ -167,6 +167,8 @@ and reference-test status by variant.
 - `BmpPermissiveness` levels: Strict, Standard (default), Permissive
 - Native byte order decoding via `decode_bmp_native()` (skips BGR→RGB swizzle)
 - Embedded V5 ICC profiles travel with the decoded samples. Linked profiles and unsupported color declarations produce untagged samples.
+- OS/2 Huffman 1D uses [ccitt](https://crates.io/crates/ccitt), a pure Rust T.4 codec
+  that forbids unsafe code. The `bmp` feature enables it.
 - BMP encoding supports plain RGB and RGBA output. The typed zencodec encoder embeds the active RGB ICC profile in a V5 header and preserves the input sample values.
 - Magic: `BM`
 

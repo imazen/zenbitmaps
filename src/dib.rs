@@ -152,6 +152,7 @@ pub(crate) fn decode_embedded_bmp(
         && data.starts_with(b"BM")
         && matches!(le32(data, 14), 40 | 108 | 124)
         && matches!(le32(data, 30), 4 | 5)
+        && !(le32(data, 14) == 40 && le32(data, 30) == 4 && le16(data, 28) == 24)
     {
         let header = Header::parse(&data[14..])?;
         let offset = le32(data, 10) as usize;
