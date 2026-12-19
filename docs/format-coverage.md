@@ -16,8 +16,9 @@ grayscale variant.
 
 - [x] Read and write calibrated V4/V5 RGB endpoints, gamma, and intent. Preserve
   linked ICC names and support caller-provided profile resolution.
-- [ ] Check the valid OS/2 header and bitmap-array variants, Huffman 1D and
-  RLE24.
+- [x] Read and write OS/2 v2 RLE24 and validate it against Deark.
+- [ ] Cover the remaining short OS/2 header forms, bitmap arrays and
+  Huffman 1D.
 - [x] Write Windows indexed files with explicit palettes, 1/2/4/8-bit
   indices, RLE4/RLE8, packed bitfields, top-down rows and resolution.
 
