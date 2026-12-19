@@ -7,6 +7,12 @@ row APIs, compare samples and color interpretation on both paths. Keep
 malformed-input cases separate so rejecting an invalid file does not count as
 coverage for a valid variant.
 
+The [reference fixture inventory](../tests/fixtures/README.md#format-variant-artifacts)
+records the origin and oracle for each checked-in artifact. The conformance
+suites also generate fixtures for the supported combinations of axes, rows,
+packing, policies and feature flags. Run the full suite and measure Rust source
+coverage with `cargo llvm-cov --locked --all-features`.
+
 ## BMP and DIB
 
 Present: Windows and OS/2 header parsing, supported indexed and truecolor

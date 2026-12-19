@@ -27,3 +27,26 @@ the [Netpbm PGM format](https://netpbm.sourceforge.net/doc/pgm.html), the
 [QOI specification](https://qoiformat.org/qoi-specification.pdf), the
 [farbfeld specification](https://tools.suckless.org/farbfeld/), and the
 [Radiance picture format](https://radsite.lbl.gov/radiance/refer/Notes/picture_format.html).
+
+## Format variant artifacts
+
+The files in `variants/` use synthetic pixels and metadata. The tests in
+`tests/variant_artifacts.rs` assert exact native samples, dimensions, color
+interpretation and metadata. The zencodec paths compare preflight, one-shot,
+push and incremental delivery where the corresponding job supports the format.
+
+| Files in `variants/` | Construction and independent checks |
+| --- | --- |
+| `os2-rle24-{byte,pixel,delta}.bmp` | Hand-authored OS/2 packets covering both literal-count conventions and an RLE delta. Deark 1.7.3 reads the equivalent pixel-count raster and the delta file. |
+| `os2-huffman.bmp`, `os2-short-palette-array.bmp` | Synthetic bilevel pattern and two bitmap members with short palettes and rasters after the directory. Deark decodes the Huffman raster and extracts the array members. |
+| `bmp-calibrated-v4.bmp`, `bmp-linked-v5.bmp`, `bmp-rgb565.bmp` | Synthetic RGB samples and explicit fixed-point calibration, linked name, or bitfields. ExifTool reads the color records. Pillow and Deark verify the pixel samples. |
+| `bmp-gray-top-down.bmp` | Hand-authored top-down indexed grayscale with an explicit 256-entry palette. Pillow verifies the display rows and the typed BMP writer matches the file. |
+| `dib-png-padded-icc.bmp`, `dib-png-linked.bmp` | The same synthetic PNG raster with a linked or padded embedded outer ICC record. ExifTool checks the outer metadata and Pillow checks the PNG samples. |
+| `dib-gray-progressive.jpg` | Pillow 13.0.0 encoded a 17×9 grayscale raster with three constant column groups and verified every decoded sample. The test wraps the payload as BI_JPEG. |
+| `ico-rle8-and-mask.ico`, `ico-rgb10a2.ico` | Synthetic ICOs with explicit AND-mask rows. Pillow verified the equivalent RLE8 XOR bitmap and ImageMagick verified the RGB10A2 XOR samples. Tests check the complete icon and mask. |
+| `pam-wide-sequence.pam` | Two binary PAM frames, one with 257-channel tuples. Netpbm 11.16.9 reads all 1,029 wire codes. |
+| `pfm-{big,little}-scale2.pfm` | Netpbm 11.16.9 `pamtopfm` emits both byte orders, and `pfmtopam` verifies the grayscale samples with scale magnitude 2. |
+| `tga-interleave2-raw.tga`, `tga-interleave4-rle.tga`, `tga-indexed16.tga` | Synthetic uneven scanline groups and 16-bit palette indices with a nonzero base. Deark and ImageMagick verify the display-order samples. |
+| `tga-metadata.tga`, `tga-associated.tga` | Synthetic TGA 2.0 extension with auxiliary records or premultiplied alpha and explicit gamma. Deark reports the records. FFmpeg verifies the stored samples. |
+| `hdr-legacy-repeat.hdr`, `hdr-xyze-p3.hdr` | Two legacy repeat digits and a synthetic Radiance conversion with a known P3 source frame. Radiance 6.0.4 checks the legacy samples. Independent matrix evaluation checks the corrected XYZ samples. |
+| `qoi-opcodes-{0,1}.qoi` | Hand-authored RGB, RGBA, INDEX, DIFF, LUMA and RUN chunks. The upstream QOI reference at `ffb2d2cb` decodes both transfer flags to the same RGBA bytes. |
