@@ -840,17 +840,8 @@ impl<'a> zencodec::decode::DecodeJob<'a> for QoiDecodeJob {
     ) -> Result<(), zencodec::UnsupportedOperation> {
         let mut remainder = policy;
         remainder.strict = None;
-        for setting in [
-            &mut remainder.allow_icc,
-            &mut remainder.allow_exif,
-            &mut remainder.allow_xmp,
-            &mut remainder.allow_progressive,
-            &mut remainder.allow_animation,
-            &mut remainder.allow_truncated,
-        ] {
-            if *setting == Some(false) {
-                *setting = None;
-            }
+        if policy.allow_truncated == Some(false) {
+            remainder.allow_truncated = None;
         }
         if remainder != zencodec::decode::DecodePolicy::none() {
             return Err(zencodec::UnsupportedOperation::DecodePolicy);
