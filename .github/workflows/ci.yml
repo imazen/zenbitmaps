@@ -4,6 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main, review/zenmeta-integration]
+    tags: ["zenbitmaps-v*", "zenpnm-v*"]
   pull_request:
 
 concurrency:

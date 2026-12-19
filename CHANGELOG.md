@@ -4,39 +4,58 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [0.3.0] - 2026-12-19
 
-- **Breaking in 0.3.0:** Enable `pnm` for Netpbm and PFM or `farbfeld` for
-  farbfeld. `all` includes both. Format detection remains available with every
-  feature set. `zenpnm` enables `pnm` automatically.
-- Maintain `zenpnm` in this workspace as the zenpixels API for Netpbm and PFM.
-  Both packages run the same PNM reference tests.
-- Preserve the numeric discriminants of the published pixel layouts when
-  adding grayscale-alpha and XYZ layouts.
-- Add zenpixels APIs for PNG and bitmap entries in Windows icons and for
-  optional BI_PNG and BI_JPEG Windows DIB payloads. The `ico` feature enables
+### Upgrading from 0.2
+
+- Enable `pnm` for Netpbm and PFM, or `farbfeld` for farbfeld. `all` includes
+  both. Format detection recognizes their signatures with either feature
+  disabled and decode reports the required feature.
+- Use `zenpnm 0.2` for a Netpbm- and PFM-only API. It uses the same typed
+  implementation as `zenbitmaps` and enables `pnm` automatically.
+- The zencodec adapters honor lossless output preferences across whole-image,
+  incremental and streaming decode. They preserve the source color descriptor
+  and account for converted buffers in the memory limit.
+- Integer PNM samples decode to the full range of their native sample type.
+  Use the exact-code APIs to recover the file's original codes and MAXVAL.
+  PFM and Radiance decode to native float rasters.
+
+### Format support
+
+- **Netpbm and PFM:** Write all P1–P7 variants. Select integer transfer and
+  MAXVAL. Read and write binary image sequences, PAM alpha and arbitrary PAM
+  tuples, with exact-code rows for wide tuples. Select PFM byte order and scale.
+- **BMP and DIB:** Preserve embedded ICC, linked ICC references, calibrated
+  RGB, orientation and resolution. Read and write OS/2 bitmap arrays, RLE24
+  and Huffman 1D. Write Windows indexed, RLE4/RLE8 and packed bitfield BMPs.
+  The `dib-png` and `dib-jpeg` features decode and wrap compressed payloads
+  with their outer color metadata.
+- **ICO:** Read multi-image icons and write PNG, indexed, RGB24, RGBA8 and
+  packed-bitfield entries. Classic entries carry AND masks. `ico` enables
   both compressed DIB codecs.
-- Preserve BMP V5 ICC profiles during decode and write them when encoding
-  tagged pixels.
-- Encode plain and packed Netpbm variants and preserve grayscale and bilevel
-  PAM alpha tuples.
-- Decode both Radiance RGBE and XYZE in any valid axis order. Apply exposure
-  and RGB color correction, and preserve explicit RGB primaries. Encode linear
-  RGB F32 or native XYZ F32.
-- Decode grayscale-alpha TGA and 16-bit palette indices. Encode grayscale and
-  truecolor TGA run-length scanlines.
-- Preserve QOI transfer signaling on typed encode and retain full QOI pixel
-  state during RGB decode.
-- Apply lossless decode preferences consistently across whole-image and row APIs.
-  Charge negotiated buffers to the memory limit and preserve the source transfer.
-- Report native F32 output for RGB PFM and HDR. RGBE encoding linearizes
-  typed sRGB8 input.
-- Validate encode sample packing, color and alpha before writing. PNM BGRA8
-  writes PAM with alpha, and row encoders cannot finish after a failed push.
-- Respect BMP DIB boundaries and external alpha masks. Decode palette-free
-  RLE8 as grayscale and reject unsupported RLE depth combinations.
-- Use published zenpng 0.2.0, lock zenpixels-convert 0.6.2 in the root and
-  fuzz builds, and correct the Rust CodeQL initialization mode.
+- **TGA:** Read grayscale-alpha, 16-bit palette indices, and extension gamma
+  and alpha association. Read and write extension and developer records, all
+  four origins, and legacy scanline interleave. Write indexed, packed and
+  run-length encoded images.
+- **Radiance HDR:** Read and write RGBE and XYZE, with selectable axes and
+  flat or RLE output. Decode legacy repeat runs. Preserve declared primaries
+  and reverse exposure and RGB color correction in the declared RGB frame.
+- **QOI:** Write either transfer flag with the typed encoder and preserve
+  the full RGBA decoder state for RGB output. Opt-in strict decoding validates
+  the exact pixel count and end marker.
+- **Farbfeld:** Read and write exact big-endian RGBA16, including RGB samples
+  under zero alpha, through whole-image and row APIs.
+
+### Correctness and validation
+
+- Preserve published `PixelLayout` discriminants while adding grayscale-alpha
+  and XYZ layouts. Reject unsupported packing, color and alpha before encoding.
+  A failed row push invalidates the encoder.
+- Preserve DIB boundaries and external alpha masks. Decode palette-free RLE8
+  as grayscale and reject unsupported RLE depth combinations.
+- Add independent reference artifacts for native samples, color metadata and
+  supported delivery modes. Resolve zenpng 0.2.0 and zenpixels-convert 0.6.2
+  from the registry.
 
 ## [0.2.0] - 2026-12-09
 

@@ -30,12 +30,22 @@ Choose `PnmTransfer` when interpreting integer files. Use
 PAM tuple depths, use `decode_pam_codes` or `decode_pam_next_codes`.
 `PfmOptions` selects byte order and scale for float output.
 
-Default builds support `no_std` with allocation. Enable `std` for standard
-library integration, `zencodec` for the codec traits, or `inventory` for
-structural inspection through those traits.
+The default build supports `no_std` with allocation and enables Netpbm and
+PFM through `zenbitmaps 0.3`. Enable `std` for standard library integration,
+`zencodec` for the codec traits, or `inventory` for structural inspection
+through those traits.
 
-Version 0.2 requires Rust 1.93. For applications migrating from 0.1, replace
-raw raster input with `PixelView` and receive the decoded raster as a
-`PixelBuf`. The BMP APIs are in `zenbitmaps`.
+## Upgrading from 0.1
+
+Version 0.2 requires Rust 1.93. Use `encode_pnm_variant` with a `PixelView`
+and `decode_pnm_raster` to receive a `PixelBuf`. Use `encode_pfm_view`
+and `decode_pfm_raster` for PFM. Operations return `At<BitmapError>`.
+For BMP, use `zenbitmaps` with the `bmp` feature. The `rgb` and `imgref`
+features now live on `zenpixels`.
+
+### Production Supply Chain
+
+`zenbitmaps` implements the codec, and `zenpixels` provides the raster
+types. The façade enables only `pnm` on its default bitmap dependency.
 
 Dual-licensed under MIT or Apache-2.0.

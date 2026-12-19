@@ -17,6 +17,9 @@ include = [
     "/LICENSE*",
 ]
 
+[package.metadata.docs.rs]
+all-features = true
+
 [workspace]
 members = ["crates/zenpnm"]
 exclude = ["apidoc", "fuzz"]
