@@ -42,7 +42,7 @@ pub(crate) fn encode_pnm(
         PnmFormat::Pgm => encode_pgm(pixels, width, height, w, h, layout, stop),
         PnmFormat::Ppm => encode_ppm(pixels, width, height, w, h, layout, stop),
         PnmFormat::Pam => encode_pam(pixels, width, height, w, h, layout, stop),
-        PnmFormat::Pfm => encode_pfm(pixels, width, height, w, h, layout, stop),
+        PnmFormat::Pfm => encode_pfm(pixels, width, height, w, layout, stop),
     }
 }
 
@@ -511,43 +511,23 @@ fn encode_pfm(
     width: u32,
     height: u32,
     w: usize,
-    h: usize,
     layout: PixelLayout,
     stop: &dyn Stop,
 ) -> crate::Result<Vec<u8>> {
-    let (magic, depth) = match layout {
-        PixelLayout::GrayF32 => ("Pf", 1),
-        PixelLayout::RgbF32 => ("PF", 3),
-        _ => {
-            return Err(whereat::at!(BitmapError::UnsupportedVariant(
-                UnsupportedKind::Feature,
-                format!("PFM requires GrayF32 or RgbF32, got {:?}", layout)
-            )));
-        }
-    };
-
-    let header = format!("{magic}\n{width} {height}\n-1.0\n");
-    let row_bytes = w
-        .checked_mul(depth)
-        .and_then(|wd| wd.checked_mul(4))
+    let stride = w
+        .checked_mul(layout.bytes_per_pixel())
         .ok_or_else(|| whereat::at!(BitmapError::DimensionsTooLarge { width, height }))?;
-    let total_pixels = h
-        .checked_mul(row_bytes)
-        .ok_or_else(|| whereat::at!(BitmapError::DimensionsTooLarge { width, height }))?;
-    let mut out = Vec::with_capacity(header.len().saturating_add(total_pixels));
-    out.extend_from_slice(header.as_bytes());
-
-    // PFM stores bottom-to-top
-    for row in (0..h).rev() {
-        if row % 16 == 0 {
-            stop.check()
-                .map_err(|r| whereat::at!(BitmapError::from(r)))?;
-        }
-        let start = row * row_bytes;
-        out.extend_from_slice(&pixels[start..start + row_bytes]);
-    }
-
-    Ok(out)
+    super::pfm::write(
+        width,
+        height,
+        layout,
+        super::pfm::PfmOptions::new(),
+        |row| {
+            let start = row as usize * stride;
+            &pixels[start..start + stride]
+        },
+        stop,
+    )
 }
 
 #[cfg(test)]

@@ -5,6 +5,7 @@
 
 pub(crate) mod decode;
 pub(crate) mod encode;
+pub(crate) mod pfm;
 pub(crate) mod variants;
 
 use crate::alloc_util::AllocPref;
@@ -236,6 +237,7 @@ pub(crate) struct PnmHeader {
     pub depth: u32,
     pub layout: PixelLayout,
     pub pfm_scale: f32,
+    pub pfm_convention: pfm::PfmScaleConvention,
     pub data_offset: usize,
 }
 

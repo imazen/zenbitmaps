@@ -466,6 +466,40 @@ fn decode_dispatch<'a>(
 // ── PNM encode ───────────────────────────────────────────────────────
 
 pub use pnm::PamInfo;
+pub use pnm::pfm::{PfmByteOrder, PfmOptions, PfmScaleConvention};
+
+/// Encode a linear zenpixels float view with explicit PFM byte order and scale.
+pub fn encode_pfm_view(
+    pixels: zenpixels::PixelView<'_>,
+    options: PfmOptions,
+    stop: impl Stop,
+) -> Result<alloc::vec::Vec<u8>> {
+    pnm::pfm::encode_view(pixels, options, &stop)
+}
+
+/// Decode PFM to a linear zenpixels raster with an explicit scale convention.
+pub fn decode_pfm_raster(
+    data: &[u8],
+    convention: PfmScaleConvention,
+    limits: Option<&Limits>,
+    stop: impl Stop,
+) -> Result<zenpixels::PixelBuf> {
+    let mut header = pnm::decode::parse_header(data)?;
+    if header.format != pnm::PnmFormat::Pfm {
+        return Err(at!(BitmapError::UnrecognizedFormat));
+    }
+    header.pfm_convention = convention;
+    pnm::decode_with_header(
+        data,
+        &header,
+        limits,
+        alloc_util::AllocPref::CodecDefault,
+        &stop,
+    )?
+    .into_pixel_buf()
+    .map_err(crate::decode::buffer_error)
+}
+
 pub use pnm::variants::PnmVariant;
 
 /// Read a PAM header, including tuple types with no predefined color semantics.

@@ -6,24 +6,25 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zenbitmaps.txt 102 lines (supported surface) | zenbitmaps.features.txt 228 added (features: all,bmp,dib-jpeg,dib-png,hdr,ico,imgref,inventory,qoi,rgb,simd,std,tga,zencodec) | zenbitmaps.internal.txt 12 lines (12 hidden + 0 excluded-feature)
+# files: zenbitmaps.txt 118 lines (supported surface) | zenbitmaps.features.txt 230 added (features: all,bmp,dib-jpeg,dib-png,hdr,ico,imgref,inventory,qoi,rgb,simd,std,tga,zencodec) | zenbitmaps.internal.txt 15 lines (15 hidden + 0 excluded-feature)
 
 ## summary
 #
 #   pub modules                                 1
-#   pub types (struct/enum/trait/alias)         9
-#   free functions                             14
-#   inherent methods                           15
+#   pub types (struct/enum/trait/alias)        12
+#   pub consts/statics                          3
+#   free functions                             16
+#   inherent methods                           16
 #   struct fields                              13
-#   enum variants                              38
+#   enum variants                              42
 #   re-exports                                  3
-#   trait roster entries (type × trait)        36
-#   auto-trait-complete types                   8
+#   trait roster entries (type × trait)        53
+#   auto-trait-complete types                  11
 #
 # per-module pub lines:
-#   (root)                           93
+#   (root)                          106
 
-## items (93 lines)
+## items (106 lines)
 
 pub mod zenbitmaps
 pub use At
@@ -55,6 +56,12 @@ pub ImageFormat::Hdr
 pub ImageFormat::Pnm
 pub ImageFormat::Qoi
 pub ImageFormat::Tga
+#[non_exhaustive] pub enum PfmByteOrder
+pub PfmByteOrder::BigEndian
+pub PfmByteOrder::LittleEndian
+#[non_exhaustive] pub enum PfmScaleConvention
+pub PfmScaleConvention::Multiply
+pub PfmScaleConvention::Netpbm
 #[non_exhaustive] pub enum PixelLayout
 pub PixelLayout::Bgr8
 pub PixelLayout::Bgra8
@@ -103,33 +110,43 @@ pub fn PamInfo::maxval(&self) -> u16
 pub fn PamInfo::raster_offset(&self) -> usize
 pub fn PamInfo::tuple_type(&self) -> &str
 pub fn PamInfo::width(&self) -> u32
+pub struct PfmOptions
+pub const fn PfmOptions::new() -> Self
+pub fn PfmOptions::try_with_scale(self, f32) -> Result<Self>
+pub const fn PfmOptions::with_byte_order(self, PfmByteOrder) -> Self
+pub const fn PfmOptions::with_scale_convention(self, PfmScaleConvention) -> Self
 pub fn decode(&[u8], impl enough::Stop) -> Result<DecodeOutput<'_>>
 pub fn decode_farbfeld(&[u8], impl enough::Stop) -> Result<DecodeOutput<'_>>
 pub fn decode_farbfeld_with_limits<'a>(&'a [u8], &'a Limits, impl enough::Stop) -> Result<DecodeOutput<'a>>
 pub fn decode_pam_codes(&[u8], core::option::Option<&Limits>, impl enough::Stop) -> Result<(PamInfo, zenpixels::pixel::buf::PixelBuf)>
+pub fn decode_pfm_raster(&[u8], PfmScaleConvention, core::option::Option<&Limits>, impl enough::Stop) -> Result<zenpixels::pixel::buf::PixelBuf>
 pub fn decode_with_limits<'a>(&'a [u8], &'a Limits, impl enough::Stop) -> Result<DecodeOutput<'a>>
 pub fn detect_format(&[u8]) -> core::option::Option<ImageFormat>
 pub fn encode_farbfeld(&[u8], u32, u32, PixelLayout, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
 pub fn encode_pam(&[u8], u32, u32, PixelLayout, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
 pub fn encode_pam_codes(zenpixels::pixel::view::PixelView<'_>, u16, &str, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
 pub fn encode_pfm(&[u8], u32, u32, PixelLayout, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
+pub fn encode_pfm_view(zenpixels::pixel::view::PixelView<'_>, PfmOptions, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
 pub fn encode_pgm(&[u8], u32, u32, PixelLayout, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
 pub fn encode_pnm_variant(zenpixels::pixel::view::PixelView<'_>, PnmVariant, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
 pub fn encode_ppm(&[u8], u32, u32, PixelLayout, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
 pub fn inspect_pam(&[u8]) -> Result<PamInfo>
 pub type Result<T> = core::result::Result<T, whereat::at::At<BitmapError>>
 
-## trait impls (8 types)
+## trait impls (11 types)
 
 BitmapError: Debug, Display, Error, From<enough::reason::StopReason>
 DecodeOutput<'a>: Clone, Debug
 ImageFormat: Clone, Copy, Debug, Eq, Hash, PartialEq
 Limits: Clone, Debug, Default, PartialEq
 PamInfo: Clone, Debug, Eq, PartialEq
+PfmByteOrder: Clone, Copy, Debug, Default, Eq, PartialEq
+PfmOptions: Clone, Copy, Debug, Default, PartialEq
+PfmScaleConvention: Clone, Copy, Debug, Default, Eq, PartialEq
 PixelLayout: Clone, Copy, Debug, Eq, Hash, PartialEq
 PnmVariant: Clone, Copy, Debug, Eq, PartialEq
 UnsupportedKind: Clone, Copy, Debug, Eq, PartialEq
 
 ## auto traits
 
-8 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+11 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe

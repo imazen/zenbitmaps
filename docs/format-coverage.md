@@ -50,8 +50,9 @@ sRGB convention.
 - [ ] Add a representation for PAM depths beyond interleaved zenpixels capacity.
 - [ ] Read and write multi-image streams where specified, and provide an
   explicit transfer choice for standard BT.709 and common conventions.
-- [ ] Write big-endian or non-unit-scale PFM. Validate both endian branches,
-  scale, and the Netpbm row order against independent tools.
+- [x] Write either PFM byte order and non-unit scales in the historical
+  zenbitmaps or Netpbm convention. Validate the Netpbm writer and reader with
+  `pamtopfm` and `pfmtopam`.
 
 References: [PBM](https://netpbm.sourceforge.net/doc/pbm.html),
 [PGM](https://netpbm.sourceforge.net/doc/pgm.html),
