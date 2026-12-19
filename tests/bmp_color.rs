@@ -528,3 +528,69 @@ fn bmp_keeps_calibrated_endpoints_and_resolves_linked_profiles_explicitly() {
         .is_err()
     );
 }
+
+#[test]
+fn bmp_indexed_writer_roundtrips_padded_rows_and_palette_order() {
+    use zenbitmaps::{BmpIndexEncoding, BmpRasterOptions, encode_bmp_indexed};
+    use zenpixels::{PixelFormat, PixelView};
+
+    let i = [0, 1, 0, 1, 1, 0, 1, 0, 0, 1];
+    let data = [12, 34, 56, 78, 90, 123];
+    let gray = PixelFormat::GRAY8_SRGB;
+    let rgb = PixelFormat::RGB8_SRGB;
+    let indices = PixelView::from_bytes(&i, 5, 2, &gray).unwrap();
+    let palette = PixelView::from_bytes(&data, 2, 1, &rgb).unwrap();
+    let expected: Vec<u8> = i
+        .iter()
+        .flat_map(|&n| data[3 * n as usize..3 * (n as usize + 1)].iter().copied())
+        .collect();
+    for encoding in [
+        BmpIndexEncoding::Indexed1,
+        BmpIndexEncoding::Indexed2,
+        BmpIndexEncoding::Indexed4,
+        BmpIndexEncoding::Indexed8,
+        BmpIndexEncoding::Rle4,
+        BmpIndexEncoding::Rle8,
+    ] {
+        let top_down = matches!(
+            encoding,
+            BmpIndexEncoding::Indexed2 | BmpIndexEncoding::Indexed8
+        );
+        let options = BmpRasterOptions::new()
+            .with_top_down(top_down)
+            .with_pels_per_meter(1234, 4321);
+        let file = encode_bmp_indexed(
+            indices.clone(),
+            palette.clone(),
+            encoding,
+            options,
+            Unstoppable,
+        )
+        .unwrap();
+        assert_eq!(&file[38..42], &1234u32.to_le_bytes());
+        assert_eq!(&file[42..46], &4321u32.to_le_bytes());
+        let decoded = zenbitmaps::decode_bmp(&file, Unstoppable).unwrap();
+        assert_eq!(decoded.pixel_format(), rgb);
+        assert_eq!(decoded.pixels(), expected);
+    }
+}
+
+#[test]
+fn bmp_bitfield_writer_preserves_words_and_writes_masks() {
+    use zenbitmaps::{BmpRasterOptions, encode_bmp_bitfields};
+    use zenpixels::{ColorSpace, PixelFormat, PixelView, SampleLayout};
+
+    let words = [0xf800u16, 0x07e0, 0x001f].map(u16::to_ne_bytes);
+    let format = PixelFormat::new(SampleLayout::RGB565, ColorSpace::SRGB).unwrap();
+    let pixels = PixelView::from_bytes(words.as_flattened(), 3, 1, &format).unwrap();
+    let file = encode_bmp_bitfields(pixels, BmpRasterOptions::new(), Unstoppable).unwrap();
+    let masks = file[54..66]
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|&mask| u32::from_le_bytes(mask))
+        .collect::<Vec<_>>();
+    assert_eq!(masks, [0xf800, 0x07e0, 0x001f]);
+    let decoded = zenbitmaps::decode_bmp(&file, Unstoppable).unwrap();
+    assert_eq!(decoded.pixels(), &[255, 0, 0, 0, 255, 0, 0, 0, 255]);
+}

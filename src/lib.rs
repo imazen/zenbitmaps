@@ -1101,6 +1101,31 @@ pub fn encode_bmp_color_reference(
     bmp::encode::encode_color_reference(pixels, reference, &stop)
 }
 
+#[cfg(feature = "bmp")]
+pub use bmp::variants::{BmpIndexEncoding, BmpRasterOptions};
+
+/// Encode explicit U8 palette indices and a one-row RGB8 or BGR8 sRGB palette.
+#[cfg(feature = "bmp")]
+pub fn encode_bmp_indexed(
+    indices: zenpixels::PixelView<'_>,
+    palette: zenpixels::PixelView<'_>,
+    encoding: BmpIndexEncoding,
+    options: BmpRasterOptions,
+    stop: impl Stop,
+) -> Result<alloc::vec::Vec<u8>> {
+    bmp::variants::encode_indexed(indices, palette, encoding, options, &stop)
+}
+
+/// Encode sRGB RGB or straight RGBA in a U16 or U32 bitfield pixel layout.
+#[cfg(feature = "bmp")]
+pub fn encode_bmp_bitfields(
+    pixels: zenpixels::PixelView<'_>,
+    options: BmpRasterOptions,
+    stop: impl Stop,
+) -> Result<alloc::vec::Vec<u8>> {
+    bmp::variants::encode_bitfields(pixels, options, &stop)
+}
+
 /// Probe BMP metadata without decoding pixels.
 ///
 /// Returns resolution (DPI), pixel layout, dimensions, and color table

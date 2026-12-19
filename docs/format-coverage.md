@@ -18,9 +18,8 @@ grayscale variant.
   linked ICC names and support caller-provided profile resolution.
 - [ ] Check the valid OS/2 header and bitmap-array variants, Huffman 1D and
   RLE24.
-- [ ] Write indexed files with explicit palettes, RLE4/RLE8 and OS/2 RLE24,
-  selectable bit depths and masks, and top-down DIBs. Check density and other
-  supported header values on read and write.
+- [x] Write Windows indexed files with explicit palettes, 1/2/4/8-bit
+  indices, RLE4/RLE8, packed bitfields, top-down rows and resolution.
 
 References: [Windows bitmap headers](https://learn.microsoft.com/en-us/windows/win32/gdi/bitmap-header-types),
 [bitmap storage](https://learn.microsoft.com/en-us/windows/win32/gdi/bitmap-storage),

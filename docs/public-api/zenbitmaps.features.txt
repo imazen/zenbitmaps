@@ -10,23 +10,23 @@
 ## summary
 #
 #   pub modules                                 2
-#   pub types (struct/enum/trait/alias)        61
-#   pub consts/statics                         15
-#   free functions                             57
+#   pub types (struct/enum/trait/alias)        63
+#   pub consts/statics                         18
+#   free functions                             59
 #   inherent methods                           38
 #   struct fields                               9
-#   enum variants                              19
+#   enum variants                              25
 #   re-exports                                  1
-#   trait roster entries (type × trait)       146
-#   auto-trait-complete types                  24
+#   trait roster entries (type × trait)       157
+#   auto-trait-complete types                  26
 #   auto-trait exceptions                      31
 #
 # per-module pub lines:
-#   (root)                          186
+#   (root)                          199
 #   dib                               6
 #   ico                              10
 
-## items (202 lines)
+## items (215 lines)
 
 pub mod dib
 #[non_exhaustive] pub enum dib::Compression
@@ -53,6 +53,13 @@ pub BmpColorReference::Calibrated(BmpCalibration)
 pub BmpColorReference::Linked
 pub BmpColorReference::Linked::intent: u32
 pub BmpColorReference::Linked::name: &'a [u8]
+#[non_exhaustive] pub enum BmpIndexEncoding
+pub BmpIndexEncoding::Indexed1
+pub BmpIndexEncoding::Indexed2
+pub BmpIndexEncoding::Indexed4
+pub BmpIndexEncoding::Indexed8
+pub BmpIndexEncoding::Rle4
+pub BmpIndexEncoding::Rle8
 pub enum BmpPermissiveness
 pub BmpPermissiveness::Permissive
 pub BmpPermissiveness::Standard
@@ -91,6 +98,10 @@ pub BmpMetadata::height: u32
 pub BmpMetadata::layout: PixelLayout
 pub BmpMetadata::pixel_format: zenpixels::color::PixelFormat
 pub BmpMetadata::width: u32
+pub struct BmpRasterOptions
+pub const fn BmpRasterOptions::new() -> Self
+pub const fn BmpRasterOptions::with_pels_per_meter(self, u32, u32) -> Self
+pub const fn BmpRasterOptions::with_top_down(self, bool) -> Self
 pub struct BmpRowEncoder
 pub fn DecodeOutput<'a>::as_imgref<P: DecodePixel>(&self) -> Result<imgref::ImgRef<'_, P>> where [u8]: rgb::legacy::internal::convert::AsPixels<P>
 pub fn DecodeOutput<'a>::as_pixels<P: DecodePixel>(&self) -> Result<&[P]> where [u8]: rgb::legacy::internal::convert::AsPixels<P>
@@ -201,8 +212,10 @@ pub fn decode_tga(&[u8], impl enough::Stop) -> Result<DecodeOutput<'_>>
 pub fn decode_tga_raster(&[u8], core::option::Option<&Limits>, impl enough::Stop) -> Result<zenpixels::pixel::buf::PixelBuf>
 pub fn decode_tga_with_limits<'a>(&'a [u8], &'a Limits, impl enough::Stop) -> Result<DecodeOutput<'a>>
 pub fn encode_bmp(&[u8], u32, u32, PixelLayout, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
+pub fn encode_bmp_bitfields(zenpixels::pixel::view::PixelView<'_>, BmpRasterOptions, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
 pub fn encode_bmp_color_reference(zenpixels::pixel::view::PixelView<'_>, BmpColorReference<'_>, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
 pub fn encode_bmp_img<P: EncodePixel>(imgref::ImgRef<'_, P>, impl enough::Stop) -> Result<alloc::vec::Vec<u8>> where [P]: rgb::legacy::internal::pixel::ComponentBytes<u8>
+pub fn encode_bmp_indexed(zenpixels::pixel::view::PixelView<'_>, zenpixels::pixel::view::PixelView<'_>, BmpIndexEncoding, BmpRasterOptions, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
 pub fn encode_bmp_pixels<P: EncodePixel>(&[P], u32, u32, impl enough::Stop) -> Result<alloc::vec::Vec<u8>> where [P]: rgb::legacy::internal::pixel::ComponentBytes<u8>
 pub fn encode_bmp_rgba(&[u8], u32, u32, PixelLayout, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
 pub fn encode_bmp_rgba_img<P: EncodePixel>(imgref::ImgRef<'_, P>, impl enough::Stop) -> Result<alloc::vec::Vec<u8>> where [P]: rgb::legacy::internal::pixel::ComponentBytes<u8>
@@ -231,7 +244,7 @@ pub type BGRA8 = rgb::formats::bgra::Bgra<u8>
 pub type RGB8 = rgb::formats::rgb::Rgb<u8>
 pub type RGBA8 = rgb::formats::rgba::Rgba<u8>
 
-## trait impls (63 types)
+## trait impls (65 types)
 
 BitmapError: From<zencodec::capabilities::UnsupportedOperation>, zencodec::error::CategorizedError
 BmpCalibration: Clone, Copy, Debug, Eq, PartialEq
@@ -242,8 +255,10 @@ BmpDecoderConfig: Clone, Debug, Default, zencodec::traits::decoding::DecoderConf
 BmpEncodeJob: zencodec::traits::encoding::EncodeJob
 BmpEncoder: zencodec::traits::encoder::Encoder
 BmpEncoderConfig: Clone, Debug, Default, zencodec::traits::encoding::EncoderConfig
+BmpIndexEncoding: Clone, Copy, Debug, Eq, PartialEq
 BmpMetadata: Clone, Debug
 BmpPermissiveness: Clone, Copy, Debug, Default, Eq, PartialEq
+BmpRasterOptions: Clone, Copy, Debug, Default, Eq, PartialEq
 BmpRowEncoder: zencodec::traits::encoder::RowEncoder
 FarbfeldDecodeJob: zencodec::traits::decoding::DecodeJob<'a>
 FarbfeldDecoder<'_>: zencodec::traits::decoder::Decode
@@ -299,7 +314,7 @@ whereat::at::At<zencodec::error::CodecError>: From<BitmapError>
 
 ## auto traits
 
-24 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+26 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
 BmpDecodeJob: !RefUnwindSafe !UnwindSafe
 BmpDecoder<'a>: !RefUnwindSafe !UnwindSafe
 BmpEncodeJob: !RefUnwindSafe !UnwindSafe

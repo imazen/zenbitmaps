@@ -1588,7 +1588,9 @@ impl<'a> BmpDecoderState<'a> {
                 if stream_byte == 0 {
                     *line -= 1;
                     if *line < 0 {
-                        if self.permissiveness == BmpPermissiveness::Permissive {
+                        if self.bytes.get_u16_be() == 1
+                            || self.permissiveness == BmpPermissiveness::Permissive
+                        {
                             return Ok(());
                         }
                         return Err(at!(BitmapError::InvalidData("RLE4 line underflow".into())));

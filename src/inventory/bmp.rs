@@ -813,6 +813,13 @@ fn rle_extent(
                     0 => {
                         line -= 1;
                         if line < 0 {
+                            if data
+                                .get(c.p..)
+                                .is_some_and(|rest| rest.starts_with(&[0, 1]))
+                            {
+                                c.p += 2;
+                                return done(&c, RleStop::Marker, pads);
+                            }
                             return done(&c, underflow("RLE4 line underflow"), pads);
                         }
                         x = 0;
