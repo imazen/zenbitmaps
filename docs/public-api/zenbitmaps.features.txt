@@ -12,7 +12,7 @@
 #   pub modules                                 2
 #   pub types (struct/enum/trait/alias)        69
 #   pub consts/statics                         21
-#   free functions                             64
+#   free functions                             65
 #   inherent methods                           59
 #   struct fields                              17
 #   enum variants                              31
@@ -23,10 +23,10 @@
 #
 # per-module pub lines:
 #   (root)                          237
-#   dib                               6
+#   dib                               7
 #   ico                              21
 
-## items (264 lines)
+## items (265 lines)
 
 pub mod dib
 #[non_exhaustive] pub enum dib::Compression
@@ -35,6 +35,7 @@ pub dib::Compression::Png
 pub fn dib::compressed_dib_header(dib::Compression, &[u8], core::option::Option<&Limits>, impl enough::Stop) -> Result<[u8; 40]>
 pub fn dib::decode_dib(&[u8], &[u8], core::option::Option<&Limits>, impl enough::Stop) -> Result<zenpixels::pixel::buf::PixelBuf>
 pub fn dib::wrap_bmp(dib::Compression, &[u8], core::option::Option<&Limits>, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
+pub fn dib::wrap_bmp_with_profile(dib::Compression, &[u8], &[u8], zenpixels::color::RenderingIntent, core::option::Option<&Limits>, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
 pub mod ico
 pub use ico::SharedPulse
 #[non_exhaustive] pub enum ico::IcoEntry<'a>
