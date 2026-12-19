@@ -530,7 +530,7 @@ pub fn decode_pnm_codes(
     stop: impl Stop,
 ) -> Result<(zenpixels::PixelBuf, u16)> {
     if data.starts_with(b"P7") {
-        let (info, pixels) = pnm::decode_pam_codes(data, limits, &stop)?;
+        let (info, pixels, _) = pnm::decode_pam_code_frame(data, limits, &stop)?;
         Ok((pixels, info.maxval()))
     } else {
         pnm::decode::decode_netpbm_codes(data, limits, &stop)
@@ -649,7 +649,25 @@ pub fn decode_pam_codes(
     limits: Option<&Limits>,
     stop: impl Stop,
 ) -> Result<(PamInfo, zenpixels::PixelBuf)> {
-    pnm::decode_pam_codes(data, limits, &stop)
+    let (info, pixels, _) = pnm::decode_pam_code_frame(data, limits, &stop)?;
+    Ok((info, pixels))
+}
+
+/// Decode the next PAM frame's exact codes and advance the sequence on success.
+///
+/// Empty input returns `None`. The cursor advances by the declared raster
+/// length and supports any tuple interpretation and depth.
+pub fn decode_pam_next_codes(
+    data: &mut &[u8],
+    limits: Option<&Limits>,
+    stop: impl Stop,
+) -> Result<Option<(PamInfo, zenpixels::PixelBuf)>> {
+    if data.is_empty() {
+        return Ok(None);
+    }
+    let (info, pixels, consumed) = pnm::decode_pam_code_frame(data, limits, &stop)?;
+    *data = &data[consumed..];
+    Ok(Some((info, pixels)))
 }
 
 /// Write unnormalized PAM sample codes from a generic U8 or U16 pixel view.

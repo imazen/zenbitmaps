@@ -64,11 +64,11 @@ impl PamInfo {
     }
 }
 
-pub(crate) fn decode_pam_codes(
+pub(crate) fn decode_pam_code_frame(
     data: &[u8],
     limits: Option<&Limits>,
     stop: &dyn Stop,
-) -> crate::Result<(PamInfo, zenpixels::PixelBuf)> {
+) -> crate::Result<(PamInfo, zenpixels::PixelBuf, usize)> {
     use whereat::at;
     use zenpixels::{
         AlphaMode, ChannelOrder, ColorSpace, PixelBuf, PixelFormat, SampleLayout, SampleType,
@@ -133,7 +133,8 @@ pub(crate) fn decode_pam_codes(
     }
     let pixels = PixelBuf::from_bytes(bytes, stored_width, height, format)
         .map_err(crate::decode::buffer_error)?;
-    Ok((info, pixels))
+    let consumed = info.raster_offset + len;
+    Ok((info, pixels, consumed))
 }
 
 pub(crate) fn encode_pam_codes(
