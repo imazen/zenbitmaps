@@ -6,14 +6,14 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zenbitmaps.txt 137 lines (supported surface) | zenbitmaps.features.txt 370 added (features: all,bmp,dib-jpeg,dib-png,hdr,ico,imgref,inventory,qoi,rgb,simd,std,tga,zencodec) | zenbitmaps.internal.txt 34 lines (34 hidden + 0 excluded-feature)
+# files: zenbitmaps.txt 138 lines (supported surface) | zenbitmaps.features.txt 370 added (features: all,bmp,dib-jpeg,dib-png,hdr,ico,imgref,inventory,qoi,rgb,simd,std,tga,zencodec) | zenbitmaps.internal.txt 34 lines (34 hidden + 0 excluded-feature)
 
 ## summary
 #
 #   pub modules                                 1
 #   pub types (struct/enum/trait/alias)        14
 #   pub consts/statics                          3
-#   free functions                             22
+#   free functions                             23
 #   inherent methods                           19
 #   struct fields                              13
 #   enum variants                              48
@@ -22,9 +22,9 @@
 #   auto-trait-complete types                  13
 #
 # per-module pub lines:
-#   (root)                          123
+#   (root)                          124
 
-## items (123 lines)
+## items (124 lines)
 
 pub mod zenbitmaps
 pub use At
@@ -131,6 +131,7 @@ pub fn decode(&[u8], impl enough::Stop) -> Result<DecodeOutput<'_>>
 pub fn decode_farbfeld(&[u8], impl enough::Stop) -> Result<DecodeOutput<'_>>
 pub fn decode_farbfeld_with_limits<'a>(&'a [u8], &'a Limits, impl enough::Stop) -> Result<DecodeOutput<'a>>
 pub fn decode_pam_codes(&[u8], core::option::Option<&Limits>, impl enough::Stop) -> Result<(PamInfo, zenpixels::pixel::buf::PixelBuf)>
+pub fn decode_pam_next_codes(&mut &[u8], core::option::Option<&Limits>, impl enough::Stop) -> Result<core::option::Option<(PamInfo, zenpixels::pixel::buf::PixelBuf)>>
 pub fn decode_pfm_raster(&[u8], PfmScaleConvention, core::option::Option<&Limits>, impl enough::Stop) -> Result<zenpixels::pixel::buf::PixelBuf>
 pub fn decode_pnm_codes(&[u8], core::option::Option<&Limits>, impl enough::Stop) -> Result<(zenpixels::pixel::buf::PixelBuf, u16)>
 pub fn decode_pnm_next<'a>(&'a [u8], PnmTransfer, core::option::Option<&Limits>, impl enough::Stop) -> Result<core::option::Option<(zenpixels::pixel::buf::PixelBuf, &'a [u8])>>

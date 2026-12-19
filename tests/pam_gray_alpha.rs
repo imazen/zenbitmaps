@@ -273,3 +273,32 @@ fn wide_pam_tuples_use_exact_single_channel_rows() {
     );
     assert!(encode_pam_code_rows(view, 256, 4095, "SPECTRAL", Unstoppable).is_err());
 }
+
+#[test]
+fn arbitrary_pam_sequence_keeps_exact_codes_and_advances_by_frame() {
+    use zenbitmaps::decode_pam_next_codes;
+
+    let first = b"P7\nWIDTH 1\nHEIGHT 1\nDEPTH 3\nMAXVAL 200\nTUPLTYPE SENSOR TRIPLET\nENDHDR\n\x0a\x20\x0d";
+    let second = b"P7\nWIDTH 1\nHEIGHT 1\nDEPTH 1\nMAXVAL 65535\nTUPLTYPE SCALAR\nENDHDR\n\x12\x34";
+    let sequence = [first.as_slice(), second.as_slice()].concat();
+    let mut cursor = sequence.as_slice();
+    let (info, pixels) = decode_pam_next_codes(&mut cursor, None, Unstoppable)
+        .unwrap()
+        .unwrap();
+    assert_eq!(info.tuple_type(), "SENSOR TRIPLET");
+    assert_eq!(pixels.row(0), [10, 32, 13]);
+    assert_eq!(cursor, second);
+    let (_, pixels) = decode_pam_next_codes(&mut cursor, None, Unstoppable)
+        .unwrap()
+        .unwrap();
+    assert_eq!(pixels.row(0), 0x1234u16.to_ne_bytes());
+    assert!(
+        decode_pam_next_codes(&mut cursor, None, Unstoppable)
+            .unwrap()
+            .is_none()
+    );
+
+    let mut truncated = &second[..second.len() - 1];
+    assert!(decode_pam_next_codes(&mut truncated, None, Unstoppable).is_err());
+    assert_eq!(truncated, &second[..second.len() - 1]);
+}
