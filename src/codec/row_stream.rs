@@ -22,6 +22,7 @@ use crate::limits::Limits;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum RowFile {
     Pnm(crate::pnm::PnmFormat, PixelLayout),
+    PnmVariant(crate::pnm::variants::VariantWriter),
     Farbfeld(PixelLayout),
     #[cfg(feature = "hdr")]
     Hdr(crate::hdr::encode::HdrSamples),
@@ -33,6 +34,7 @@ impl RowFile {
             Self::Pnm(fmt, layout) => {
                 crate::pnm::encode::encode_parts(&[], width, height, 0, layout, fmt, stop)
             }
+            Self::PnmVariant(writer) => Ok(writer.header(width, height)),
             Self::Farbfeld(_) => {
                 if width == 0 {
                     return Err(whereat::at!(BitmapError::InvalidData(
@@ -70,6 +72,7 @@ impl RowFile {
             Self::Pnm(fmt, layout) => {
                 crate::pnm::encode::append_rows(pixels, width, rows, layout, fmt, out, stop)
             }
+            Self::PnmVariant(writer) => writer.append_rows(pixels, width, rows, out, stop),
             Self::Farbfeld(layout) => {
                 crate::farbfeld::append_rows(pixels, width, rows, layout, out, stop)
             }

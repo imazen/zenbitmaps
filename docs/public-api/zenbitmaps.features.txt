@@ -11,7 +11,7 @@
 #
 #   pub types (struct/enum/trait/alias)        50
 #   free functions                             40
-#   inherent methods                           18
+#   inherent methods                           19
 #   struct fields                               7
 #   enum variants                               4
 #   trait roster entries (type × trait)        99
@@ -19,9 +19,9 @@
 #   auto-trait exceptions                      30
 #
 # per-module pub lines:
-#   (root)                          119
+#   (root)                          120
 
-## items (119 lines)
+## items (120 lines)
 
 pub BitmapError::UnsupportedOperation(zencodec::capabilities::UnsupportedOperation)
 pub enum BmpPermissiveness
@@ -74,6 +74,7 @@ pub struct PnmEncodeJob
 pub struct PnmEncoder
 pub struct PnmEncoderConfig
 pub fn PnmEncoderConfig::new() -> Self
+pub fn PnmEncoderConfig::with_variant(self, PnmVariant) -> Self
 pub struct PnmRowEncoder
 pub struct QoiDecodeJob
 pub fn QoiDecodeJob::into_incremental_decoder(self, &[zenpixels::color::PixelFormat]) -> core::result::Result<codec::qoi_codec::QoiIncrementalDecoder, whereat::at::At<zencodec::error::CodecError>>

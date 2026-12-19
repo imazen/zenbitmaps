@@ -29,12 +29,12 @@ and [V5 header fields](https://learn.microsoft.com/en-us/windows/win32/api/wingd
 
 ## Netpbm and PFM
 
-Present: P1–P7 and Pf/PF decode, P5/P6/P7 and little-endian PFM encode.
+Present: P1–P7 and Pf/PF decode, P1–P7 and little-endian PFM encode.
 Integer samples decode to full range. Existing integer PNM APIs use the
 sRGB convention.
 
-- [ ] Write P1/P4 and plain P2/P3, including PBM polarity, padding and odd
-  widths. Select MAXVAL and expose exact source codes where required.
+- [ ] Select arbitrary MAXVAL on encode and expose exact source codes where
+  required.
 - [ ] Read and write all standard PAM tuples, including grayscale and
   black-and-white with alpha. Preserve arbitrary channel counts, named
   tuples, and repeated TUPLTYPE values as specified.
