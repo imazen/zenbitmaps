@@ -92,15 +92,20 @@ pub(crate) fn encode_hdr(
         }));
     }
 
-    // Estimate output size: header (~60 bytes) + compressed data (roughly w*h*4)
-    let est_size = 64 + w * h * 4;
-    let mut out = Vec::with_capacity(est_size);
-
-    write_header(&mut out, width, height, samples, primaries);
-
     stop.check().map_err(|r| at!(BitmapError::from(r)))?;
 
-    let mut scratch = EncodeScratch::new(w, h, samples);
+    // Compressed data is roughly four bytes per pixel.
+    let est_size = w
+        .checked_mul(h)
+        .and_then(|pixels| pixels.checked_mul(4))
+        .and_then(|bytes| bytes.checked_add(64))
+        .ok_or_else(|| at!(BitmapError::DimensionsTooLarge { width, height }))?;
+    let mut out = Vec::new();
+    out.try_reserve_exact(est_size)
+        .map_err(|_| at!(BitmapError::OutOfMemory("HDR output allocation".into())))?;
+    write_header(&mut out, width, height, samples, primaries);
+
+    let mut scratch = EncodeScratch::new(w, h, samples)?;
     write_hdr_rows_with_scratch(pixels, w, h, samples, &mut scratch, &mut out, stop)?;
     Ok(out)
 }
@@ -120,7 +125,15 @@ pub(crate) struct EncodeScratch {
 }
 
 impl EncodeScratch {
-    pub(crate) fn new(width: usize, height: usize, samples: HdrSamples) -> Self {
+    pub(crate) fn new(width: usize, height: usize, samples: HdrSamples) -> crate::Result<Self> {
+        let stride = width
+            .checked_mul(4)
+            .ok_or_else(|| at!(BitmapError::OutOfMemory("HDR scanline size".into())))?;
+        let mut scanline = Vec::new();
+        scanline
+            .try_reserve_exact(stride)
+            .map_err(|_| at!(BitmapError::OutOfMemory("HDR scanline allocation".into())))?;
+        scanline.resize(stride, 0);
         // For small images direct conversion takes less time than building a table.
         let rgb8 = if width.saturating_mul(height) >= 128 {
             match samples {
@@ -132,10 +145,7 @@ impl EncodeScratch {
         } else {
             None
         };
-        Self {
-            scanline: alloc::vec![0; width * 4],
-            rgb8,
-        }
+        Ok(Self { scanline, rgb8 })
     }
 }
 
@@ -500,7 +510,7 @@ mod tests {
             let full = encode_hdr(&pixels, width, 6, samples, None, &Unstoppable).unwrap();
             let mut rows = Vec::new();
             write_header(&mut rows, width, 6, samples, None);
-            let mut scratch = EncodeScratch::new(width as usize, 6, samples);
+            let mut scratch = EncodeScratch::new(width as usize, 6, samples).unwrap();
             for row in pixels.chunks_exact(stride) {
                 append_rows_with_scratch(
                     row,

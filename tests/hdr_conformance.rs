@@ -929,6 +929,7 @@ fn hdr_rejects_invalid_primaries_and_color_correction() {
         "FORMAT=32-bit_rle_rgbe\nCOLORCORR=1 -1 1\n",
         "FORMAT=32-bit_rle_rgbe\nEXPOSURE=1e300\nCOLORCORR=1 1e300 1\n",
         "FORMAT=32-bit_rle_xyze\nCOLORCORR=1 2 1\n",
+        "FORMAT=32-bit_rle_xyze\nPRIMARIES=0.4 0.5\n",
     ] {
         let file = [
             format!("#?RADIANCE\n{header}\n-Y 1 +X 1\n").as_bytes(),
@@ -992,4 +993,17 @@ fn zencodec_keeps_custom_rgbe_color_through_every_path() {
     let decoded = decode_hdr(output.data(), Unstoppable).unwrap();
     assert_eq!(decoded.pixel_format(), format);
     assert_eq!(decoded.pixels(), edge.as_flattened());
+}
+
+#[test]
+fn rgbe_keeps_declared_rounded_white_point() {
+    use zenpixels::ColorSpace;
+
+    let file = b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\nPRIMARIES=0.64 0.33 0.30 0.60 0.15 0.06 0.313 0.329\n\n-Y 1 +X 1\n\x80\x40\x20\x81";
+    let image = decode_hdr(file, Unstoppable).unwrap();
+    let format = image.pixel_format();
+    let ColorSpace::RgbCustom { primaries, .. } = format.color() else {
+        panic!("expected the declared white point")
+    };
+    assert_eq!(primaries.white_point().xy(), (0.313, 0.329));
 }

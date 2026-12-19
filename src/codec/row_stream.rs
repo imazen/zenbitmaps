@@ -143,6 +143,7 @@ impl RowStream {
         let rgbe_scratch = match file {
             RowFile::Hdr(samples) => {
                 crate::hdr::encode::EncodeScratch::new(width as usize, height as usize, samples)
+                    .map_err(CodecError::of)?
             }
             _ => crate::hdr::encode::EncodeScratch::default(),
         };

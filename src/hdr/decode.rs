@@ -152,11 +152,8 @@ pub(crate) fn parse_header(data: &[u8]) -> crate::Result<HdrHeader> {
             "XYZE with RGB COLORCORR is unsupported".into()
         )));
     }
-    let primaries = if xyze {
-        None
-    } else {
-        primaries.map(parse_primaries).transpose()?.flatten()
-    };
+    let primaries = primaries.map(parse_primaries).transpose()?.flatten();
+    let primaries = if xyze { None } else { primaries };
     let correction = color_correction.map(|component| component * exposure);
     if correction
         .iter()
@@ -215,7 +212,7 @@ fn parse_primaries(value: &[u8]) -> crate::Result<Option<CustomPrimaries>> {
     let invalid = || at!(BitmapError::InvalidHeader("invalid HDR PRIMARIES".into()));
     let [rx, ry, gx, gy, bx, by, wx, wy] = float_fields(value).ok_or_else(invalid)?;
     if [rx, ry, gx, gy, bx, by] == [0.64, 0.33, 0.30, 0.60, 0.15, 0.06]
-        && matches!(wx, 0.3127 | 0.313)
+        && wx == 0.3127
         && wy == 0.329
     {
         return Ok(None);
