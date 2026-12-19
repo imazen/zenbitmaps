@@ -45,3 +45,35 @@ fn os2_rle24_keeps_uneven_rows_and_repeat_orientation() {
         pixels.as_flattened()
     );
 }
+
+#[test]
+fn shortened_os2_header_stops_at_complete_fields() {
+    use zenbitmaps::probe_bmp;
+
+    let pixels = [15, 23, 28, 8, 19, 132, 87, 3, 200];
+    let format = PixelFormat::RGB8_SRGB;
+    let view = PixelView::from_bytes(&pixels, 3, 1, &format).unwrap();
+    let full = encode_bmp_os2_rle24(view, Unstoppable).unwrap();
+    for size in [
+        16usize, 20, 24, 28, 32, 36, 40, 42, 44, 46, 48, 52, 56, 60, 64,
+    ] {
+        let mut file = full[..14 + size].to_vec();
+        file.extend_from_slice(&[28, 23, 15, 132, 19, 8, 200, 3, 87, 0, 0, 0]);
+        let file_len = file.len() as u32;
+        file[2..6].copy_from_slice(&file_len.to_le_bytes());
+        file[10..14].copy_from_slice(&((14 + size) as u32).to_le_bytes());
+        file[14..18].copy_from_slice(&(size as u32).to_le_bytes());
+        if size >= 20 {
+            file[30..34].fill(0);
+        }
+        if size >= 24 {
+            file[34..38].copy_from_slice(&12u32.to_le_bytes());
+        }
+        let info = probe_bmp(&file).unwrap();
+        assert_eq!((info.width, info.height), (3, 1));
+        assert_eq!(info.dpi_x.is_some(), size >= 28);
+        assert_eq!(info.dpi_y.is_some(), size >= 32);
+        let image = decode_bmp_raster(&file, None, Unstoppable).unwrap();
+        assert_eq!(image.as_view().row(0), pixels);
+    }
+}
