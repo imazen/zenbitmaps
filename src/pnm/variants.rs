@@ -17,6 +17,61 @@ pub enum PnmVariant {
     PlainPpm,
     /// P4 packed bitmap, most significant bit first.
     PackedPbm,
+    /// P5 binary grayscale with one or two bytes per code.
+    BinaryPgm,
+    /// P6 binary RGB with one or two bytes per code.
+    BinaryPpm,
+    /// P7 binary grayscale or RGB, optionally with alpha.
+    Pam,
+}
+
+/// Transfer interpretation for integer PGM, PPM, and recognized PAM tuples.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum PnmTransfer {
+    /// Common sRGB convention and the historical zenbitmaps default.
+    #[default]
+    Srgb,
+    /// The BT.709 transfer specified by Netpbm for grayscale and RGB.
+    Bt709,
+    /// Linear samples.
+    Linear,
+}
+
+impl PnmTransfer {
+    pub(crate) fn transfer(self) -> zenpixels::Transfer {
+        match self {
+            Self::Srgb => zenpixels::Transfer::Srgb,
+            Self::Bt709 => zenpixels::Transfer::Bt709,
+            Self::Linear => zenpixels::Transfer::Linear,
+        }
+    }
+}
+
+/// File encoding options for normalized integer Netpbm pixels.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct PnmIntegerOptions {
+    maxval: Option<core::num::NonZeroU16>,
+    transfer: PnmTransfer,
+}
+
+impl PnmIntegerOptions {
+    /// Full storage-range MAXVAL with the sRGB convention.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Select the file code range. Samples are rounded to the nearest code.
+    pub fn with_maxval(mut self, maxval: core::num::NonZeroU16) -> Self {
+        self.maxval = Some(maxval);
+        self
+    }
+
+    /// Require this transfer on input. Encoding does not convert color.
+    pub fn with_transfer(mut self, transfer: PnmTransfer) -> Self {
+        self.transfer = transfer;
+        self
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -24,35 +79,85 @@ pub(crate) struct VariantWriter {
     variant: PnmVariant,
     channels: usize,
     sample_bytes: usize,
+    maxval: u16,
 }
 
 impl VariantWriter {
     pub(crate) fn new(variant: PnmVariant, format: &PixelFormat) -> Option<Self> {
-        let (narrow, wide, channels) = match variant {
-            PnmVariant::PlainPpm => (&PixelFormat::RGB8_SRGB, &PixelFormat::RGB16_SRGB, 3),
-            _ => (&PixelFormat::GRAY8_SRGB, &PixelFormat::GRAY16_SRGB, 1),
+        Self::with_options(variant, format, PnmIntegerOptions::new())
+    }
+
+    pub(crate) fn with_options(
+        variant: PnmVariant,
+        format: &PixelFormat,
+        options: PnmIntegerOptions,
+    ) -> Option<Self> {
+        let transfer = options.transfer.transfer();
+        let bases = match variant {
+            PnmVariant::PlainPpm | PnmVariant::BinaryPpm => {
+                [PixelFormat::RGB8_SRGB, PixelFormat::RGB16_SRGB]
+            }
+            PnmVariant::Pam => match format.order() {
+                zenpixels::ChannelOrder::Gray => {
+                    [PixelFormat::GRAY8_SRGB, PixelFormat::GRAY16_SRGB]
+                }
+                zenpixels::ChannelOrder::GrayAlpha => {
+                    [PixelFormat::GRAYA8_SRGB, crate::PixelLayout::GRAYA16_SRGB]
+                }
+                zenpixels::ChannelOrder::Rgb => [PixelFormat::RGB8_SRGB, PixelFormat::RGB16_SRGB],
+                zenpixels::ChannelOrder::Rgba => {
+                    [PixelFormat::RGBA8_SRGB, PixelFormat::RGBA16_SRGB]
+                }
+                _ => return None,
+            },
+            _ => [PixelFormat::GRAY8_SRGB, PixelFormat::GRAY16_SRGB],
         };
-        let sample_bytes = if format == narrow {
-            1
-        } else if format == wide {
-            2
-        } else {
+        let is_bitmap = matches!(variant, PnmVariant::PlainPbm | PnmVariant::PackedPbm);
+        if is_bitmap && options.maxval.is_some_and(|maxval| maxval.get() != 1) {
             return None;
-        };
+        }
+        if !bases.into_iter().any(|base| {
+            base.with_transfer(transfer)
+                .is_ok_and(|expected| expected == *format)
+        }) {
+            return None;
+        }
+        let sample_bytes = format.sample().byte_size();
+        let maxval = options
+            .maxval
+            .map_or(if sample_bytes == 1 { 255 } else { 65535 }, |maxval| {
+                maxval.get()
+            });
         Some(Self {
             variant,
-            channels,
+            channels: format.layout().channels(),
             sample_bytes,
+            maxval,
         })
     }
 
     pub(crate) fn header(self, width: u32, height: u32) -> Vec<u8> {
-        let maxval = if self.sample_bytes == 1 { 255 } else { 65535 };
+        let maxval = self.maxval;
         match self.variant {
             PnmVariant::PlainPbm => format!("P1\n{width} {height}\n"),
             PnmVariant::PlainPgm => format!("P2\n{width} {height}\n{maxval}\n"),
             PnmVariant::PlainPpm => format!("P3\n{width} {height}\n{maxval}\n"),
             PnmVariant::PackedPbm => format!("P4\n{width} {height}\n"),
+            PnmVariant::BinaryPgm => format!("P5\n{width} {height}\n{maxval}\n"),
+            PnmVariant::BinaryPpm => format!("P6\n{width} {height}\n{maxval}\n"),
+            PnmVariant::Pam => {
+                let depth = self.channels;
+                let tuple = match (depth, maxval) {
+                    (1, 1) => "BLACKANDWHITE",
+                    (2, 1) => "BLACKANDWHITE_ALPHA",
+                    (1, _) => "GRAYSCALE",
+                    (2, _) => "GRAYSCALE_ALPHA",
+                    (3, _) => "RGB",
+                    (4, _) => "RGB_ALPHA",
+                    _ => unreachable!("validated PAM layout"),
+                };
+                format!("P7\nWIDTH {width}\nHEIGHT {height}\nDEPTH {depth}\nMAXVAL {maxval}\nTUPLTYPE {tuple}\nENDHDR\n")
+            }
         }
         .into_bytes()
     }
@@ -97,7 +202,10 @@ impl VariantWriter {
         for row in pixels.chunks(row_bytes) {
             match self.variant {
                 PnmVariant::PackedPbm => self.packed_row(row, out, stop)?,
-                _ => self.plain_row(row, out, stop)?,
+                PnmVariant::PlainPbm | PnmVariant::PlainPgm | PnmVariant::PlainPpm => {
+                    self.plain_row(row, out, stop)?
+                }
+                _ => self.binary_row(row, out, stop)?,
             }
         }
         Ok(())
@@ -121,7 +229,7 @@ impl VariantWriter {
                 if self.variant == PnmVariant::PlainPbm {
                     out.push(b'0' + self.bitmap_bit(value)?);
                 } else {
-                    write_decimal(out, value);
+                    write_decimal(out, self.code(value));
                 }
             }
             out.push(b'\n');
@@ -140,6 +248,33 @@ impl VariantWriter {
                     byte |= self.bitmap_bit(read_sample(sample))? << (7 - index);
                 }
                 out.push(byte);
+            }
+        }
+        Ok(())
+    }
+
+    fn code(self, sample: u16) -> u16 {
+        let source_max = if self.sample_bytes == 1 { 255 } else { 65535 };
+        ((u32::from(sample) * u32::from(self.maxval) + source_max / 2) / source_max) as u16
+    }
+
+    fn binary_row(self, row: &[u8], out: &mut Vec<u8>, stop: &dyn Stop) -> crate::Result<()> {
+        let wide = self.maxval > 255;
+        let bytes_per_code = if wide { 2 } else { 1 };
+        for band in row.chunks(16_384) {
+            stop.check().map_err(|r| at!(BitmapError::from(r)))?;
+            reserve(out, band.len() / self.sample_bytes * bytes_per_code)?;
+            if self.sample_bytes == 1 && self.maxval == 255 {
+                out.extend_from_slice(band);
+                continue;
+            }
+            for sample in band.chunks_exact(self.sample_bytes) {
+                let code = self.code(read_sample(sample));
+                if wide {
+                    out.extend_from_slice(&code.to_be_bytes());
+                } else {
+                    out.push(code as u8);
+                }
             }
         }
         Ok(())

@@ -500,7 +500,135 @@ pub fn decode_pfm_raster(
     .map_err(crate::decode::buffer_error)
 }
 
-pub use pnm::variants::PnmVariant;
+pub use pnm::variants::{PnmIntegerOptions, PnmTransfer, PnmVariant};
+
+/// Decode Netpbm with an explicit transfer interpretation for integer samples.
+/// PFM remains linear.
+pub fn decode_pnm_raster(
+    data: &[u8],
+    transfer: PnmTransfer,
+    limits: Option<&Limits>,
+    stop: impl Stop,
+) -> Result<zenpixels::PixelBuf> {
+    let decoded = pnm::decode(data, limits, &stop)?;
+    let format = pnm::sample_format(decoded.layout, transfer);
+    decoded
+        .with_pixel_format(format)
+        .into_pixel_buf()
+        .map_err(crate::decode::buffer_error)
+}
+
+/// Decode exact integer P1 through P7 sample codes and return MAXVAL.
+/// Interleaved codes use generic channels without transfer or normalization.
+/// For PBM, one is black, matching the file representation.
+pub fn decode_pnm_codes(
+    data: &[u8],
+    limits: Option<&Limits>,
+    stop: impl Stop,
+) -> Result<(zenpixels::PixelBuf, u16)> {
+    if data.starts_with(b"P7") {
+        let (info, pixels) = pnm::decode_pam_codes(data, limits, &stop)?;
+        Ok((pixels, info.maxval()))
+    } else {
+        pnm::decode::decode_netpbm_codes(data, limits, &stop)
+    }
+}
+
+/// Decode the first image of a binary Netpbm sequence and return the unused suffix.
+///
+/// P4, P5, P6 and P7 images may follow one another without separators. The
+/// function stops exactly after the declared raster, even when its last
+/// byte is whitespace. Call again with the returned suffix for the next image.
+pub fn decode_pnm_next<'a>(
+    data: &'a [u8],
+    transfer: PnmTransfer,
+    limits: Option<&Limits>,
+    stop: impl Stop,
+) -> Result<Option<(zenpixels::PixelBuf, &'a [u8])>> {
+    if data.is_empty() {
+        return Ok(None);
+    }
+    let header = pnm::decode::parse_header(data)?;
+    if !matches!(data[1], b'4'..=b'7') {
+        return Err(at!(BitmapError::UnsupportedVariant(
+            UnsupportedKind::Type,
+            "Netpbm sequences require binary P4 through P7 images".into()
+        )));
+    }
+    crate::limits::check_dimensions(header.width, header.height, limits)?;
+    let row_bytes = if data[1] == b'4' {
+        Some((header.width as usize).div_ceil(8))
+    } else {
+        (header.width as usize).checked_mul(header.layout.bytes_per_pixel())
+    };
+    let end = row_bytes
+        .and_then(|row| row.checked_mul(header.height as usize))
+        .and_then(|raster| header.data_offset.checked_add(raster))
+        .ok_or_else(|| {
+            at!(BitmapError::DimensionsTooLarge {
+                width: header.width,
+                height: header.height
+            })
+        })?;
+    let (frame, rest) = data
+        .split_at_checked(end)
+        .ok_or_else(|| at!(BitmapError::UnexpectedEof))?;
+    let decoded = pnm::decode_with_header(
+        frame,
+        &header,
+        limits,
+        alloc_util::AllocPref::CodecDefault,
+        &stop,
+    )?;
+    let format = pnm::sample_format(decoded.layout, transfer);
+    let pixels = decoded
+        .with_pixel_format(format)
+        .into_pixel_buf()
+        .map_err(crate::decode::buffer_error)?;
+    Ok(Some((pixels, rest)))
+}
+
+/// Append a binary P4, P5, P6 or P7 image to a Netpbm sequence.
+/// The destination stays intact on an encoding error.
+pub fn append_pnm_frame(
+    out: &mut alloc::vec::Vec<u8>,
+    pixels: zenpixels::PixelView<'_>,
+    variant: PnmVariant,
+    options: PnmIntegerOptions,
+    stop: impl Stop,
+) -> Result<()> {
+    if !matches!(
+        variant,
+        PnmVariant::PackedPbm | PnmVariant::BinaryPgm | PnmVariant::BinaryPpm | PnmVariant::Pam
+    ) {
+        return Err(at!(BitmapError::UnsupportedVariant(
+            UnsupportedKind::Type,
+            "Netpbm sequences require binary P4 through P7 images".into()
+        )));
+    }
+    let encoded = encode_pnm_variant_with_options(pixels, variant, options, stop)?;
+    out.try_reserve(encoded.len())
+        .map_err(|_| at!(BitmapError::OutOfMemory("Netpbm sequence output".into())))?;
+    out.extend_from_slice(&encoded);
+    Ok(())
+}
+
+/// Encode normalized integer pixels using an explicit Netpbm file representation.
+pub fn encode_pnm_variant_with_options(
+    pixels: zenpixels::PixelView<'_>,
+    variant: PnmVariant,
+    options: PnmIntegerOptions,
+    stop: impl Stop,
+) -> Result<alloc::vec::Vec<u8>> {
+    let writer = pnm::variants::VariantWriter::with_options(variant, pixels.format(), options)
+        .ok_or_else(|| {
+            at!(BitmapError::UnsupportedVariant(
+                UnsupportedKind::Feature,
+                "pixel format or MAXVAL does not match the selected Netpbm variant".into()
+            ))
+        })?;
+    writer.encode(pixels, &stop)
+}
 
 /// Read a PAM header, including tuple types with no predefined color semantics.
 /// The payload is not needed and no pixel storage is allocated.

@@ -9,22 +9,23 @@
 
 ## summary
 #
-#   inherent methods                            1
+#   inherent methods                            2
 #   re-exports                                  4
-#   trait roster entries (type × trait)        11
+#   trait roster entries (type × trait)        13
 #
 # per-module pub lines:
-#   (root)                            5
+#   (root)                            6
 
-## items (5 lines)
+## items (6 lines)
 
 pub fn PamInfo::assert_fields_are_eq(&self)
+pub fn PnmIntegerOptions::assert_fields_are_eq(&self)
 pub use Bgr
 pub use Bgra
 pub use Rgb
 pub use Rgba
 
-## trait impls (11 types)
+## trait impls (13 types)
 
 BmpPermissiveness: TrivialClone
 ImageFormat: TrivialClone
@@ -32,6 +33,8 @@ PfmByteOrder: TrivialClone
 PfmOptions: TrivialClone
 PfmScaleConvention: TrivialClone
 PixelLayout: TrivialClone
+PnmIntegerOptions: TrivialClone
+PnmTransfer: TrivialClone
 PnmVariant: TrivialClone
 TgaCompression: TrivialClone
 TgaExtension<'a>: TrivialClone

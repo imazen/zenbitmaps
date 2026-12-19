@@ -732,6 +732,131 @@ pub(crate) fn decode_pfm_row_into(
     }
 }
 
+/// Decode exact integer P1 through P6 codes, including PBM wire polarity.
+pub(crate) fn decode_netpbm_codes(
+    data: &[u8],
+    limits: Option<&crate::Limits>,
+    stop: &dyn Stop,
+) -> crate::Result<(zenpixels::PixelBuf, u16)> {
+    use whereat::at;
+    use zenpixels::{
+        AlphaMode, ChannelOrder, ColorSpace, PixelBuf, PixelFormat, SampleLayout, SampleType,
+    };
+
+    let header = parse_header(data)?;
+    let (width, height, depth) = (header.width, header.height, header.depth);
+    if !matches!(
+        header.format,
+        PnmFormat::Pbm | PnmFormat::Pgm | PnmFormat::Ppm
+    ) {
+        return Err(at!(BitmapError::UnsupportedVariant(
+            UnsupportedKind::Type,
+            "expected P1 through P6".into()
+        )));
+    }
+    crate::limits::check_dimensions(width, height, limits)?;
+    let wide = header.maxval > 255;
+    let sample = if wide {
+        SampleType::U16
+    } else {
+        SampleType::U8
+    };
+    let format = PixelFormat::new(
+        SampleLayout::new(sample, ChannelOrder::Generic(depth as u8)),
+        ColorSpace::untagged(depth as u8, AlphaMode::None),
+    )
+    .map_err(|error| at!(BitmapError::InvalidData(alloc::format!("{error}"))))?;
+    let samples = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|n| n.checked_mul(depth as usize))
+        .ok_or_else(|| at!(BitmapError::DimensionsTooLarge { width, height }))?;
+    let bytes = samples
+        .checked_mul(sample.byte_size())
+        .ok_or_else(|| at!(BitmapError::DimensionsTooLarge { width, height }))?;
+    crate::limits::check_output_size(bytes, limits)?;
+    stop.check()
+        .map_err(|reason| at!(BitmapError::from(reason)))?;
+    let raster = &data[header.data_offset..];
+    let mut out = Vec::new();
+    out.try_reserve_exact(bytes)
+        .map_err(|_| at!(BitmapError::OutOfMemory("Netpbm source codes".into())))?;
+    let maxval = header.maxval;
+    let mut push = |code| {
+        if code > maxval {
+            return Err(at!(BitmapError::InvalidData(
+                "Netpbm sample exceeds MAXVAL".into()
+            )));
+        }
+        if wide {
+            out.extend_from_slice(&(code as u16).to_ne_bytes());
+        } else {
+            out.push(code as u8);
+        }
+        Ok(())
+    };
+    match data[1] {
+        b'1'..=b'3' => {
+            let mut pos = 0;
+            for i in 0..samples {
+                if i % 16_384 == 0 {
+                    stop.check()
+                        .map_err(|reason| at!(BitmapError::from(reason)))?;
+                }
+                pos = skip_whitespace_and_comments(raster, pos)?;
+                let code;
+                if data[1] == b'1' {
+                    code = match raster.get(pos) {
+                        Some(b'0') => 0,
+                        Some(b'1') => 1,
+                        Some(_) => {
+                            return Err(at!(BitmapError::InvalidData("invalid PBM bit".into())));
+                        }
+                        None => return Err(at!(BitmapError::UnexpectedEof)),
+                    };
+                    pos += 1;
+                } else {
+                    (code, pos) = parse_u32(raster, pos)?;
+                }
+                push(code)?;
+            }
+        }
+        b'4' => {
+            let stride = (width as usize).div_ceil(8);
+            for y in 0..height as usize {
+                stop.check()
+                    .map_err(|reason| at!(BitmapError::from(reason)))?;
+                let row = raster
+                    .get(y * stride..(y + 1) * stride)
+                    .ok_or_else(|| at!(BitmapError::UnexpectedEof))?;
+                for x in 0..width as usize {
+                    out.push((row[x / 8] >> (7 - x % 8)) & 1);
+                }
+            }
+        }
+        _ => {
+            let raster = raster
+                .get(..bytes)
+                .ok_or_else(|| at!(BitmapError::UnexpectedEof))?;
+            for block in raster.chunks(16_384) {
+                stop.check()
+                    .map_err(|reason| at!(BitmapError::from(reason)))?;
+                if wide {
+                    for &code in block.as_chunks::<2>().0 {
+                        push(u16::from_be_bytes(code) as u32)?;
+                    }
+                } else {
+                    for &code in block {
+                        push(u32::from(code))?;
+                    }
+                }
+            }
+        }
+    }
+    let pixels =
+        PixelBuf::from_bytes(out, width, height, format).map_err(crate::decode::buffer_error)?;
+    Ok((pixels, maxval as u16))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

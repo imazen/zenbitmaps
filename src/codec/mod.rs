@@ -240,6 +240,7 @@ pub(crate) fn layout_to_pixel_format(layout: crate::PixelLayout) -> PixelFormat 
     }
 }
 
+#[cfg(feature = "tga")]
 pub(crate) fn decoded_pixel_format(layout: crate::PixelLayout, has_alpha: bool) -> PixelFormat {
     let format = layout_to_pixel_format(layout);
     if !has_alpha && format.layout().order().has_alpha_slot() {

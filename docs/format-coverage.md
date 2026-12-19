@@ -43,14 +43,12 @@ Present: P1–P7 and Pf/PF decode, P1–P7 and little-endian PFM encode.
 Integer samples decode to full range. Existing integer PNM APIs use the
 sRGB convention.
 
-- [ ] Select arbitrary MAXVAL on encode and expose exact source codes where
-  required.
+- [x] Select arbitrary MAXVAL on encode and expose exact source codes for P1 through P7.
 - [x] Inspect arbitrary PAM tuple names and repeated TUPLTYPE values, and
   read and write exact sample codes in generic zenpixels layouts through 255
   channels. Recognized grayscale and RGB alpha tuples also have display paths.
 - [ ] Add a representation for PAM depths beyond interleaved zenpixels capacity.
-- [ ] Read and write multi-image streams where specified, and provide an
-  explicit transfer choice for standard BT.709 and common conventions.
+- [x] Read and write binary multi-image sequences and select BT.709, sRGB, or linear transfer explicitly.
 - [x] Write either PFM byte order and non-unit scales in the historical
   zenbitmaps or Netpbm convention. Validate the Netpbm writer and reader with
   `pamtopfm` and `pfmtopam`.

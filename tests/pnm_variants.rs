@@ -238,3 +238,69 @@ fn pfm_with_scale_matches_one_shot_and_buffered_rows() {
     assert_eq!(info.native_format, format);
     assert_eq!(sink.bytes(), data.as_flattened());
 }
+
+#[test]
+fn netpbm_keeps_wire_codes_and_explicit_transfer() {
+    use zenbitmaps::{
+        PnmIntegerOptions, PnmTransfer, decode_pnm_codes, decode_pnm_raster,
+        encode_pnm_variant_with_options,
+    };
+    use zenpixels::{PixelFormat, PixelView, Transfer};
+    let src = [0u16, 16384, 32768, 65535].map(u16::to_ne_bytes);
+    let format = PixelFormat::GRAY16_SRGB
+        .with_transfer(Transfer::Bt709)
+        .unwrap();
+    let view = PixelView::from_bytes(src.as_flattened(), 2, 2, &format).unwrap();
+    let options = PnmIntegerOptions::new()
+        .with_maxval(core::num::NonZeroU16::new(1023).unwrap())
+        .with_transfer(PnmTransfer::Bt709);
+    for variant in [PnmVariant::PlainPgm, PnmVariant::BinaryPgm, PnmVariant::Pam] {
+        let bytes =
+            encode_pnm_variant_with_options(view.clone(), variant, options, enough::Unstoppable)
+                .unwrap();
+        let (codes, maxval) = decode_pnm_codes(&bytes, None, enough::Unstoppable).unwrap();
+        assert_eq!(maxval, 1023);
+        let expected = [0u16, 256, 512, 1023].map(u16::to_ne_bytes);
+        assert_eq!(
+            codes.as_view().as_contiguous_bytes().unwrap(),
+            expected.as_flattened()
+        );
+        let raster =
+            decode_pnm_raster(&bytes, PnmTransfer::Bt709, None, enough::Unstoppable).unwrap();
+        assert_eq!(raster.format().transfer(), Some(Transfer::Bt709));
+    }
+    let (pbm, maxval) = decode_pnm_codes(b"P4\n3 1\n\xa0", None, enough::Unstoppable).unwrap();
+    assert_eq!(maxval, 1);
+    assert_eq!(pbm.as_view().row(0), &[1, 0, 1]);
+}
+
+#[test]
+fn binary_pnm_sequence_stops_at_pixel_whitespace() {
+    use zenbitmaps::{PnmIntegerOptions, PnmTransfer, append_pnm_frame, decode_pnm_next};
+    use zenpixels::{PixelFormat, PixelView};
+
+    let format = PixelFormat::GRAY8_SRGB;
+    let first = PixelView::from_bytes(&[35, 10], 2, 1, &format).unwrap();
+    let second = PixelView::from_bytes(&[128], 1, 1, &format).unwrap();
+    let mut file = Vec::new();
+    for view in [first, second] {
+        append_pnm_frame(
+            &mut file,
+            view,
+            PnmVariant::BinaryPgm,
+            PnmIntegerOptions::new(),
+            enough::Unstoppable,
+        )
+        .unwrap();
+    }
+    let (first, rest) = decode_pnm_next(&file, PnmTransfer::Srgb, None, enough::Unstoppable)
+        .unwrap()
+        .unwrap();
+    assert_eq!(first.as_view().row(0), [35, 10]);
+    assert_eq!(rest, b"P5\n1 1\n255\n\x80");
+    let (second, rest) = decode_pnm_next(rest, PnmTransfer::Srgb, None, enough::Unstoppable)
+        .unwrap()
+        .unwrap();
+    assert_eq!(second.as_view().row(0), [128]);
+    assert!(rest.is_empty());
+}
