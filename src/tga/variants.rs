@@ -40,15 +40,16 @@ impl TgaOrigin {
 
 /// File order, compression, and optional TGA 2.0 color metadata.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct TgaWriteOptions {
+pub struct TgaWriteOptions<'a> {
     compression: TgaCompression,
     origin: TgaOrigin,
     gamma: Option<(u16, u16)>,
     aspect: Option<(u16, u16)>,
     extension: bool,
+    metadata: TgaMetadata<'a>,
 }
 
-impl TgaWriteOptions {
+impl<'a> TgaWriteOptions<'a> {
     /// Raw bottom-left output.
     pub fn new() -> Self {
         Self::default()
@@ -68,6 +69,11 @@ impl TgaWriteOptions {
         self.extension = extension;
         self
     }
+    /// Add optional extension and developer data.
+    pub fn with_metadata(mut self, metadata: TgaMetadata<'a>) -> Self {
+        self.metadata = metadata;
+        self
+    }
     /// Write an exact gamma ratio. Both parts must be nonzero.
     pub fn with_gamma(mut self, numerator: u16, denominator: u16) -> Self {
         self.gamma = Some((numerator, denominator));
@@ -80,6 +86,68 @@ impl TgaWriteOptions {
     }
 }
 
+/// Optional authored TGA extension and developer records.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TgaMetadata<'a> {
+    text: Option<super::TgaExtension<'a>>,
+    author: Option<&'a str>,
+    correction: Option<&'a [u8; 2048]>,
+    developer: &'a [(u16, &'a [u8])],
+    postage_stamp: Option<&'a PixelView<'a>>,
+    scanline_table: bool,
+}
+
+impl<'a> TgaMetadata<'a> {
+    /// Start with no ancillary records.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Preserve text, timestamps, software version and key color from an extension.
+    pub fn with_records_from(mut self, extension: super::TgaExtension<'a>) -> Self {
+        self.text = Some(extension);
+        self
+    }
+
+    /// Write an ASCII author name of up to 40 bytes.
+    pub fn with_author(mut self, author: &'a str) -> Self {
+        self.author = Some(author);
+        self
+    }
+
+    /// Write the 256 little-endian ARGB16 correction entries.
+    pub fn with_color_correction(mut self, table: &'a [u8; 2048]) -> Self {
+        self.correction = Some(table);
+        self
+    }
+
+    /// Write developer tags and payloads in the supplied order.
+    pub fn with_developer_entries(mut self, entries: &'a [(u16, &'a [u8])]) -> Self {
+        self.developer = entries;
+        self
+    }
+
+    /// Write a thumbnail in the source image's sample format.
+    pub fn with_postage_stamp(mut self, stamp: &'a PixelView<'a>) -> Self {
+        self.postage_stamp = Some(stamp);
+        self
+    }
+
+    /// Include file offsets for each encoded scanline.
+    pub fn with_scanline_table(mut self, enabled: bool) -> Self {
+        self.scanline_table = enabled;
+        self
+    }
+
+    fn has_extension(&self) -> bool {
+        self.text.is_some()
+            || self.author.is_some()
+            || self.correction.is_some()
+            || self.postage_stamp.is_some()
+            || self.scanline_table
+    }
+}
+
 struct ColorEncoding {
     bits: u8,
     alpha_bits: u8,
@@ -89,7 +157,7 @@ struct ColorEncoding {
 }
 
 impl ColorEncoding {
-    fn from_pixel_format(format: &PixelFormat, options: TgaWriteOptions) -> Result<Self> {
+    fn from_pixel_format(format: &PixelFormat, options: &TgaWriteOptions<'_>) -> Result<Self> {
         if [options.gamma, options.aspect]
             .into_iter()
             .flatten()
@@ -190,7 +258,7 @@ impl ColorEncoding {
 pub(crate) fn encode(
     pixels: PixelView<'_>,
     palette: Option<(PixelView<'_>, u16)>,
-    options: TgaWriteOptions,
+    options: TgaWriteOptions<'_>,
     stop: &dyn Stop,
 ) -> Result<Vec<u8>> {
     let (width, height) = (pixels.width(), pixels.height());
@@ -199,13 +267,17 @@ pub(crate) fn encode(
     }
     let rle = options.compression == TgaCompression::RunLength;
     let mut output = Vec::new();
+    let mut scanlines = Vec::new();
+    if options.metadata.scanline_table {
+        reserve(&mut scanlines, height as usize * 4)?;
+    }
     reserve(&mut output, 18)?;
     output.resize(18, 0);
     output[12..14].copy_from_slice(&(width as u16).to_le_bytes());
     output[14..16].copy_from_slice(&(height as u16).to_le_bytes());
-    let (color, image_type, pixel_bits, index_bounds) = if let Some((palette, start)) = palette {
+    let (color, image_type, pixel_bits, index_bounds) = if let Some((palette, start)) = &palette {
         let colors = palette.width();
-        let end = u32::from(start)
+        let end = u32::from(*start)
             .checked_add(colors)
             .filter(|&end| end <= 65_536)
             .ok_or_else(|| invalid("TGA palette range exceeds 65536"))?;
@@ -214,7 +286,7 @@ pub(crate) fn encode(
                 "TGA palette must have one row with 1 through 65535 entries",
             ));
         }
-        let color = ColorEncoding::from_pixel_format(palette.format(), options)?;
+        let color = ColorEncoding::from_pixel_format(palette.format(), &options)?;
         let index = pixels.format().layout();
         if color.gray
             || index.order() != ChannelOrder::Generic(1)
@@ -238,10 +310,10 @@ pub(crate) fn encode(
             color,
             1,
             (index.sample().byte_size() * 8) as u8,
-            Some(u32::from(start)..end),
+            Some(u32::from(*start)..end),
         )
     } else {
-        let color = ColorEncoding::from_pixel_format(pixels.format(), options)?;
+        let color = ColorEncoding::from_pixel_format(pixels.format(), &options)?;
         let image_type = if color.gray { 3 } else { 2 };
         let bits = color.bits;
         (color, image_type, bits, None)
@@ -254,7 +326,11 @@ pub(crate) fn encode(
     let row_bytes = width as usize * bpp;
     let mut row = Vec::new();
     reserve(&mut row, row_bytes)?;
+    let pixel_start = output.len();
     for file_y in 0..height {
+        if options.metadata.scanline_table {
+            scanlines.extend_from_slice(&offset(&output)?.to_le_bytes());
+        }
         stop.check()
             .map_err(|reason| at!(BitmapError::from(reason)))?;
         let source_y = if descriptor & 0x20 != 0 {
@@ -295,29 +371,119 @@ pub(crate) fn encode(
             output.extend_from_slice(&row);
         }
     }
+    let metadata = &options.metadata;
+    let developer_offset = write_developer(&mut output, metadata.developer, stop)?;
+    let mut extension_offset = 0;
     if options.extension
         || options.gamma.is_some()
         || options.aspect.is_some()
         || color.alpha_type == 4
+        || metadata.has_extension()
     {
-        let offset =
-            u32::try_from(output.len()).map_err(|_| invalid("TGA extension offset exceeds u32"))?;
-        let mut extension = [0u8; 495];
-        extension[..2].copy_from_slice(&495u16.to_le_bytes());
-        for (offset, ratio) in [(474, options.aspect), (478, options.gamma)] {
+        use super::extension::SIZE;
+        let mut extension = [0u8; SIZE];
+        extension[..2].copy_from_slice(&(SIZE as u16).to_le_bytes());
+        if let Some(previous) = metadata.text {
+            extension[2..474].copy_from_slice(&previous.bytes()[2..474]);
+        }
+        if let Some(author) = metadata.author {
+            if !author.is_ascii() || author.len() > 40 || author.as_bytes().contains(&0) {
+                return Err(invalid(
+                    "TGA author must be ASCII, at most 40 bytes, without NUL",
+                ));
+            }
+            extension[2..43].fill(0);
+            extension[2..2 + author.len()].copy_from_slice(author.as_bytes());
+        }
+        for (at, ratio) in [(474, options.aspect), (478, options.gamma)] {
             if let Some((n, d)) = ratio {
-                extension[offset..offset + 2].copy_from_slice(&n.to_le_bytes());
-                extension[offset + 2..offset + 4].copy_from_slice(&d.to_le_bytes());
+                extension[at..at + 2].copy_from_slice(&n.to_le_bytes());
+                extension[at + 2..at + 4].copy_from_slice(&d.to_le_bytes());
             }
         }
+        if !scanlines.is_empty() {
+            extension[490..494].copy_from_slice(&append(&mut output, &scanlines)?.to_le_bytes());
+        }
+        if let Some(table) = metadata.correction {
+            extension[482..486].copy_from_slice(&append(&mut output, table)?.to_le_bytes());
+        }
+        if let Some(stamp) = metadata.postage_stamp {
+            let w = stamp.width() as usize;
+            let h = stamp.height() as usize;
+            if stamp.format() != pixels.format()
+                || !(1..=255).contains(&w)
+                || !(1..=255).contains(&h)
+            {
+                return Err(invalid(
+                    "TGA stamp must match the image format and fit within 255 pixels per side",
+                ));
+            }
+            let stamp_options = TgaWriteOptions {
+                compression: TgaCompression::Uncompressed,
+                metadata: TgaMetadata::new(),
+                extension: false,
+                ..options
+            };
+            let encoded = encode(stamp.clone(), palette, stamp_options, stop)?;
+            let stamp_offset = append(&mut output, &[w as u8, h as u8])?;
+            append(
+                &mut output,
+                &encoded[pixel_start..pixel_start + w * h * bpp],
+            )?;
+            extension[486..490].copy_from_slice(&stamp_offset.to_le_bytes());
+        }
         extension[494] = color.alpha_type;
-        reserve(&mut output, 495 + 26)?;
-        output.extend_from_slice(&extension);
-        output.extend_from_slice(&offset.to_le_bytes());
-        output.extend_from_slice(&[0; 4]);
-        output.extend_from_slice(b"TRUEVISION-XFILE.\0");
+        extension_offset = append(&mut output, &extension)?;
+    }
+    if extension_offset != 0 || developer_offset != 0 {
+        reserve(&mut output, 26)?;
+        output.extend_from_slice(&extension_offset.to_le_bytes());
+        output.extend_from_slice(&developer_offset.to_le_bytes());
+        output.extend_from_slice(super::extension::SIGNATURE);
     }
     Ok(output)
+}
+
+fn write_developer(output: &mut Vec<u8>, entries: &[(u16, &[u8])], stop: &dyn Stop) -> Result<u32> {
+    if entries.is_empty() {
+        return Ok(0);
+    }
+    let count =
+        u16::try_from(entries.len()).map_err(|_| invalid("too many TGA developer entries"))?;
+    let mut directory = Vec::new();
+    reserve(&mut directory, 2 + entries.len() * 10)?;
+    directory.extend_from_slice(&count.to_le_bytes());
+    for (tag, payload) in entries {
+        stop.check()
+            .map_err(|reason| at!(BitmapError::from(reason)))?;
+        let len = u32::try_from(payload.len())
+            .map_err(|_| invalid("TGA developer payload exceeds u32"))?;
+        let location = offset(output)?;
+        location
+            .checked_add(len)
+            .ok_or_else(|| invalid("TGA developer data exceeds u32"))?;
+        reserve(output, payload.len())?;
+        for chunk in payload.chunks(16384) {
+            stop.check()
+                .map_err(|reason| at!(BitmapError::from(reason)))?;
+            output.extend_from_slice(chunk);
+        }
+        directory.extend_from_slice(&tag.to_le_bytes());
+        directory.extend_from_slice(&location.to_le_bytes());
+        directory.extend_from_slice(&len.to_le_bytes());
+    }
+    append(output, &directory)
+}
+
+fn offset(output: &[u8]) -> Result<u32> {
+    u32::try_from(output.len()).map_err(|_| invalid("TGA metadata offset exceeds u32"))
+}
+
+fn append(output: &mut Vec<u8>, bytes: &[u8]) -> Result<u32> {
+    let at = offset(output)?;
+    reserve(output, bytes.len())?;
+    output.extend_from_slice(bytes);
+    Ok(at)
 }
 
 fn invalid(message: &'static str) -> crate::At<BitmapError> {

@@ -11,7 +11,7 @@
 #
 #   inherent methods                            5
 #   re-exports                                  4
-#   trait roster entries (type × trait)        21
+#   trait roster entries (type × trait)        23
 #
 # per-module pub lines:
 #   (root)                            9
@@ -28,7 +28,7 @@ pub use Bgra
 pub use Rgb
 pub use Rgba
 
-## trait impls (21 types)
+## trait impls (23 types)
 
 BmpCalibration: TrivialClone
 BmpColorReference<'a>: TrivialClone
@@ -46,8 +46,10 @@ PnmIntegerOptions: TrivialClone
 PnmTransfer: TrivialClone
 PnmVariant: TrivialClone
 TgaCompression: TrivialClone
+TgaDeveloperDirectory<'a>: TrivialClone
 TgaExtension<'a>: TrivialClone
+TgaMetadata<'a>: TrivialClone
 TgaOrigin: TrivialClone
-TgaWriteOptions: TrivialClone
+TgaWriteOptions<'a>: TrivialClone
 UnsupportedKind: TrivialClone
 dib::Compression: TrivialClone

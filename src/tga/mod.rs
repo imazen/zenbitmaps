@@ -9,7 +9,7 @@ mod encode;
 pub(crate) mod extension;
 pub(crate) mod variants;
 pub use encode::TgaCompression;
-pub use extension::TgaExtension;
+pub use extension::{TgaDeveloperDirectory, TgaExtension};
 
 use crate::alloc_util::AllocPref;
 use crate::decode::DecodeOutput;
