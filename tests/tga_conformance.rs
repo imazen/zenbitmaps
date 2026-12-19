@@ -133,6 +133,50 @@ fn type2_32bit_2x2() {
 }
 
 #[test]
+fn left_origin_truecolor_keeps_strip_tails_and_cancellation() {
+    use core::sync::atomic::{AtomicUsize, Ordering};
+
+    struct StopAtTail(AtomicUsize);
+    impl enough::Stop for StopAtTail {
+        fn check(&self) -> core::result::Result<(), enough::StopReason> {
+            if self.0.fetch_add(1, Ordering::Relaxed) == 3 {
+                Err(enough::StopReason::Cancelled)
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    let (width, height) = (17, 33);
+    let pixels: Vec<_> = (0..width * height)
+        .map(|i| [i as u8, (i * 3) as u8, (i * 7) as u8, (i * 11) as u8])
+        .collect();
+    for (channels, alpha) in [(3, 0), (4, 8)] {
+        let wire: Vec<_> = pixels
+            .iter()
+            .flat_map(|&[r, g, b, a]| [b, g, r, a].into_iter().take(channels))
+            .collect();
+        let expected: Vec<_> = pixels
+            .iter()
+            .flat_map(|p| &p[..channels])
+            .copied()
+            .collect();
+        let bottom_up: Vec<_> = wire
+            .chunks_exact(width as usize * channels)
+            .rev()
+            .flatten()
+            .copied()
+            .collect();
+        for (descriptor, wire) in [(0x20 | alpha, &wire), (alpha, &bottom_up)] {
+            let file = build_simple_tga(2, width, height, (channels * 8) as u8, descriptor, wire);
+            assert_eq!(decode_tga(&file, Unstoppable).unwrap().pixels(), expected);
+            let error = decode_tga(&file, StopAtTail(AtomicUsize::new(0))).unwrap_err();
+            assert!(matches!(error.error(), BitmapError::Cancelled(_)));
+        }
+    }
+}
+
+#[test]
 fn type2_16bit_555() {
     // 16-bit 5-5-5 pixel: R=31, G=0, B=0 → all red
     // Bit layout: 0RRRRRGGGGGBBBBB, little-endian

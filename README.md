@@ -16,25 +16,12 @@
   </picture>
 </a>
 
-Pure-Rust decoder and encoder for lossless bitmap image formats: PNM (PBM, PGM, PPM, PAM, PFM), farbfeld, BMP, QOI, TGA, and Radiance HDR. Designed for fast, predictable image I/O with resource limits and cooperative cancellation on every path.
-
-| Format | Feature | Decode | Encode | Detection |
-|--------|---------|--------|--------|-----------|
-| **PNM** (PBM/PGM/PPM/PAM/PFM) | `pnm` | P1–P7, Pf/PF | P1–P7, Pf/PF | `P1`-`P7`/`Pf`/`PF` magic |
-| **Farbfeld** | `farbfeld` | ✓ | ✓ | `farbfeld` magic |
-| **BMP** | `bmp` | Indexed, truecolor, bitfields, Windows RLE, OS/2 RLE24 and Huffman | Indexed, RGB/RGBA, packed bitfields, Windows and OS/2 compression | `BM` magic |
-| **ICO** | `ico` | PNG and classic bitmap entries | RGBA8 PNG, indexed, RGB24, RGBA8 and bitfield entries | ICO directory |
-| **QOI** | `qoi` | ✓ | ✓ | `qoif` magic |
-| **TGA** | `tga` | ✓ | ✓ | header heuristic + v2 footer |
-| **Radiance HDR** | `hdr` | ✓ | ✓ | `#?RADIANCE` / `#?RGBE` |
-
-<sub>Binary PGM and PPM with MAXVAL 255 can borrow samples from the input.
-Throughput methodology and a per-machine repro command:
-[benchmarks/README.md](https://github.com/imazen/zenbitmaps/blob/main/benchmarks/README.md).</sub>
+Pure Rust codecs for bitmap, icon, and Radiance HDR files. Read and write
+zenpixels rasters with resource limits and cooperative cancellation.
 
 ## Quick start
 
-The [zenpnm package](crates/zenpnm/README.md) exposes the same typed codec for
+The [zenpnm package](https://github.com/imazen/zenbitmaps/tree/main/crates/zenpnm) exposes the same typed codec for
 applications that use Netpbm or PFM.
 
 ```toml
@@ -152,6 +139,16 @@ match detect_format(&data) {
 `decode()` uses this internally and dispatches to the right codec.
 
 ## Supported formats
+
+| Format | Feature | Decode | Encode | Detection |
+|--------|---------|--------|--------|-----------|
+| **PNM** (PBM/PGM/PPM/PAM/PFM) | `pnm` | P1–P7, Pf/PF | P1–P7, Pf/PF | `P1`-`P7`/`Pf`/`PF` magic |
+| **Farbfeld** | `farbfeld` | ✓ | ✓ | `farbfeld` magic |
+| **BMP** | `bmp` | Indexed, truecolor, bitfields, Windows RLE, OS/2 RLE24 and Huffman | Indexed, RGB/RGBA, packed bitfields, Windows and OS/2 compression | `BM` magic |
+| **ICO** | `ico` | PNG and classic bitmap entries | RGBA8 PNG, indexed, RGB24, RGBA8 and bitfield entries | ICO directory |
+| **QOI** | `qoi` | ✓ | ✓ | `qoif` magic |
+| **TGA** | `tga` | ✓ | ✓ | header heuristic + v2 footer |
+| **Radiance HDR** | `hdr` | ✓ | ✓ | `#?RADIANCE` / `#?RGBE` |
 
 See [format conformance coverage](https://github.com/imazen/zenbitmaps/blob/main/docs/format-coverage.md) for implementation
 and reference-test status by variant.
@@ -422,6 +419,7 @@ both to keep using those codecs.
 | `rgb` | Typed pixel API (`RGB8`, `RGBA8`, `as_pixels()`, `encode_*_pixels()`) |
 | `imgref` | 2D buffer API (`ImgVec`/`ImgRef`, `as_imgref()`, `decode_into()`) — implies `rgb` |
 | `zencodec` | zencodec trait integration: streaming decode/encode, sans-I/O incremental decode and streaming encode output (see below), probe, CICP (implies `rgb` + `imgref`) |
+| `inventory` | Report file regions and their roles through the zencodec decoder job |
 | `std` | Enable `std` support (not required — `no_std` + `alloc` by default) |
 | `all` | PNM, farbfeld, BMP, QOI, TGA, HDR, SIMD and typed pixel APIs |
 
@@ -518,6 +516,19 @@ Methodology, environment, and per-machine reproduction:
 - Farbfeld: forked from [zune-farbfeld](https://github.com/etemesi254/zune-image) 0.5.2 by Caleb Etemesi (MIT/Apache-2.0/Zlib)
 - QOI: vendored core from [rapid-qoi](https://github.com/zakarumych/rapid-qoi) by Zakarum (MIT/Apache-2.0)
 - TGA, HDR: from-scratch implementations, no external dependencies
+
+### Production Supply Chain
+
+The core uses `zenpixels` for rasters and Imazen's `enough` and `whereat`
+for operation control and errors. `bytemuck` supplies checked byte casts and
+allocator helpers. `thiserror` derives error implementations. The optional
+`rgb` and `imgref` adapters expose those crates' pixel and image types.
+
+The optional `bmp` feature uses `ccitt` for OS/2 Huffman data. The `simd`
+feature uses `garb` and `archmage` for runtime dispatch. The `zencodec`
+adapter uses `zenpixels-convert` for lossless layout conversion and
+`linear-srgb` for transfer conversion. Compressed DIB and ICO support
+add `zenpng` or `zenjpeg` as described above.
 
 ## AI-Generated Code Notice
 

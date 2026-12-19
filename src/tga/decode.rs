@@ -324,11 +324,45 @@ pub(crate) fn decode_pixels(
         })
     })?;
 
+    let src_bpp = header.src_bpp();
+    if !header.is_rle()
+        && !header.is_right_to_left()
+        && header.interleave() == 1
+        && src_bpp == out_channels
+        && matches!(header.pixel_depth, 24 | 32)
+    {
+        let bytes = pixel_data
+            .get(..out_size)
+            .ok_or_else(|| whereat::at!(BitmapError::UnexpectedEof))?;
+        // Gather a display-order strip, then swizzle all its samples at once.
+        let row_bytes = w * src_bpp;
+        let top_down = header.is_top_to_bottom();
+        let mut out = alloc_util::vec_with_capacity(alloc_pref, true, out_size)?;
+        for first in (0..h).step_by(16) {
+            stop.check()
+                .map_err(|reason| whereat::at!(BitmapError::from(reason)))?;
+            let start = out.len();
+            let end = (first + 16).min(h);
+            if top_down {
+                out.extend_from_slice(&bytes[first * row_bytes..end * row_bytes]);
+            } else {
+                let strip = &bytes[(h - end) * row_bytes..(h - first) * row_bytes];
+                for row in strip.chunks_exact(row_bytes).rev() {
+                    out.extend_from_slice(row);
+                }
+            }
+            if src_bpp == 3 {
+                crate::swizzle::swap_rb_3(&mut out[start..]);
+            } else {
+                crate::swizzle::swap_rb_4(&mut out[start..]);
+            }
+        }
+        return Ok((out, layout));
+    }
+
     // Output buffer sized from the (untrusted) header dimensions → default
     // fallible.
     let mut out = alloc_util::alloc_zeroed(alloc_pref, true, out_size)?;
-
-    let src_bpp = header.src_bpp();
 
     if header.is_rle() {
         decode_rle(

@@ -10,7 +10,10 @@ keywords = ["image", "pnm", "pam", "ppm", "pfm"]
 repository = "https://github.com/imazen/zenbitmaps"
 documentation = "https://docs.rs/zenpnm"
 readme = "README.md"
-include = ["/src/**", "/README.md", "/LICENSE*"]
+include = ["/src/**", "/README.md", "/CHANGELOG.md", "/LICENSE*"]
+
+[package.metadata.docs.rs]
+all-features = true
 
 [dependencies]
 zenbitmaps = { version = "0.3.0", path = "../..", default-features = false, features = ["pnm"] }
