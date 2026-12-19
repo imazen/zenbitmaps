@@ -7,6 +7,8 @@ use alloc::vec::Vec;
 use enough::Stop;
 use whereat::at;
 
+pub(crate) const V5_PIXEL_OFFSET: u32 = 14 + 124;
+
 /// Encode pixels to BMP format.
 pub(crate) fn encode_bmp(
     pixels: &[u8],
@@ -225,8 +227,12 @@ fn start_bmp(
     let too_large = || at!(BitmapError::DimensionsTooLarge { width, height });
     let signed_width = i32::try_from(width).map_err(|_| too_large())?;
     let signed_height = i32::try_from(height).map_err(|_| too_large())?;
-    let dib_size = if profile.is_some() { 124u32 } else { 40 };
-    let data_offset = 14 + dib_size;
+    let data_offset = if profile.is_some() {
+        V5_PIXEL_OFFSET
+    } else {
+        14 + 40
+    };
+    let dib_size = data_offset - 14;
     let pixel_data_size = row_stride
         .checked_mul(height as usize)
         .and_then(|len| u32::try_from(len).ok())

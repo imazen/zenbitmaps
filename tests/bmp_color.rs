@@ -427,3 +427,50 @@ fn bmp_rejects_a_malformed_profile_and_a_policy_that_would_drop_it() {
         );
     }
 }
+
+#[cfg(feature = "zencodec")]
+#[test]
+fn bmp_checked_icc_retention_requires_the_same_active_pixel_profile() {
+    use zenbitmaps::BmpEncoderConfig;
+    use zencodec::encode::{EncodeDeclaration, EncodeJob, Encoder, EncoderConfig, RowEncoder};
+    use zencodec::{CodecErrorExt, Metadata, MetadataPolicy, ResourceLimits, UnsupportedOperation};
+    use zenpixels::PixelView;
+
+    let source = zenbitmaps::decode_bmp(BMP, Unstoppable).unwrap();
+    let format = source.pixel_format();
+    let profile = &BMP[PROFILE_START..];
+    let metadata = Metadata::none().with_icc(profile);
+    let job = || {
+        BmpEncoderConfig::new()
+            .job()
+            .try_with_metadata_policy(metadata.clone(), MetadataPolicy::Web)
+            .unwrap()
+    };
+    let decl = EncodeDeclaration::new(2, 2, format.clone());
+    let view = PixelView::new(&RGB, 2, 2, 6, &format).unwrap();
+    let encoded = job().encoder().unwrap().encode(view.clone()).unwrap();
+    assert!(encoded.data().ends_with(profile));
+    let mut rows = job().row_encoder(&decl).unwrap();
+    rows.push_rows(view.clone()).unwrap();
+    assert_eq!(rows.finish().unwrap().data(), encoded.data());
+
+    let srgb_format = PixelFormat::RGB8_SRGB;
+    let srgb = PixelView::new(&RGB, 2, 2, 6, &srgb_format).unwrap();
+    let error = job().encoder().unwrap().encode(srgb).unwrap_err();
+    assert_eq!(
+        error.unsupported_operation(),
+        Some(&UnsupportedOperation::MetadataRetention)
+    );
+    let mut srgb_metadata = Metadata::none();
+    srgb_metadata.cicp = Some(zencodec::Cicp::SRGB);
+    let conflicting = BmpEncoderConfig::new()
+        .job()
+        .try_with_metadata_policy(srgb_metadata, MetadataPolicy::PreserveExact)
+        .unwrap();
+    assert!(conflicting.plan_encode(&decl).is_err());
+    let capped = || {
+        job().with_limits(ResourceLimits::none().with_max_memory(encoded.data().len() as u64 - 1))
+    };
+    assert!(capped().plan_encode(&decl).is_err());
+    assert!(capped().encoder().unwrap().encode(view).is_err());
+}

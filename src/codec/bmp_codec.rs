@@ -1,4 +1,5 @@
 use super::*;
+use alloc::sync::Arc;
 use whereat::At;
 use zencodec::decode::DecodePolicy;
 use zencodec::encode::{
@@ -120,6 +121,7 @@ impl zencodec::encode::EncoderConfig for BmpEncoderConfig {
             limits: None,
             pulse: zencodec::SharedPulse::default(),
             policy: None,
+            metadata: BmpMetadataRequirements::default(),
         }
     }
 }
@@ -132,6 +134,7 @@ pub struct BmpEncodeJob {
     limits: Option<ResourceLimits>,
     pulse: zencodec::SharedPulse,
     policy: Option<zencodec::encode::EncodePolicy>,
+    metadata: BmpMetadataRequirements,
 }
 
 impl BmpEncodeJob {
@@ -153,7 +156,7 @@ impl BmpEncodeJob {
     fn build_plan(&self, decl: &EncodeDeclaration) -> Result<EncodePlan, At<zencodec::CodecError>> {
         let limits = self.effective_limits();
         super::validate_encode_declaration(decl, limits.as_ref(), &self.pulse)?;
-        validate_bmp_format(&decl.pixel_format, self.policy)?;
+        let profile = validate_bmp_format(&decl.pixel_format, self.policy, &self.metadata)?;
         // Bottom-up BMP retains the declared raster until finish. Admit that
         // buffer before accepting rows, including on the generic job path.
         let frame_bytes = (decl.width as usize)
@@ -164,8 +167,19 @@ impl BmpEncodeJob {
                     "BMP frame size overflows usize".into(),
                 ))
             })?;
-        crate::limits::check_output_size(frame_bytes, limits.as_ref())
-            .map_err(zencodec::CodecError::of)?;
+        if let Some(profile) = profile {
+            check_profiled_encode_memory(
+                decl.width,
+                decl.height,
+                decl.pixel_format.layout().bytes_per_pixel(),
+                profile,
+                frame_bytes,
+                limits.as_ref(),
+            )?;
+        } else {
+            crate::limits::check_output_size(frame_bytes, limits.as_ref())
+                .map_err(zencodec::CodecError::of)?;
+        }
         let plan =
             EncodePlan::rows(OutputTiming::AT_FINISH).with_retention(InputRetention::FullFrame);
         plan.validate(decl).map_err(|e| {
@@ -200,10 +214,27 @@ impl zencodec::encode::EncodeJob for BmpEncodeJob {
 
     fn try_set_metadata_policy(
         &mut self,
-        meta: Metadata,
+        mut meta: Metadata,
         policy: zencodec::MetadataPolicy,
     ) -> Result<(), zencodec::encode::BoxedError> {
-        super::admit_carrier_free_metadata_policy(meta, policy)
+        let required_icc = meta
+            .icc_profile
+            .take_if(|profile| super::retains_icc(Some(profile), policy));
+        if let Some(profile) = required_icc.as_deref()
+            && EmbeddedProfile::new(profile, crate::bmp::color::icc_intent(profile)).is_none()
+        {
+            return Err(alloc::boxed::Box::new(metadata_retention_error()));
+        }
+        let srgb = policy.fields().cicp.keeps() && meta.cicp == Some(zencodec::Cicp::SRGB);
+        if srgb && required_icc.is_some() {
+            return Err(alloc::boxed::Box::new(metadata_retention_error()));
+        }
+        super::admit_carrier_free_metadata_policy(meta, policy)?;
+        self.metadata = BmpMetadataRequirements {
+            icc: required_icc,
+            srgb,
+        };
+        Ok(())
     }
 
     fn with_limits(mut self, limits: ResourceLimits) -> Self {
@@ -229,6 +260,7 @@ impl zencodec::encode::EncodeJob for BmpEncodeJob {
             limits: self.limits,
             pulse: self.pulse,
             policy: self.policy,
+            metadata: self.metadata,
         })
     }
 
@@ -239,6 +271,7 @@ impl zencodec::encode::EncodeJob for BmpEncodeJob {
             limits: self.limits,
             pulse: self.pulse,
             policy: self.policy,
+            metadata: self.metadata,
             plan,
             failed: false,
             declared: (
@@ -264,6 +297,7 @@ pub struct BmpEncoder {
     limits: Option<ResourceLimits>,
     pulse: zencodec::SharedPulse,
     policy: Option<zencodec::encode::EncodePolicy>,
+    metadata: BmpMetadataRequirements,
 }
 
 impl BmpEncoder {
@@ -325,7 +359,29 @@ impl BmpEncoder {
             limits.check(w, h).map_err(zencodec::CodecError::of)?;
         }
 
-        let profile = validate_bmp_format(desc, self.policy)?;
+        let profile = validate_bmp_format(desc, self.policy, &self.metadata)?;
+        if let Some(profile) = profile {
+            let bpp = desc.layout().bytes_per_pixel();
+            let packed_copy = if pixels.as_contiguous_bytes().is_none() {
+                (w as usize)
+                    .checked_mul(h as usize)
+                    .and_then(|pixels| pixels.checked_mul(bpp))
+                    .ok_or(BitmapError::DimensionsTooLarge {
+                        width: w,
+                        height: h,
+                    })?
+            } else {
+                0
+            };
+            check_profiled_encode_memory(
+                w,
+                h,
+                bpp,
+                profile,
+                packed_copy,
+                self.effective_limits().as_ref(),
+            )?;
+        }
         super::validate_encode_opacity(&pixels, stop)?;
         let bytes = super::contiguous_bytes(&pixels)?;
         let Some((layout, alpha)) = bmp_layout(desc) else {
@@ -360,6 +416,7 @@ pub struct BmpRowEncoder {
     limits: Option<ResourceLimits>,
     pulse: zencodec::SharedPulse,
     policy: Option<zencodec::encode::EncodePolicy>,
+    metadata: BmpMetadataRequirements,
     plan: EncodePlan,
     failed: bool,
     declared: (u32, u32, PixelFormat),
@@ -460,23 +517,68 @@ impl zencodec::encode::RowEncoder for BmpRowEncoder {
             limits: self.limits,
             pulse: self.pulse,
             policy: self.policy,
+            metadata: self.metadata,
         };
         Ok(OutputFinish::forward(enc.encode_slice(pixels)?))
     }
 }
 
-fn validate_bmp_format(
-    format: &PixelFormat,
+#[derive(Default)]
+struct BmpMetadataRequirements {
+    icc: Option<Arc<[u8]>>,
+    srgb: bool,
+}
+
+fn metadata_retention_error() -> At<zencodec::CodecError> {
+    BitmapError::from(zencodec::UnsupportedOperation::MetadataRetention).into()
+}
+
+fn check_profiled_encode_memory(
+    width: u32,
+    height: u32,
+    bpp: usize,
+    profile: EmbeddedProfile<'_>,
+    retained_bytes: usize,
+    limits: Option<&Limits>,
+) -> Result<(), At<zencodec::CodecError>> {
+    let size = (width as usize)
+        .checked_mul(bpp)
+        .and_then(|row| row.checked_add(3))
+        .and_then(|row| (row & !3).checked_mul(height as usize))
+        .and_then(|raster| raster.checked_add(crate::bmp::encode::V5_PIXEL_OFFSET as usize))
+        .and_then(|raster| raster.checked_add(profile.bytes.len()))
+        .and_then(|file| file.checked_add(retained_bytes))
+        .ok_or(BitmapError::DimensionsTooLarge { width, height })?;
+    crate::limits::check_output_size(size, limits).map_err(zencodec::CodecError::of)?;
+    Ok(())
+}
+
+fn validate_bmp_format<'a>(
+    format: &'a PixelFormat,
     policy: Option<zencodec::encode::EncodePolicy>,
-) -> Result<Option<EmbeddedProfile<'_>>, At<zencodec::CodecError>> {
+    metadata: &BmpMetadataRequirements,
+) -> Result<Option<EmbeddedProfile<'a>>, At<zencodec::CodecError>> {
     let reject = || BmpEncoder::reject(zencodec::UnsupportedOperation::PixelFormat);
     let zenpixels::ColorSpace::Icc {
         profile, intent, ..
     } = format.color()
     else {
+        // The descriptor assigns the profile to the samples. A sidecar alone cannot do that.
+        if metadata.icc.is_some() {
+            return Err(metadata_retention_error());
+        }
         super::validate_encode_format(format, BMP_ENCODE_FORMATS)?;
         return Ok(None);
     };
+    // BMP has one color signal. With an ICC profile, it cannot also signal CICP sRGB.
+    if metadata.srgb
+        || metadata
+            .icc
+            .as_deref()
+            .is_some_and(|required| profile.as_ref() != required)
+    {
+        return Err(metadata_retention_error());
+    }
     if bmp_layout(format).is_none()
         || !format.packing().is_full()
         || format.alpha() == zenpixels::AlphaMode::Premultiplied

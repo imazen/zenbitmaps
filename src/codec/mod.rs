@@ -579,7 +579,7 @@ pub(crate) fn admit_carrier_free_metadata_policy(
     meta: Metadata,
     policy: zencodec::MetadataPolicy,
 ) -> Result<(), zencodec::encode::BoxedError> {
-    use zencodec::{IccRetention, Orientation};
+    use zencodec::Orientation;
     let refuse = || {
         let err: whereat::At<zencodec::CodecError> =
             BitmapError::from(zencodec::UnsupportedOperation::MetadataRetention).into();
@@ -604,14 +604,7 @@ pub(crate) fn admit_carrier_free_metadata_policy(
     }
 
     let fields = policy.fields();
-    let keeps_icc = match fields.icc {
-        IccRetention::Drop => false,
-        IccRetention::KeepNonSrgb => meta
-            .icc_profile
-            .as_deref()
-            .is_some_and(|icc| !zenpixels::icc::IccIdentification::is_common_srgb(icc)),
-        _ => meta.icc_profile.is_some(),
-    };
+    let keeps_icc = retains_icc(meta.icc_profile.as_deref(), policy);
     let keeps_orientation =
         fields.exif.orientation.keeps() && meta.orientation != Orientation::Identity;
     // QOI (colorspace=0) and BMP always signal sRGB on readback, so Cicp::SRGB
@@ -630,6 +623,16 @@ pub(crate) fn admit_carrier_free_metadata_policy(
         return Err(refuse());
     }
     Ok(())
+}
+
+#[cfg(any(feature = "bmp", feature = "qoi"))]
+fn retains_icc(profile: Option<&[u8]>, policy: zencodec::MetadataPolicy) -> bool {
+    use zencodec::IccRetention;
+    profile.is_some_and(|icc| match policy.fields().icc {
+        IccRetention::Drop => false,
+        IccRetention::KeepNonSrgb => !zenpixels::icc::IccIdentification::is_common_srgb(icc),
+        _ => true,
+    })
 }
 
 #[cfg(test)]
