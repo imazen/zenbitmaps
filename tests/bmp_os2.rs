@@ -22,6 +22,57 @@ fn os2_rle24_reads_both_literal_count_conventions() {
 }
 
 #[test]
+fn os2_rle24_uses_full_payload_when_both_literal_counts_parse() {
+    let pixels = [
+        [15, 23, 28],
+        [8, 19, 132],
+        [87, 3, 200],
+        [10, 11, 12],
+        [20, 21, 22],
+        [30, 31, 32],
+        [40, 41, 42],
+        [1, 0, 52],
+        [60, 61, 62],
+    ];
+    let format = PixelFormat::RGB8_SRGB;
+    let view = PixelView::from_bytes(pixels.as_flattened(), 9, 1, &format).unwrap();
+    let mut file = encode_bmp_os2_rle24(view, Unstoppable).unwrap();
+    file.truncate(78);
+    file.extend_from_slice(&[0, 9, 28, 23, 15, 132, 19, 8, 200, 3, 87, 0]);
+    for &[r, g, b] in &pixels[3..] {
+        file.extend_from_slice(&[1, b, g, r]);
+    }
+    file.extend_from_slice(&[0, 1]);
+    let payload_end = file.len();
+    let payload_len = (payload_end - 78) as u32;
+    file[34..38].copy_from_slice(&payload_len.to_le_bytes());
+    file.extend_from_slice(&[10, 20, 30, 40]);
+    let file_len = file.len() as u32;
+    file[2..6].copy_from_slice(&file_len.to_le_bytes());
+
+    // Interpreting the count as pixels would mistake the fifth run's green
+    // and red values for an end marker, six bytes before the real marker.
+    let image = decode_bmp_raster(&file, None, Unstoppable).unwrap();
+    assert_eq!(image.as_view().row(0), pixels.as_flattened());
+    assert!(decode_bmp_raster(&file[..payload_end - 1], None, Unstoppable).is_err());
+    #[cfg(feature = "inventory")]
+    {
+        use zencodec::decode::{DecodeJob, DecoderConfig};
+        use zencodec::inventory::Disposition;
+        let inventory = zenbitmaps::BmpDecoderConfig::new()
+            .job()
+            .inventory(&file)
+            .unwrap();
+        let raster = inventory
+            .parts()
+            .iter()
+            .find(|part| part.disposition() == Disposition::ImageData)
+            .unwrap();
+        assert_eq!(raster.range(), 78..payload_end as u64);
+    }
+}
+
+#[test]
 fn os2_rle24_keeps_uneven_rows_and_repeat_orientation() {
     let pixels = [
         [1, 21, 30],

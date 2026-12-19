@@ -1000,8 +1000,8 @@ impl<'a> BmpDecoderState<'a> {
         let pixel_data_start = (hsize as usize).max(self.bytes.pos);
         self.bytes.set_position(pixel_data_start)?;
         if check_available_bytes && compression == BmpCompression::Rle24 {
-            let available = self.bytes.data.len().saturating_sub(self.bytes.pos);
-            check_rle_amplification(self.output_buf_size()?, available)?;
+            let compressed = super::rle24::payload(self.bytes.data, pixel_data_start, ihsize)?;
+            check_rle_amplification(self.output_buf_size()?, compressed.len())?;
         }
 
         if check_available_bytes && compression == BmpCompression::Huffman {
@@ -1156,7 +1156,7 @@ impl<'a> BmpDecoderState<'a> {
         }
 
         if self.comp == BmpCompression::Rle24 {
-            let data = &self.bytes.data[self.bytes.pos..];
+            let data = super::rle24::payload(self.bytes.data, self.bytes.pos, self.ihsize)?;
             buf.fill(0);
             super::rle24::decode(data, self.width, self.height, buf, || {
                 stop.check()

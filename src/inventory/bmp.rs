@@ -504,8 +504,15 @@ pub(crate) fn walk(
                     |_| Ok(()),
                 )
             } else {
-                crate::bmp::rle24::validate(compressed, width as usize, height as usize, checkpoint)
+                crate::bmp::rle24::payload(data, pixel_start as usize, ihsize).and_then(|payload| {
+                    crate::bmp::rle24::validate(
+                        payload,
+                        width as usize,
+                        height as usize,
+                        checkpoint,
+                    )
                     .map(|(_, end)| end)
+                })
             };
             match result {
                 Ok(consumed) => (pixel_start + consumed as u64, Disposition::ImageData, None),
