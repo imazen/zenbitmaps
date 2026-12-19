@@ -4,7 +4,9 @@ use alloc::vec::Vec;
 use whereat::at;
 pub use zencodec::SharedPulse;
 use zencodec::encode::{EncodeJob as _, Encoder as _, EncoderConfig as _};
-use zenpixels::{AlphaMode, ColorSpace, PixelBuf, PixelFormat, PixelView, SampleLayout};
+use zenpixels::{
+    AlphaMode, BitPacking, ColorSpace, PixelBuf, PixelFormat, PixelView, SampleLayout,
+};
 
 use crate::decode::buffer_error;
 use crate::embedded::{
@@ -98,6 +100,23 @@ pub enum IcoEntry<'a> {
     Png(PixelView<'a>),
     /// Classic Windows bitmap with straight RGBA8 or BGRA8 samples and an AND mask.
     Bitmap(PixelView<'a>),
+    /// Classic palette-based entry with explicit source indices and optional opacity.
+    Indexed {
+        indices: PixelView<'a>,
+        palette: PixelView<'a>,
+        encoding: crate::BmpIndexEncoding,
+        opacity: Option<PixelView<'a>>,
+    },
+    /// Classic packed 16- or 32-bit bitmap with optional binary opacity.
+    Bitfields {
+        pixels: PixelView<'a>,
+        opacity: Option<PixelView<'a>>,
+    },
+    /// Classic 24-bit bitmap with optional binary opacity.
+    Rgb24 {
+        pixels: PixelView<'a>,
+        opacity: Option<PixelView<'a>>,
+    },
 }
 
 /// Encode a multi-image icon with straight-alpha RGBA8 PNG entries.
@@ -135,19 +154,16 @@ fn write_entries<'a>(
 
     for (index, image) in images.enumerate() {
         stop_check(&pulse)?;
-        let (bitmap, view) = match image {
-            IcoEntry::Bitmap(view) => (true, view),
-            IcoEntry::Png(view) => (false, view),
+        let view = match &image {
+            IcoEntry::Bitmap(view) | IcoEntry::Png(view) => view,
+            IcoEntry::Indexed { indices, .. } => indices,
+            IcoEntry::Bitfields { pixels, .. } | IcoEntry::Rgb24 { pixels, .. } => pixels,
         };
         let (width, height) = (view.width(), view.height());
         if !(1..=256).contains(&width) || !(1..=256).contains(&height) {
             return Err(bad_header("ICO dimensions must be 1 through 256"));
         }
-        let bytes = if bitmap {
-            encode_bitmap(view, &pulse)?
-        } else {
-            encode_png(view, pulse.clone())?
-        };
+        let (bytes, depth, colors) = encode_entry(image, pulse.clone())?;
         let offset = u32::try_from(file.len()).map_err(|_| bad_header("ICO file exceeds 4 GiB"))?;
         let len = u32::try_from(bytes.len()).map_err(|_| bad_header("ICO entry exceeds 4 GiB"))?;
         offset
@@ -157,12 +173,81 @@ fn write_entries<'a>(
         let entry = &mut file[start..start + DIRECTORY_ENTRY_LEN];
         entry[0] = width as u8;
         entry[1] = height as u8;
-        entry[4..8].copy_from_slice(&[1, 0, 32, 0]);
+        entry[2] = colors;
+        entry[4..6].copy_from_slice(&1u16.to_le_bytes());
+        entry[6..8].copy_from_slice(&depth.to_le_bytes());
         entry[8..12].copy_from_slice(&len.to_le_bytes());
         entry[12..16].copy_from_slice(&offset.to_le_bytes());
         append(&mut file, &bytes)?;
     }
     Ok(file)
+}
+
+fn encode_entry(image: IcoEntry<'_>, pulse: SharedPulse) -> Result<(Vec<u8>, u16, u8)> {
+    use crate::{BmpIndexEncoding, BmpRasterOptions, PixelLayout};
+    let options = BmpRasterOptions::new();
+    let (bitmap, view, opacity, colors) = match image {
+        IcoEntry::Bitmap(view) => {
+            return Ok((encode_bitmap(view, &pulse)?, 32, 0));
+        }
+        IcoEntry::Png(view) => {
+            return Ok((encode_png(view, pulse)?, 32, 0));
+        }
+        IcoEntry::Indexed {
+            indices,
+            palette,
+            encoding,
+            opacity,
+        } => {
+            if matches!(encoding, BmpIndexEncoding::Rle4 | BmpIndexEncoding::Rle8) {
+                return Err(bad_header(
+                    "classic ICO indexed entries use uncompressed storage",
+                ));
+            }
+            let colors = palette.width() as u8;
+            let bitmap = crate::bmp::variants::encode_indexed(
+                indices.clone(),
+                palette,
+                encoding,
+                options,
+                &pulse,
+            )?;
+            (bitmap, indices, opacity, colors)
+        }
+        IcoEntry::Bitfields { pixels, opacity } => {
+            if opacity.is_some() && pixels.format().layout().order().has_alpha_slot() {
+                return Err(bad_header(
+                    "ICO opacity view requires bitfields without an alpha mask",
+                ));
+            }
+            let bitmap = crate::bmp::variants::encode_bitfields(pixels.clone(), options, &pulse)?;
+            (bitmap, pixels, opacity, 0)
+        }
+        IcoEntry::Rgb24 { pixels, opacity } => {
+            let (width, height) = (pixels.width(), pixels.height());
+            let layout = if pixels.format() == &PixelFormat::RGB8_SRGB {
+                PixelLayout::Rgb8
+            } else if pixels.format() == &PixelFormat::BGR8_SRGB {
+                PixelLayout::Bgr8
+            } else {
+                return Err(bad_header("24-bit ICO requires RGB8 or BGR8 sRGB"));
+            };
+            let contiguous = pixels.to_contiguous_bytes().map_err(buffer_error)?;
+            let bitmap = crate::bmp::encode::encode_bmp(
+                &contiguous,
+                width,
+                height,
+                layout,
+                false,
+                None,
+                &pulse,
+            )?;
+            (bitmap, pixels, opacity, 0)
+        }
+    };
+    let depth = le16(&bitmap, 28);
+    let bytes = finish_bitmap(bitmap, &view, opacity.as_ref(), 0, &pulse)?;
+    Ok((bytes, depth, colors))
 }
 
 fn encode_png(view: PixelView<'_>, pulse: SharedPulse) -> Result<Vec<u8>> {
@@ -218,42 +303,111 @@ fn encode_bitmap(view: PixelView<'_>, stop: &dyn Stop) -> Result<Vec<u8>> {
     };
     let (width, height) = (view.width(), view.height());
     let pixels = view.to_contiguous_bytes().map_err(buffer_error)?;
-    let mut output =
+    let output =
         crate::bmp::encode::encode_bmp(&pixels, width, height, layout, true, profile, stop)?;
+    finish_bitmap(
+        output,
+        &view,
+        None,
+        profile.map_or(0, |p| p.bytes.len()),
+        stop,
+    )
+}
+
+fn finish_bitmap(
+    mut output: Vec<u8>,
+    view: &PixelView<'_>,
+    opacity: Option<&PixelView<'_>>,
+    profile_len: usize,
+    stop: &dyn Stop,
+) -> Result<Vec<u8>> {
+    let (width, height) = (view.width(), view.height());
+    if let Some(opacity) = opacity
+        && (opacity.format().layout() != SampleLayout::GRAY8
+            || (opacity.width(), opacity.height()) != (width, height))
+    {
+        return Err(bad_header(
+            "ICO opacity requires a matching one-channel U8 view",
+        ));
+    }
     output.drain(..14);
     output[8..12].copy_from_slice(&(height * 2).to_le_bytes());
     let stride = (width as usize).div_ceil(32) * 4;
     let mask_len = stride * height as usize;
-    let xor_end = output.len() - profile.map_or(0, |p| p.bytes.len());
+    let xor_end = output.len() - profile_len;
     let before_mask = output.len();
     output
         .try_reserve_exact(mask_len)
         .map_err(|_| at!(BitmapError::OutOfMemory("ICO AND mask".into())))?;
     output.resize(before_mask + mask_len, 0);
-    if profile.is_some() {
+    if profile_len > 0 {
         output.copy_within(xor_end..before_mask, xor_end + mask_len);
         output[112..116].copy_from_slice(&((xor_end + mask_len) as u32).to_le_bytes());
     }
+    let packed_alpha = match view.format().packing() {
+        BitPacking::Bitfields { bits, shifts } if bits[3] != 0 => {
+            Some((((1u64 << bits[3]) - 1) << shifts[3]) as u32)
+        }
+        _ => None,
+    };
     for (y, mask) in output[xor_end..xor_end + mask_len]
         .chunks_mut(stride)
         .enumerate()
     {
         stop_check(stop)?;
         mask.fill(0);
-        let row = view.row(height - 1 - y as u32);
-        for (x, &[_, _, _, alpha]) in row
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .take(width as usize)
-            .enumerate()
+        let source_y = height - 1 - y as u32;
+        if let Some(opacity) = opacity {
+            set_mask(
+                mask,
+                opacity.row(source_y).iter().copied().take(width as usize),
+            )?;
+        } else if let Some(alpha) = packed_alpha {
+            let stride = view.format().layout().bytes_per_pixel();
+            for (x, word) in view
+                .row(source_y)
+                .chunks_exact(stride)
+                .take(width as usize)
+                .enumerate()
+            {
+                let word = match *word {
+                    [a, b] => u32::from(u16::from_ne_bytes([a, b])),
+                    [a, b, c, d] => u32::from_ne_bytes([a, b, c, d]),
+                    _ => unreachable!("bitfield writer accepts U16 and U32"),
+                };
+                if word & alpha == 0 {
+                    mask[x / 8] |= 0x80 >> (x % 8);
+                }
+            }
+        } else if view.format().layout() == SampleLayout::RGBA8
+            || view.format().layout() == SampleLayout::BGRA8
         {
-            if alpha == 0 {
-                mask[x / 8] |= 0x80 >> (x % 8);
+            for (x, &alpha) in view
+                .row(source_y)
+                .iter()
+                .skip(3)
+                .step_by(4)
+                .take(width as usize)
+                .enumerate()
+            {
+                if alpha == 0 {
+                    mask[x / 8] |= 0x80 >> (x % 8);
+                }
             }
         }
     }
     Ok(output)
+}
+
+fn set_mask(output: &mut [u8], opacity: impl Iterator<Item = u8>) -> Result<()> {
+    for (x, alpha) in opacity.enumerate() {
+        match alpha {
+            0 => output[x / 8] |= 0x80 >> (x % 8),
+            255 => {}
+            _ => return Err(bad_header("ICO opacity must be binary")),
+        }
+    }
+    Ok(())
 }
 
 // Packed icon DIBs store twice the logical height for the XOR image and AND

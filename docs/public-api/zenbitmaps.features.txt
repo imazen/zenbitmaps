@@ -14,8 +14,8 @@
 #   pub consts/statics                         21
 #   free functions                             64
 #   inherent methods                           59
-#   struct fields                               9
-#   enum variants                              28
+#   struct fields                              17
+#   enum variants                              31
 #   re-exports                                  1
 #   trait roster entries (type × trait)       178
 #   auto-trait-complete types                  30
@@ -24,9 +24,9 @@
 # per-module pub lines:
 #   (root)                          237
 #   dib                               6
-#   ico                              10
+#   ico                              21
 
-## items (253 lines)
+## items (264 lines)
 
 pub mod dib
 #[non_exhaustive] pub enum dib::Compression
@@ -38,8 +38,19 @@ pub fn dib::wrap_bmp(dib::Compression, &[u8], core::option::Option<&Limits>, imp
 pub mod ico
 pub use ico::SharedPulse
 #[non_exhaustive] pub enum ico::IcoEntry<'a>
+pub ico::IcoEntry::Bitfields
+pub ico::IcoEntry::Bitfields::opacity: core::option::Option<zenpixels::pixel::view::PixelView<'a>>
+pub ico::IcoEntry::Bitfields::pixels: zenpixels::pixel::view::PixelView<'a>
 pub ico::IcoEntry::Bitmap(zenpixels::pixel::view::PixelView<'a>)
+pub ico::IcoEntry::Indexed
+pub ico::IcoEntry::Indexed::encoding: BmpIndexEncoding
+pub ico::IcoEntry::Indexed::indices: zenpixels::pixel::view::PixelView<'a>
+pub ico::IcoEntry::Indexed::opacity: core::option::Option<zenpixels::pixel::view::PixelView<'a>>
+pub ico::IcoEntry::Indexed::palette: zenpixels::pixel::view::PixelView<'a>
 pub ico::IcoEntry::Png(zenpixels::pixel::view::PixelView<'a>)
+pub ico::IcoEntry::Rgb24
+pub ico::IcoEntry::Rgb24::opacity: core::option::Option<zenpixels::pixel::view::PixelView<'a>>
+pub ico::IcoEntry::Rgb24::pixels: zenpixels::pixel::view::PixelView<'a>
 pub struct ico::Ico<'a>
 pub fn ico::Ico<'a>::decode(&self, u16, core::option::Option<&Limits>, impl enough::Stop) -> Result<zenpixels::pixel::buf::PixelBuf>
 pub fn ico::Ico<'a>::dimensions(&self, u16) -> Result<(u32, u32)>
