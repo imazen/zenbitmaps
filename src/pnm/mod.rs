@@ -227,6 +227,20 @@ fn push_pam_code(out: &mut Vec<u8>, code: u16, maxval: u16) -> crate::Result<()>
     Ok(())
 }
 
+pub(crate) fn sample_format(
+    layout: PixelLayout,
+    transfer: variants::PnmTransfer,
+) -> zenpixels::PixelFormat {
+    let format = layout.default_format();
+    if matches!(layout, PixelLayout::GrayF32 | PixelLayout::RgbF32) {
+        format
+    } else {
+        format
+            .with_transfer(transfer.transfer())
+            .expect("integer grayscale or RGB transfer")
+    }
+}
+
 /// Parsed PNM header (internal).
 #[derive(Clone)]
 pub(crate) struct PnmHeader {

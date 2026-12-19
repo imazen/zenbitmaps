@@ -81,6 +81,7 @@ static PNM_DECODE_FORMATS: &[PixelFormat] = &[
 pub struct PnmEncoderConfig {
     variant: Option<PnmVariant>,
     pfm_options: crate::PfmOptions,
+    integer_options: crate::PnmIntegerOptions,
     limits: ResourceLimits,
     decode_complexity: Option<zencodec::encode::DecodeComplexity>,
 }
@@ -97,6 +98,7 @@ impl PnmEncoderConfig {
         Self {
             variant: None,
             pfm_options: crate::PfmOptions::new(),
+            integer_options: crate::PnmIntegerOptions::new(),
             limits: ResourceLimits::none(),
             decode_complexity: None,
         }
@@ -116,13 +118,30 @@ impl PnmEncoderConfig {
         self
     }
 
+    /// Set MAXVAL and the required color transfer for integer output.
+    pub fn with_integer_options(mut self, options: crate::PnmIntegerOptions) -> Self {
+        self.integer_options = options;
+        self
+    }
+
     fn variant_writer(
         &self,
         format: &PixelFormat,
     ) -> Result<Option<VariantWriter>, At<zencodec::CodecError>> {
-        self.variant
+        let variant = self.variant.or_else(|| {
+            if self.integer_options == crate::PnmIntegerOptions::new() || format.sample().is_float()
+            {
+                return None;
+            }
+            Some(match format.order() {
+                ChannelOrder::Gray => PnmVariant::BinaryPgm,
+                ChannelOrder::Rgb => PnmVariant::BinaryPpm,
+                _ => PnmVariant::Pam,
+            })
+        });
+        variant
             .map(|variant| {
-                VariantWriter::new(variant, format)
+                VariantWriter::with_options(variant, format, self.integer_options)
                     .ok_or_else(|| PnmEncoder::reject(zencodec::UnsupportedOperation::PixelFormat))
             })
             .transpose()
@@ -206,10 +225,11 @@ impl PnmEncodeJob {
         let limits = self.effective_limits();
         super::validate_encode_declaration(decl, limits.as_ref(), &self.pulse)?;
         let desc = &decl.pixel_format;
-        super::validate_encode_format(desc, PNM_ENCODE_FORMATS)?;
-        let plan = if self.config.variant_writer(desc)?.is_some()
-            || super::row_stream::pnm_file(desc).is_some()
-        {
+        let explicit = self.config.variant_writer(desc)?;
+        if explicit.is_none() {
+            super::validate_encode_format(desc, PNM_ENCODE_FORMATS)?;
+        }
+        let plan = if explicit.is_some() || super::row_stream::pnm_file(desc).is_some() {
             EncodePlan::rows(OutputTiming::streaming(0))
                 .with_retention(InputRetention::bounded_strip(0))
         } else if matches!(
@@ -591,6 +611,7 @@ impl zencodec::encode::RowEncoder for PnmRowEncoder {
 pub struct PnmDecoderConfig {
     limits: Option<Limits>,
     pfm_convention: crate::PfmScaleConvention,
+    integer_transfer: crate::PnmTransfer,
 }
 
 impl Default for PnmDecoderConfig {
@@ -605,12 +626,19 @@ impl PnmDecoderConfig {
         Self {
             limits: None,
             pfm_convention: crate::PfmScaleConvention::default(),
+            integer_transfer: crate::PnmTransfer::default(),
         }
     }
 
     /// Select how PFM scale affects decoded floats.
     pub fn with_pfm_scale_convention(mut self, convention: crate::PfmScaleConvention) -> Self {
         self.pfm_convention = convention;
+        self
+    }
+
+    /// Interpret integer Netpbm samples without changing their codes.
+    pub fn with_integer_transfer(mut self, transfer: crate::PnmTransfer) -> Self {
+        self.integer_transfer = transfer;
         self
     }
 }
@@ -705,7 +733,7 @@ impl<'a> zencodec::decode::DecodeJob<'a> for PnmDecodeJob {
 
     fn probe(&self, data: &[u8]) -> Result<ImageInfo, Self::Error> {
         let header = pnm::decode::parse_header(data).map_err(zencodec::CodecError::of)?;
-        Ok(header_to_image_info(&header))
+        Ok(pnm_image_info(&header, self.config.integer_transfer))
     }
 
     fn output_info(&self, data: &[u8]) -> Result<OutputInfo, Self::Error> {
@@ -716,7 +744,7 @@ impl<'a> zencodec::decode::DecodeJob<'a> for PnmDecodeJob {
             .layout()
             .order()
             .has_alpha_slot();
-        let native_format = layout_to_pixel_format(header.layout);
+        let native_format = pnm::sample_format(header.layout, self.config.integer_transfer);
         Ok(
             OutputInfo::full_decode(header.width, header.height, native_format)
                 .with_alpha(has_alpha),
@@ -930,11 +958,17 @@ impl super::strips::StripFormat for PnmStrips {
             pnm::PnmFormat::Pbm => crate::PixelLayout::Gray8,
             _ => header.layout,
         };
-        let info = super::header_to_image_info(&header);
+        let transfer = self
+            .job
+            .as_ref()
+            .map_or(crate::PnmTransfer::default(), |job| {
+                job.config.integer_transfer
+            });
+        let info = pnm_image_info(&header, transfer);
         let geometry = Geometry {
             width: header.width,
             height: header.height,
-            format: super::decoded_pixel_format(layout, info.has_alpha),
+            format: pnm::sample_format(layout, transfer),
             info,
             body,
         };
@@ -1034,6 +1068,19 @@ impl PnmDecoder<'_> {
     }
 }
 
+fn pnm_image_info(header: &pnm::PnmHeader, transfer: crate::PnmTransfer) -> ImageInfo {
+    let mut info = header_to_image_info(header);
+    if header.format != pnm::PnmFormat::Pfm {
+        let transfer = match transfer {
+            crate::PnmTransfer::Srgb => 13,
+            crate::PnmTransfer::Bt709 => 1,
+            crate::PnmTransfer::Linear => 8,
+        };
+        info = info.with_cicp(zencodec::Cicp::new(1, transfer, 0, true));
+    }
+    info
+}
+
 impl zencodec::decode::Decode for PnmDecoder<'_> {
     type Error = At<zencodec::CodecError>;
 
@@ -1044,8 +1091,13 @@ impl zencodec::decode::Decode for PnmDecoder<'_> {
         header.pfm_convention = self.config.pfm_convention;
         let decoded = pnm::decode_with_header(&self.data, &header, limits, self.alloc_pref, stop)
             .map_err(zencodec::CodecError::of)?;
-        let output = decode_output_from_internal(decoded, header_to_image_info(&header))
-            .map_err(zencodec::CodecError::of)?;
+        let transfer = self.config.integer_transfer;
+        let format = pnm::sample_format(decoded.layout, transfer);
+        let output = decode_output_from_internal(
+            decoded.with_pixel_format(format),
+            pnm_image_info(&header, transfer),
+        )
+        .map_err(zencodec::CodecError::of)?;
         stop.check()
             .map_err(|r| At::<zencodec::CodecError>::from(BitmapError::from(r)))?;
         super::negotiate_bitmap_output(output, &self.preferred, limits, stop)

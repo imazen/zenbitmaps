@@ -13,7 +13,7 @@
 #   pub types (struct/enum/trait/alias)        55
 #   pub consts/statics                          1
 #   free functions                             51
-#   inherent methods                           30
+#   inherent methods                           32
 #   struct fields                               7
 #   enum variants                              10
 #   re-exports                                  1
@@ -22,11 +22,11 @@
 #   auto-trait exceptions                      31
 #
 # per-module pub lines:
-#   (root)                          141
+#   (root)                          143
 #   dib                               6
 #   ico                              10
 
-## items (157 lines)
+## items (159 lines)
 
 pub mod dib
 #[non_exhaustive] pub enum dib::Compression
@@ -97,11 +97,13 @@ pub struct PnmDecodeJob
 pub struct PnmDecoder<'a>
 pub struct PnmDecoderConfig
 pub fn PnmDecoderConfig::new() -> Self
+pub fn PnmDecoderConfig::with_integer_transfer(self, PnmTransfer) -> Self
 pub fn PnmDecoderConfig::with_pfm_scale_convention(self, PfmScaleConvention) -> Self
 pub struct PnmEncodeJob
 pub struct PnmEncoder
 pub struct PnmEncoderConfig
 pub fn PnmEncoderConfig::new() -> Self
+pub fn PnmEncoderConfig::with_integer_options(self, PnmIntegerOptions) -> Self
 pub fn PnmEncoderConfig::with_pfm_options(self, PfmOptions) -> Self
 pub fn PnmEncoderConfig::with_variant(self, PnmVariant) -> Self
 pub struct PnmRowEncoder
