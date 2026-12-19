@@ -4,6 +4,7 @@
 //! temporary file, no header to cut off, no copy into the output.
 //!
 //! The counting allocator is process-wide, so this file holds one test.
+#![cfg(all(feature = "pnm", feature = "farbfeld"))]
 #![cfg(feature = "zencodec")]
 
 use stats_alloc::{INSTRUMENTED_SYSTEM, Region, StatsAlloc};

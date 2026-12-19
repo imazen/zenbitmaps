@@ -1,6 +1,7 @@
 //! Review round 1 regression tests: one per finding, plus a randomized byte-flip
 //! property (flipping any byte the inventory calls unconsumed must not change the
 //! decode result), adapted from the reviewer's probes.
+#![cfg(feature = "pnm")]
 #![cfg(all(
     feature = "inventory",
     feature = "bmp",

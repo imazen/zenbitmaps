@@ -11,7 +11,7 @@
 //!    `HdrStreamingDecoder`, and `TgaStreamingDecoder`.
 //!
 //! The counting allocator is process-wide, so this file holds a single test.
-
+#![cfg(all(feature = "pnm", feature = "farbfeld"))]
 #![cfg(all(feature = "zencodec", feature = "std"))]
 
 use std::alloc::{GlobalAlloc, Layout, System};

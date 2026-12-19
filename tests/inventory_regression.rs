@@ -1,5 +1,6 @@
 //! Replays `fuzz/regression/inventory/*` through every decoder's inventory:
 //! each must produce a part list that tiles the input.
+#![cfg(all(feature = "pnm", feature = "farbfeld"))]
 #![cfg(all(
     feature = "inventory",
     feature = "bmp",

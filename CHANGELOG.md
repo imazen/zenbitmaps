@@ -6,6 +6,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+- **Breaking in 0.3.0:** Enable `pnm` for Netpbm and PFM or `farbfeld` for
+  farbfeld. `all` includes both. Format detection remains available with every
+  feature set. `zenpnm` enables `pnm` automatically.
 - Maintain `zenpnm` in this workspace as the zenpixels API for Netpbm and PFM.
   Both packages run the same PNM reference tests.
 - Preserve the numeric discriminants of the published pixel layouts when

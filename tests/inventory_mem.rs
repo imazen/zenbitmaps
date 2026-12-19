@@ -11,6 +11,7 @@ fn n() -> usize {
         .unwrap_or(100_000)
 }
 
+#[cfg(feature = "pnm")]
 fn pnm_flood() -> Vec<u8> {
     let mut v = b"P5\n".to_vec();
     for _ in 0..n() {
@@ -29,11 +30,13 @@ fn hdr_flood() -> Vec<u8> {
     v
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn baseline_input_only() {
     std::hint::black_box(pnm_flood());
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn pnm_many_comments() {
     let v = pnm_flood();

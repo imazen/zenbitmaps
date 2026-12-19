@@ -6,7 +6,11 @@
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
-use zenbitmaps::{BmpDecoderConfig, FarbfeldDecoderConfig, PnmDecoderConfig};
+use zenbitmaps::BmpDecoderConfig;
+#[cfg(feature = "farbfeld")]
+use zenbitmaps::FarbfeldDecoderConfig;
+#[cfg(feature = "pnm")]
+use zenbitmaps::PnmDecoderConfig;
 use zencodec::decode::{Decode, DecodeJob, DecoderConfig};
 use zencodec::inventory::{Disposition, Inventory};
 
@@ -137,6 +141,7 @@ fn check_file<C: DecoderConfig + Clone>(cfg: C, path: &Path, necessary_slack: u6
     true
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn pnm_corpus() {
     let mut accepted = 0;
@@ -161,6 +166,7 @@ fn pnm_corpus() {
     assert!(accepted >= 40, "decodable pnm files: {accepted}");
 }
 
+#[cfg(feature = "farbfeld")]
 #[test]
 fn farbfeld_corpus() {
     let mut accepted = 0;

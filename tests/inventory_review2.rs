@@ -1,6 +1,7 @@
 //! Review round 2 regression tests: RLE pad bytes, TGA colour-map specification bytes,
 //! the Strict `image-size` check, the decoder-rejects convention (job limits, stop token,
 //! RLE errors, palette indices, truncation) and the probe()-only metadata details.
+#![cfg(all(feature = "pnm", feature = "farbfeld"))]
 #![cfg(all(
     feature = "inventory",
     feature = "bmp",

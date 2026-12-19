@@ -2,6 +2,14 @@
 ///
 /// Prevents OOM from crafted headers declaring enormous dimensions.
 /// Override by setting `Limits { max_memory_bytes: Some(your_cap), .. }`.
+#[cfg(any(
+    feature = "pnm",
+    feature = "farbfeld",
+    feature = "bmp",
+    feature = "qoi",
+    feature = "tga",
+    feature = "hdr"
+))]
 pub const DEFAULT_MAX_MEMORY_BYTES: u64 = 1024 * 1024 * 1024;
 
 /// Default pixel-count cap when no explicit `max_pixels` is set (120 MP).
@@ -12,6 +20,15 @@ pub const DEFAULT_MAX_MEMORY_BYTES: u64 = 1024 * 1024 * 1024;
 /// convention. The 1 GiB byte cap alone admits a far larger pixel count for
 /// low-bpp formats (e.g. ~1 G grayscale px), so this brings the pixel ceiling
 /// in line. Opt out by setting `Limits { max_pixels: Some(u64::MAX), .. }`.
+#[cfg(any(
+    test,
+    feature = "pnm",
+    feature = "farbfeld",
+    feature = "bmp",
+    feature = "qoi",
+    feature = "tga",
+    feature = "hdr"
+))]
 pub const DEFAULT_MAX_PIXELS: u64 = 120_000_000;
 
 /// Resource limits for decode/encode operations.
@@ -34,10 +51,21 @@ pub struct Limits {
 impl Limits {
     /// Check dimensions against limits. Returns Ok(()) or LimitExceeded error.
     ///
-    /// Only the `zencodec` codec adapters call this directly; gate it so the
-    /// default-feature lib build (whose decoders go through `check_dimensions`)
-    /// does not flag it as dead code.
-    #[cfg(any(feature = "zencodec", test))]
+    /// The codec adapters use this when they receive explicit limits.
+    #[cfg(any(
+        test,
+        all(
+            feature = "zencodec",
+            any(
+                feature = "pnm",
+                feature = "farbfeld",
+                feature = "bmp",
+                feature = "qoi",
+                feature = "tga",
+                feature = "hdr"
+            )
+        )
+    ))]
     pub(crate) fn check(&self, width: u32, height: u32) -> crate::Result<()> {
         check_dimensions(width, height, Some(self))
     }
@@ -50,6 +78,15 @@ impl Limits {
 /// limits are supplied. `max_width`/`max_height` are enforced only when set;
 /// the pixel-count cap always applies, defaulting to [`DEFAULT_MAX_PIXELS`]
 /// (120 MP) when `max_pixels` is `None`. Mirrors [`check_output_size`].
+#[cfg(any(
+    test,
+    feature = "pnm",
+    feature = "farbfeld",
+    feature = "bmp",
+    feature = "qoi",
+    feature = "tga",
+    feature = "hdr"
+))]
 pub(crate) fn check_dimensions(
     width: u32,
     height: u32,
@@ -85,6 +122,14 @@ pub(crate) fn check_dimensions(
 ///
 /// Every decoder must call this before allocating the output buffer.
 /// When `limits` is `None`, applies [`DEFAULT_MAX_MEMORY_BYTES`].
+#[cfg(any(
+    feature = "pnm",
+    feature = "farbfeld",
+    feature = "bmp",
+    feature = "qoi",
+    feature = "tga",
+    feature = "hdr"
+))]
 pub(crate) fn check_output_size(bytes: usize, limits: Option<&Limits>) -> crate::Result<()> {
     let max = limits
         .and_then(|l| l.max_memory_bytes)

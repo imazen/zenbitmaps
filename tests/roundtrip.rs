@@ -1,6 +1,7 @@
 use enough::Unstoppable;
 use zenbitmaps::*;
 
+#[cfg(feature = "pnm")]
 #[test]
 fn ppm_roundtrip_rgb8() {
     let w = 4;
@@ -32,6 +33,7 @@ fn ppm_roundtrip_rgb8() {
 
 // ── P1 (ASCII PBM) ──────────────────────────────────────────────────
 
+#[cfg(feature = "pnm")]
 #[test]
 fn p1_ascii_pbm_2x2() {
     let data = b"P1\n2 2\n1 0\n0 1\n";
@@ -43,6 +45,7 @@ fn p1_ascii_pbm_2x2() {
     assert_eq!(decoded.pixels(), &[0, 255, 255, 0]);
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn p1_ascii_pbm_with_comments() {
     let data = b"P1\n# comment\n3 1\n1 0 1\n";
@@ -50,6 +53,7 @@ fn p1_ascii_pbm_with_comments() {
     assert_eq!(decoded.pixels(), &[0, 255, 0]);
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn p1_ascii_pbm_1x1() {
     let data = b"P1\n1 1\n0\n";
@@ -59,6 +63,7 @@ fn p1_ascii_pbm_1x1() {
 
 // ── P2 (ASCII PGM) ──────────────────────────────────────────────────
 
+#[cfg(feature = "pnm")]
 #[test]
 fn p2_ascii_pgm_3x2() {
     let data = b"P2\n3 2\n255\n0 128 255\n64 192 32\n";
@@ -69,6 +74,7 @@ fn p2_ascii_pgm_3x2() {
     assert_eq!(decoded.pixels(), &[0, 128, 255, 64, 192, 32]);
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn p2_ascii_pgm_maxval_scaling() {
     // maxval=15, values scale: 0→0, 8→136, 15→255
@@ -79,6 +85,7 @@ fn p2_ascii_pgm_maxval_scaling() {
     assert_eq!(decoded.pixels()[2], 255);
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn p2_ascii_pgm_with_comments() {
     let data = b"P2\n# A comment\n2 1\n# maxval\n255\n100 200\n";
@@ -88,6 +95,7 @@ fn p2_ascii_pgm_with_comments() {
 
 // ── P3 (ASCII PPM) ──────────────────────────────────────────────────
 
+#[cfg(feature = "pnm")]
 #[test]
 fn p3_ascii_ppm_2x1() {
     let data = b"P3\n2 1\n255\n255 0 0 0 255 0\n";
@@ -98,6 +106,7 @@ fn p3_ascii_ppm_2x1() {
     assert_eq!(decoded.pixels(), &[255, 0, 0, 0, 255, 0]);
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn p3_ascii_ppm_multiline() {
     // Values can span multiple lines
@@ -106,6 +115,7 @@ fn p3_ascii_ppm_multiline() {
     assert_eq!(decoded.pixels(), &[10, 20, 30, 40, 50, 60]);
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn p3_ascii_ppm_maxval_scaling() {
     let data = b"P3\n1 1\n100\n50 100 0\n";
@@ -118,6 +128,7 @@ fn p3_ascii_ppm_maxval_scaling() {
 
 // The decoded byte count must match the declared layout. Retain deep PPM
 // samples as RGB16 and preserve the original PAM roundtrip regression.
+#[cfg(feature = "pnm")]
 #[test]
 fn p3_ascii_ppm_16bit_retains_rgb16() {
     let data = b"P3\n1 1\n1000\n500 500 500\n";
@@ -150,6 +161,7 @@ fn p3_ascii_ppm_16bit_retains_rgb16() {
 }
 
 // ASCII and binary deep PPM must return the same full-range U16 samples.
+#[cfg(feature = "pnm")]
 #[test]
 fn p3_ascii_and_p6_binary_16bit_agree() {
     let ascii = b"P3\n2 1\n65535\n65535 0 32768 0 65535 32768\n";
@@ -183,8 +195,10 @@ fn p3_ascii_and_p6_binary_16bit_agree() {
 // big-endian back out. Asymmetric, non-palindromic sample values so any
 // byte-swap, sample transposition, or truncation is detectable.
 
+#[cfg(feature = "pnm")]
 const GRAY16_VALUES: [u16; 4] = [0x1234, 0xABCD, 0x00FF, 0xFF00];
 
+#[cfg(feature = "pnm")]
 fn gray16_p5_binary() -> Vec<u8> {
     let mut data = Vec::from(&b"P5\n2 2\n65535\n"[..]);
     for v in GRAY16_VALUES {
@@ -193,6 +207,7 @@ fn gray16_p5_binary() -> Vec<u8> {
     data
 }
 
+#[cfg(feature = "pnm")]
 fn gray16_p2_ascii() -> String {
     format!(
         "P2\n2 2\n65535\n{} {} {} {}\n",
@@ -200,6 +215,7 @@ fn gray16_p2_ascii() -> String {
     )
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn p5_binary_gray16_decodes_native_endian() {
     let bin = gray16_p5_binary();
@@ -216,6 +232,7 @@ fn p5_binary_gray16_decodes_native_endian() {
     }
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn p5_binary_and_p2_ascii_gray16_agree() {
     let bin = gray16_p5_binary();
@@ -231,6 +248,7 @@ fn p5_binary_and_p2_ascii_gray16_agree() {
     );
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn p7_pam_binary_gray16_agrees_with_ascii() {
     // PAM (P7) binary Gray16, big-endian samples on disk.
@@ -251,6 +269,7 @@ fn p7_pam_binary_gray16_agrees_with_ascii() {
     );
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn pam_roundtrip_gray16_lossless() {
     // The fuzz_roundtrip invariant: decode → encode_pam → decode is pixel-lossless
@@ -271,6 +290,7 @@ fn pam_roundtrip_gray16_lossless() {
     assert_eq!(d.height, d2.height);
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn encode_pam_gray16_writes_big_endian_on_disk() {
     // A native-endian Gray16 buffer must serialize to big-endian on-disk bytes
@@ -296,6 +316,7 @@ fn encode_pam_gray16_writes_big_endian_on_disk() {
     assert_eq!(decoded.pixels(), &native[..]);
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn gray16_nonmax_maxval_binary_ascii_agree() {
     // Sub-65535 MAXVAL normalizes to the full U16 range in both paths.
@@ -328,6 +349,7 @@ fn gray16_nonmax_maxval_binary_ascii_agree() {
     }
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn gray16_tall_crosses_stop_interval_and_roundtrips() {
     // 2×40 = 80 samples; the decode stop-interval is w·depth·16 = 32 samples, so
@@ -369,12 +391,15 @@ fn gray16_tall_crosses_stop_interval_and_roundtrips() {
 // the *periodic* check inside the Gray16 byte-swap loops (a plain always-stop
 // fires at the top-level guard before the loop is reached). `AtomicUsize`
 // because `enough::Stop` requires `Sync`.
+#[cfg(feature = "pnm")]
 struct StopAfter(core::sync::atomic::AtomicUsize);
+#[cfg(feature = "pnm")]
 impl StopAfter {
     fn new(n: usize) -> Self {
         Self(core::sync::atomic::AtomicUsize::new(n))
     }
 }
+#[cfg(feature = "pnm")]
 impl enough::Stop for StopAfter {
     fn check(&self) -> core::result::Result<(), enough::StopReason> {
         use core::sync::atomic::Ordering;
@@ -395,6 +420,7 @@ impl enough::Stop for StopAfter {
     }
 }
 
+#[cfg(feature = "pnm")]
 fn gray16_tall_p5(w: u32, h: u32) -> Vec<u8> {
     let mut bin = format!("P5\n{w} {h}\n65535\n").into_bytes();
     for i in 0..(w * h) {
@@ -403,6 +429,7 @@ fn gray16_tall_p5(w: u32, h: u32) -> Vec<u8> {
     bin
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn gray16_decode_cancellation_in_loop() {
     // 2×40 → loop checks at i=0,32,64. remaining=2 passes the top-level guard
@@ -419,6 +446,7 @@ fn gray16_decode_cancellation_in_loop() {
     );
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn encode_pam_gray16_cancellation_in_loop() {
     // Same shape on the encode side: the new Gray16 arm's periodic check must
@@ -438,6 +466,7 @@ fn encode_pam_gray16_cancellation_in_loop() {
     );
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn gray16_ascii_source_pam_roundtrip_lossless() {
     // Complements pam_roundtrip_gray16_lossless: an ASCII-sourced Gray16 buffer
@@ -454,6 +483,7 @@ fn gray16_ascii_source_pam_roundtrip_lossless() {
     );
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn gray16_edge_dimensions() {
     // 1×1 (single sample) and 3×1 (odd width) — guards off-by-one / transposition
@@ -485,6 +515,7 @@ fn gray16_edge_dimensions() {
     assert_eq!(tb.pixels().len(), 6);
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn gray16_binary_truncated_errors() {
     // P5 declares 2×2 (8 bytes of 16-bit samples) but supplies only 6 — must be
@@ -508,6 +539,7 @@ fn gray16_binary_truncated_errors() {
 // the integer Rec.601 weights `(r·299 + g·587 + b·114 + 500) / 1000`:
 // pure red → 76, green → 150, blue → 29, white → 255.
 
+#[cfg(feature = "pnm")]
 fn assert_pgm_luma(pixels: &[u8], w: u32, h: u32, layout: PixelLayout, expected: &[u8]) {
     let pgm = encode_pgm(pixels, w, h, layout, Unstoppable).unwrap();
     let d = decode(&pgm, Unstoppable).unwrap();
@@ -515,6 +547,7 @@ fn assert_pgm_luma(pixels: &[u8], w: u32, h: u32, layout: PixelLayout, expected:
     assert_eq!(d.pixels(), expected, "PGM luma mismatch for {layout:?}");
 }
 
+#[cfg(feature = "pnm")]
 fn assert_ppm_rgb(pixels: &[u8], w: u32, h: u32, layout: PixelLayout, expected_rgb: &[u8]) {
     let ppm = encode_ppm(pixels, w, h, layout, Unstoppable).unwrap();
     let d = decode(&ppm, Unstoppable).unwrap();
@@ -526,6 +559,7 @@ fn assert_ppm_rgb(pixels: &[u8], w: u32, h: u32, layout: PixelLayout, expected_r
     );
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn encode_pgm_luma_from_color_layouts() {
     let expected = [76u8, 150, 29, 255]; // red, green, blue, white
@@ -574,6 +608,7 @@ fn encode_pgm_luma_from_color_layouts() {
     );
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn encode_ppm_from_non_rgb_layouts() {
     // Bgr8 → swizzle to RGB.
@@ -600,6 +635,7 @@ fn encode_ppm_from_non_rgb_layouts() {
     assert_ppm_rgb(&[128], 1, 1, PixelLayout::Gray8, &[128, 128, 128]);
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn pfm_roundtrip_grayf32_and_rgbf32() {
     // encode_pfm writes a -1.0 (little-endian, unit) scale and bottom-to-top
@@ -633,6 +669,7 @@ fn pfm_roundtrip_grayf32_and_rgbf32() {
     );
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn encode_pnm_unsupported_layouts_error() {
     // encode_pgm can't reduce a float layout to luma.
@@ -665,6 +702,7 @@ fn encode_pnm_unsupported_layouts_error() {
     ));
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn encode_pnm_buffer_too_small_errors() {
     // Claims 2×2 RGB (12 bytes) but supplies 6.
@@ -683,6 +721,7 @@ fn encode_pnm_buffer_too_small_errors() {
     ));
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn encode_color_arms_honor_in_loop_cancellation() {
     // The per-pixel swizzle loops in encode_ppm/encode_pam must propagate
@@ -715,6 +754,7 @@ fn encode_color_arms_honor_in_loop_cancellation() {
 // Reachable validation/edge paths in the decoder that had no coverage: PAM
 // header validation and the PFM big-endian branch + truncation.
 
+#[cfg(feature = "pnm")]
 #[test]
 fn pam_header_validation_errors() {
     let cases: &[(&[u8], &str)] = &[
@@ -744,6 +784,7 @@ fn pam_header_validation_errors() {
     }
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn pfm_big_endian_scale_applies_magnitude() {
     // Positive scale ⇒ big-endian file (decode's BE branch). The scale magnitude
@@ -768,6 +809,7 @@ fn pfm_big_endian_scale_applies_magnitude() {
     );
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn pfm_odd_rows_decode_exactly_in_both_byte_orders() {
     let upper = [
@@ -799,6 +841,7 @@ fn pfm_odd_rows_decode_exactly_in_both_byte_orders() {
     }
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn pfm_truncated_pixel_data_errors() {
     // Declares 2×2 grayscale (4 floats = 16 bytes) but supplies 4 — must error,
@@ -814,6 +857,7 @@ fn pfm_truncated_pixel_data_errors() {
     );
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn pam_16bit_rgb_and_rgba_retain_u16() {
     // Deep PAM preserves every channel, including alpha, as native U16.
@@ -853,6 +897,7 @@ fn pam_16bit_rgb_and_rgba_retain_u16() {
 
 // ── P4 (binary PBM) ────────────────────────────────────────────────
 
+#[cfg(feature = "pnm")]
 #[test]
 fn p4_binary_pbm_8x1() {
     // 8 pixels in one byte: 0b10101010 = pixels: B,W,B,W,B,W,B,W
@@ -864,6 +909,7 @@ fn p4_binary_pbm_8x1() {
     assert_eq!(decoded.pixels(), &[0, 255, 0, 255, 0, 255, 0, 255]);
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn p4_binary_pbm_3x1_padded() {
     // 3 pixels = 3 bits used, 5 bits padding in byte
@@ -875,6 +921,7 @@ fn p4_binary_pbm_3x1_padded() {
     assert_eq!(decoded.pixels(), &[0, 0, 0]);
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn p4_binary_pbm_2x2() {
     // Row 1: 0b10000000 → B,W (6 padding bits)
@@ -886,6 +933,7 @@ fn p4_binary_pbm_2x2() {
     assert_eq!(decoded.pixels(), &[0, 255, 255, 0]);
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn p4_binary_pbm_16x1() {
     // 16 pixels = 2 bytes, all white (0x00, 0x00)
@@ -897,6 +945,7 @@ fn p4_binary_pbm_16x1() {
     assert!(decoded.pixels().iter().all(|&p| p == 255));
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn p4_binary_pbm_all_black() {
     let mut data = Vec::from(&b"P4\n8 1\n"[..]);
@@ -909,31 +958,37 @@ fn p4_binary_pbm_all_black() {
 
 // ── P1-P4 error cases ───────────────────────────────────────────────
 
+#[cfg(feature = "pnm")]
 #[test]
 fn p1_truncated() {
     assert!(decode(b"P1\n2 2\n1 0\n", Unstoppable).is_err()); // only 2 of 4 pixels
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn p1_invalid_char() {
     assert!(decode(b"P1\n1 1\n2\n", Unstoppable).is_err()); // '2' invalid for PBM
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn p2_truncated() {
     assert!(decode(b"P2\n2 1\n255\n42\n", Unstoppable).is_err()); // 1 of 2 samples
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn p3_truncated() {
     assert!(decode(b"P3\n1 1\n255\n10 20\n", Unstoppable).is_err()); // 2 of 3 channels
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn p4_truncated() {
     assert!(decode(b"P4\n16 1\n\x00", Unstoppable).is_err()); // need 2 bytes, got 1
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn p2_zero_dimensions() {
     assert!(decode(b"P2\n0 1\n255\n", Unstoppable).is_err());
@@ -950,6 +1005,7 @@ fn detect_format_p1_p4() {
     assert_eq!(detect_format(b"P4\n1 1\n\x00"), Some(ImageFormat::Pnm));
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn pam_roundtrip_rgba8() {
     let pixels = vec![
@@ -962,6 +1018,7 @@ fn pam_roundtrip_rgba8() {
     assert!(decoded.is_borrowed());
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn pgm_roundtrip_gray8() {
     let pixels = vec![0, 64, 128, 192, 255, 100];
@@ -1190,6 +1247,7 @@ fn bmp_roundtrip_paletted8_odd_width() {
     );
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn crafted_p3_oversized_dimensions_returns_error() {
     // Fuzz-found crash artifact: P3 header with width=424011, causing OOM
@@ -1208,6 +1266,7 @@ fn crafted_p3_oversized_dimensions_returns_error() {
     );
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn limits_reject_large() {
     let encoded = encode_ppm(&[255u8; 6], 1, 2, PixelLayout::Rgb8, Unstoppable).unwrap();
@@ -1223,6 +1282,7 @@ fn limits_reject_large() {
     }
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn detect_format_pnm() {
     let ppm = encode_ppm(&[255u8; 6], 2, 1, PixelLayout::Rgb8, Unstoppable).unwrap();
@@ -1238,6 +1298,7 @@ fn detect_format_pnm() {
     assert_eq!(detect_format(&pfm), Some(ImageFormat::Pnm));
 }
 
+#[cfg(feature = "farbfeld")]
 #[test]
 fn detect_format_farbfeld() {
     let ff = encode_farbfeld(&[0u8; 8], 1, 1, PixelLayout::Rgba16, Unstoppable).unwrap();
@@ -1267,6 +1328,7 @@ fn decode_unrecognized_format() {
     ));
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn pam_encode_bgra8() {
     // BGRA pixels: blue=100, green=150, red=200, alpha=255
@@ -1278,6 +1340,7 @@ fn pam_encode_bgra8() {
     assert_eq!(decoded.pixels(), &[200, 150, 100, 255]);
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn pam_encode_bgrx8() {
     // BGRX pixels: blue=50, green=100, red=150, x=0 (padding)
@@ -1289,6 +1352,7 @@ fn pam_encode_bgrx8() {
     assert_eq!(decoded.pixels(), &[150, 100, 50, 255]);
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn pam_encode_bgr8() {
     // BGR pixels: blue=10, green=20, red=30
@@ -1300,6 +1364,7 @@ fn pam_encode_bgr8() {
     assert_eq!(decoded.pixels(), &[30, 20, 10]);
 }
 
+#[cfg(feature = "farbfeld")]
 #[test]
 fn farbfeld_encode_bgra8() {
     // BGRA: blue=100, green=150, red=200, alpha=255
@@ -1320,6 +1385,7 @@ fn farbfeld_encode_bgra8() {
     assert_eq!(a, 255 * 257);
 }
 
+#[cfg(feature = "farbfeld")]
 #[test]
 fn farbfeld_encode_bgrx8_ignores_padding_across_rows() {
     let pixels = [5, 20, 120, 0, 11, 29, 90, 127];
@@ -1332,6 +1398,7 @@ fn farbfeld_encode_bgrx8_ignores_padding_across_rows() {
     );
 }
 
+#[cfg(feature = "farbfeld")]
 #[test]
 fn farbfeld_encode_bgr8() {
     // BGR: blue=10, green=20, red=30
@@ -1802,6 +1869,7 @@ fn qoi_auto_detect_with_limits() {
     assert_eq!(decoded.width, 1);
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn into_owned_works() {
     let pixels = vec![1u8, 2, 3];
@@ -2233,6 +2301,7 @@ fn hdr_1000x1000_roundtrip() {
     assert_eq!(decoded.height, h);
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn deep_pnm_limits_count_both_sample_bytes() {
     let limits = zenbitmaps::Limits {
@@ -2257,6 +2326,7 @@ fn deep_pnm_limits_count_both_sample_bytes() {
     }
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn deep_pam_normalizes_all_channels_and_roundtrips() {
     for maxval in [256_u32, 1023, 4095, 65535] {

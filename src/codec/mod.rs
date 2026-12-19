@@ -1,9 +1,9 @@
 //! zencodec trait implementations for zenbitmaps.
 //!
 //! Provides per-format codec pairs:
-//! - PNM: PnmEncoderConfig / PnmDecoderConfig (always available)
+//! - PNM: PnmEncoderConfig / PnmDecoderConfig (requires `pnm` feature)
 //! - BMP: BmpEncoderConfig / BmpDecoderConfig (requires `bmp` feature)
-//! - Farbfeld: FarbfeldEncoderConfig / FarbfeldDecoderConfig (always available)
+//! - Farbfeld: FarbfeldEncoderConfig / FarbfeldDecoderConfig (requires `farbfeld` feature)
 
 use alloc::borrow::Cow;
 use alloc::string::ToString as _;
@@ -12,9 +12,32 @@ use enough::Stop;
 use zencodec::decode::{DecodeCapabilities, DecodeOutput, OutputInfo};
 use zencodec::encode::{EncodeCapabilities, EncodeOutput};
 use zencodec::{ImageFormat, ImageInfo, Metadata, ResourceLimits};
+#[cfg(any(
+    feature = "pnm",
+    feature = "farbfeld",
+    feature = "bmp",
+    feature = "qoi"
+))]
+use zenpixels::ChannelOrder;
 #[cfg(test)]
 use zenpixels::ColorSpace;
-use zenpixels::{ChannelOrder, PixelBuf, PixelFormat, PixelView, SampleType};
+#[cfg(any(
+    feature = "pnm",
+    feature = "farbfeld",
+    feature = "bmp",
+    feature = "qoi",
+    feature = "tga"
+))]
+use zenpixels::PixelBuf;
+#[cfg(any(
+    feature = "pnm",
+    feature = "farbfeld",
+    feature = "bmp",
+    feature = "qoi",
+    feature = "tga"
+))]
+use zenpixels::SampleType;
+use zenpixels::{PixelFormat, PixelView};
 
 use crate::error::BitmapError;
 use crate::limits::Limits;
@@ -22,9 +45,23 @@ use crate::limits::Limits;
 /// Source encoding details shared by all bitmap formats (PNM, BMP, Farbfeld).
 ///
 /// All three are lossless and have no meaningful quality metric.
+#[cfg(any(
+    feature = "pnm",
+    feature = "farbfeld",
+    feature = "bmp",
+    feature = "qoi",
+    feature = "tga"
+))]
 #[derive(Debug, Clone, Copy)]
 pub struct BitmapSourceEncoding;
 
+#[cfg(any(
+    feature = "pnm",
+    feature = "farbfeld",
+    feature = "bmp",
+    feature = "qoi",
+    feature = "tga"
+))]
 impl zencodec::decode::SourceEncodingDetails for BitmapSourceEncoding {
     fn source_generic_quality(&self) -> Option<f32> {
         None
@@ -107,11 +144,31 @@ pub(crate) fn trivial_decode_resources(
 
 mod decode_selection;
 use decode_selection::negotiate_bitmap_output;
+#[cfg(any(
+    feature = "pnm",
+    feature = "farbfeld",
+    feature = "bmp",
+    feature = "qoi",
+    feature = "hdr"
+))]
 mod operating_point;
+#[cfg(any(feature = "pnm", feature = "farbfeld", feature = "hdr"))]
 mod row_stream;
+#[cfg_attr(
+    not(any(
+        feature = "pnm",
+        feature = "farbfeld",
+        feature = "bmp",
+        feature = "tga",
+        feature = "hdr"
+    )),
+    allow(dead_code)
+)]
 mod strips;
 
+#[cfg(feature = "pnm")]
 mod pnm_codec;
+#[cfg(feature = "pnm")]
 pub use pnm_codec::*;
 
 #[cfg(feature = "bmp")]
@@ -119,7 +176,9 @@ mod bmp_codec;
 #[cfg(feature = "bmp")]
 pub use bmp_codec::*;
 
+#[cfg(feature = "farbfeld")]
 mod farbfeld_codec;
+#[cfg(feature = "farbfeld")]
 pub use farbfeld_codec::*;
 
 #[cfg(feature = "qoi")]
@@ -154,6 +213,7 @@ mod tga_codec;
 /// encodes the original (broader) view. Narrowing only ever loses
 /// encodability via the →Gray path, so codecs that support grayscale can
 /// pass `|_| true` safely.
+#[cfg(any(feature = "pnm", feature = "bmp", feature = "tga", feature = "qoi"))]
 pub(crate) fn reduce_for_raw_encode(
     pixels: &PixelView<'_>,
     can_encode: impl Fn(&PixelFormat) -> bool,
@@ -204,6 +264,7 @@ pub(crate) fn convert_limits(limits: &ResourceLimits) -> Limits {
     }
 }
 
+#[cfg(feature = "pnm")]
 pub(crate) fn header_to_image_info(header: &crate::pnm::PnmHeader) -> ImageInfo {
     use crate::PixelLayout;
     let has_alpha = header
@@ -232,6 +293,13 @@ pub(crate) fn header_to_image_info(header: &crate::pnm::PnmHeader) -> ImageInfo 
         .with_source_encoding_details(BitmapSourceEncoding)
 }
 
+#[cfg(any(
+    feature = "pnm",
+    feature = "farbfeld",
+    feature = "bmp",
+    feature = "qoi",
+    feature = "tga"
+))]
 pub(crate) fn layout_to_pixel_format(layout: crate::PixelLayout) -> PixelFormat {
     use crate::PixelLayout;
     match layout {
@@ -261,6 +329,13 @@ fn buffer_err_to_bitmap(e: whereat::At<zenpixels::BufferError>) -> whereat::At<B
     }
 }
 
+#[cfg(any(
+    feature = "pnm",
+    feature = "farbfeld",
+    feature = "bmp",
+    feature = "qoi",
+    feature = "tga"
+))]
 fn layout_to_pixel_buffer(decoded: crate::decode::DecodeOutput<'_>) -> crate::Result<PixelBuf> {
     use crate::PixelLayout;
 
@@ -410,6 +485,7 @@ pub(crate) fn decode_output_with_info_and_descriptor(
     Ok(DecodeOutput::new(pixels, info).with_source_encoding_details(BitmapSourceEncoding))
 }
 
+#[cfg(any(feature = "pnm", feature = "farbfeld", feature = "tga"))]
 pub(crate) fn decode_output_from_internal(
     decoded: crate::decode::DecodeOutput<'_>,
     info: ImageInfo,
@@ -441,6 +517,13 @@ pub(crate) fn wrap_sink_error(
 }
 
 /// Require a stored layout and color interpretation the file writer can carry.
+#[cfg(any(
+    feature = "pnm",
+    feature = "farbfeld",
+    feature = "bmp",
+    feature = "qoi",
+    feature = "tga"
+))]
 fn validate_encode_format(
     format: &PixelFormat,
     supported: &[PixelFormat],
@@ -638,6 +721,7 @@ fn retains_icc(profile: Option<&[u8]>, policy: zencodec::MetadataPolicy) -> bool
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "pnm")]
     #[test]
     fn raw_encode_drops_dead_alpha_and_keeps_live_alpha() {
         use zencodec::encode::{EncodeJob as _, Encoder as _, EncoderConfig as _};
@@ -674,10 +758,28 @@ mod tests {
     use alloc::vec;
 
     use super::*;
-    use zencodec::decode::{Decode, DecodeJob, DecoderConfig};
-    use zencodec::encode::{EncodeJob, Encoder, EncoderConfig};
+    #[cfg(any(
+        feature = "pnm",
+        feature = "farbfeld",
+        feature = "bmp",
+        feature = "qoi"
+    ))]
+    use zencodec::decode::DecoderConfig;
+    #[cfg(any(feature = "pnm", feature = "farbfeld", feature = "qoi"))]
+    use zencodec::decode::{Decode, DecodeJob};
+    #[cfg(any(
+        feature = "pnm",
+        feature = "farbfeld",
+        feature = "tga",
+        feature = "qoi",
+        feature = "hdr"
+    ))]
+    use zencodec::encode::Encoder;
+    #[cfg(any(feature = "pnm", feature = "farbfeld", feature = "qoi"))]
+    use zencodec::encode::{EncodeJob, EncoderConfig};
 
     /// Helper: encode via the four-layer flow (type-erased).
+    #[cfg(feature = "pnm")]
     fn encode_pixels(slice: PixelView<'_>) -> EncodeOutput {
         let config = PnmEncoderConfig::new();
         config.job().encoder().unwrap().encode(slice).unwrap()
@@ -720,6 +822,7 @@ mod tests {
         PixelView::from_imgref(img.as_ref(), P::test_color()).unwrap()
     }
 
+    #[cfg(feature = "pnm")]
     #[test]
     fn fidelity_is_always_lossless() {
         use zencodec::encode::Fidelity;
@@ -745,6 +848,7 @@ mod tests {
     }
 
     /// Helper: decode via the four-layer flow.
+    #[cfg(feature = "pnm")]
     fn decode_bytes(data: &[u8]) -> DecodeOutput {
         let config = PnmDecoderConfig::new();
         config
@@ -755,6 +859,7 @@ mod tests {
             .unwrap()
     }
 
+    #[cfg(feature = "pnm")]
     #[test]
     fn encode_decode_rgb8_roundtrip() {
         let pixels = vec![
@@ -779,6 +884,7 @@ mod tests {
         assert_eq!(rgb_img.buf(), &pixels);
     }
 
+    #[cfg(feature = "pnm")]
     #[test]
     fn encode_decode_gray8_roundtrip() {
         let pixels = vec![
@@ -796,6 +902,7 @@ mod tests {
         assert_eq!(gray_img.buf(), &pixels);
     }
 
+    #[cfg(feature = "pnm")]
     #[test]
     fn encode_decode_rgba8_roundtrip() {
         let pixels = vec![
@@ -834,6 +941,7 @@ mod tests {
         assert_eq!(rgba_img.buf(), &pixels);
     }
 
+    #[cfg(feature = "pnm")]
     #[test]
     fn encode_bgra8_no_double_swizzle() {
         // BGRA encode should go directly to PPM via zenbitmaps's native BGRA→RGB
@@ -884,6 +992,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "pnm")]
     #[test]
     fn probe_extracts_info() {
         let pixels = vec![rgb::Rgb::<u8> { r: 1, g: 2, b: 3 }; 6];
@@ -898,6 +1007,7 @@ mod tests {
         assert!(!info.has_alpha);
     }
 
+    #[cfg(feature = "pnm")]
     #[test]
     fn capabilities_are_correct() {
         let enc_caps = PnmEncoderConfig::capabilities();
@@ -923,6 +1033,7 @@ mod tests {
         assert!(!dec_caps.icc());
     }
 
+    #[cfg(feature = "pnm")]
     #[test]
     fn with_limits_propagates() {
         let limits = ResourceLimits::none()
@@ -943,6 +1054,7 @@ mod tests {
         assert!(result.is_err());
     }
 
+    #[cfg(feature = "pnm")]
     #[test]
     fn decode_rgb_pixel_data() {
         let pixels = vec![
@@ -970,6 +1082,7 @@ mod tests {
         assert_eq!(row0[2], 0); // B
     }
 
+    #[cfg(feature = "pnm")]
     #[test]
     fn encode_decode_rgb_f32_roundtrip() {
         let pixels = vec![
@@ -1004,6 +1117,7 @@ mod tests {
         assert_eq!(decoded.height(), 2);
     }
 
+    #[cfg(feature = "pnm")]
     #[test]
     fn encode_decode_gray_f32_roundtrip() {
         let pixels = vec![
@@ -1020,18 +1134,21 @@ mod tests {
         assert_eq!(decoded.height(), 2);
     }
 
+    #[cfg(feature = "pnm")]
     #[test]
     fn encoding_clone_send_sync() {
         fn assert_traits<T: Clone + Send + Sync>() {}
         assert_traits::<PnmEncoderConfig>();
     }
 
+    #[cfg(feature = "pnm")]
     #[test]
     fn decoding_clone_send_sync() {
         fn assert_traits<T: Clone + Send + Sync>() {}
         assert_traits::<PnmDecoderConfig>();
     }
 
+    #[cfg(feature = "pnm")]
     #[test]
     fn output_info_matches_decode() {
         let pixels = vec![rgb::Rgb::<u8> { r: 1, g: 2, b: 3 }; 6];
@@ -1048,6 +1165,7 @@ mod tests {
         assert_eq!(decoded.height(), info.height);
     }
 
+    #[cfg(feature = "pnm")]
     #[test]
     fn four_layer_encode_flow() {
         let pixels = vec![
@@ -1069,6 +1187,7 @@ mod tests {
         assert!(!output.data().is_empty());
     }
 
+    #[cfg(feature = "pnm")]
     #[test]
     fn four_layer_decode_flow() {
         let pixels = vec![
@@ -1097,6 +1216,7 @@ mod tests {
     /// `Infallible` (the `vec!` path) must each produce pixels byte-identical to
     /// the default (`CodecDefault`) decode — the allocation preference changes
     /// *how* the buffer is obtained, never *what* it contains.
+    #[cfg(feature = "pnm")]
     #[test]
     fn fallible_alloc_decode_matches_default_pnm() {
         use zencodec::ResourceLimits;
@@ -1158,6 +1278,7 @@ mod tests {
         assert_all_modes_agree(ascii_pgm);
     }
 
+    #[cfg(feature = "pnm")]
     #[cfg(feature = "qoi")]
     #[test]
     fn fallible_alloc_decode_matches_default_qoi() {
@@ -1214,6 +1335,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "farbfeld")]
     #[test]
     fn farbfeld_decode_has_alpha() {
         // Farbfeld is always RGBA16 — decoded output must report has_alpha: true.
@@ -1266,6 +1388,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "farbfeld")]
     #[test]
     fn farbfeld_probe_has_alpha() {
         // Farbfeld probe should also report has_alpha: true.
@@ -1593,6 +1716,7 @@ mod tests {
         assert_eq!(result.buf(), &all_pixels);
     }
 
+    #[cfg(feature = "pnm")]
     #[test]
     fn pnm_decode_descriptors_include_deep_integer_layouts() {
         let descs = PnmDecoderConfig::supported_pixel_formats();
@@ -1998,6 +2122,7 @@ mod tests {
     #[test]
     fn bmp_decode_preserves_resolution_and_srgb_descriptor() {
         use zencodec::decode::{Decode, DecodeJob, DecoderConfig};
+        #[cfg(feature = "qoi")]
         use zencodec::encode::EncoderConfig;
 
         let make_bmp = |x_ppm: u32, y_ppm: u32, rgb_bytes: [u8; 6]| -> Vec<u8> {

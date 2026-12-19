@@ -1,3 +1,4 @@
+#![cfg(feature = "pnm")]
 use enough::Unstoppable;
 use zenbitmaps::{PnmVariant, decode, encode_pnm_variant};
 use zenpixels::{PixelFormat, PixelView};

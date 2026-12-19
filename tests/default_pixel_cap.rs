@@ -145,6 +145,7 @@ fn explicit_lower_cap_overrides_default() {
 /// A tiny (~25-byte) header declaring 20000×20000 = 400 MP — over the 120 MP
 /// default — with no pixel data. Each decode must reject it on the pixel cap
 /// (or EOF) *before* trying to allocate ~hundreds of MB.
+#[cfg(feature = "pnm")]
 #[test]
 fn pnm_binary_over_cap_header_rejected_without_huge_alloc() {
     // Binary P6 (PPM): 20000×20000, maxval 255 → Rgb8. ~1.1 GB if allocated.
@@ -160,6 +161,7 @@ fn pnm_binary_over_cap_header_rejected_without_huge_alloc() {
     );
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn pnm_ascii_over_cap_header_rejected_without_huge_alloc() {
     // ASCII P3 (PPM), 16-bit (maxval 65535): pre-fix this path sized capacity
@@ -172,6 +174,7 @@ fn pnm_ascii_over_cap_header_rejected_without_huge_alloc() {
     );
 }
 
+#[cfg(feature = "farbfeld")]
 #[test]
 fn farbfeld_over_cap_header_rejected_without_huge_alloc() {
     // farbfeld: 8-byte magic + u32 BE width/height, then RGBA16 pixels.
@@ -189,6 +192,7 @@ fn farbfeld_over_cap_header_rejected_without_huge_alloc() {
 
 /// A binary PNM that is *under* the pixel cap but whose declared pixel data is
 /// absent must fail on EOF (input-proportional guard), NOT allocate-then-fault.
+#[cfg(feature = "pnm")]
 #[test]
 fn pnm_binary_truncated_under_cap_fails_on_eof_not_alloc() {
     // 5000×5000 = 25 MP (< 120 MP), Rgb8 → ~75 MB declared, but zero pixel data.

@@ -20,10 +20,7 @@
 
 /// Swap R↔B for 3-byte pixels (RGB↔BGR), in place.
 ///
-/// Only BMP, TGA and QOI swizzle in place; PNM/farbfeld (the always-compiled
-/// formats) use the copy converters below. Without this gate the function is
-/// dead code at the default feature set (`default = []`), which `cargo clippy
-/// --all-targets -- -D warnings` rejects.
+/// Used by BMP, TGA and QOI.
 #[cfg(any(feature = "bmp", feature = "tga", feature = "qoi"))]
 #[inline]
 pub(crate) fn swap_rb_3(buf: &mut [u8]) {
@@ -56,6 +53,7 @@ pub(crate) fn swap_rb_4(buf: &mut [u8]) {
 }
 
 /// Copy 3-byte pixels swapping R↔B (BGR→RGB or RGB→BGR).
+#[cfg(any(test, feature = "pnm", feature = "bmp", feature = "tga"))]
 #[inline]
 pub(crate) fn bgr_to_rgb_into(src: &[u8], dst: &mut [u8]) {
     #[cfg(feature = "simd")]
@@ -99,6 +97,7 @@ pub(crate) fn swap_rb_4_into(src: &[u8], dst: &mut [u8]) {
     all(feature = "simd", target_endian = "little"),
     archmage::attune(dispatch)
 )]
+#[cfg(feature = "pnm")]
 pub(crate) fn copy_be16(src: &[u8], dst: &mut [u8]) {
     #[cfg(target_endian = "big")]
     dst.copy_from_slice(src);
@@ -114,6 +113,7 @@ pub(crate) fn copy_be16(src: &[u8], dst: &mut [u8]) {
 }
 
 /// RGBA (4 bpp) → RGB (3 bpp), dropping alpha.
+#[cfg(any(test, feature = "pnm"))]
 #[inline]
 pub(crate) fn rgba_to_rgb_into(src: &[u8], dst: &mut [u8]) {
     #[cfg(feature = "simd")]
@@ -135,6 +135,7 @@ pub(crate) fn rgba_to_rgb_into(src: &[u8], dst: &mut [u8]) {
 }
 
 /// BGRA (4 bpp) → RGB (3 bpp), swapping R↔B and dropping alpha.
+#[cfg(any(test, feature = "pnm"))]
 #[inline]
 pub(crate) fn bgra_to_rgb_into(src: &[u8], dst: &mut [u8]) {
     #[cfg(feature = "simd")]
@@ -159,6 +160,7 @@ pub(crate) fn bgra_to_rgb_into(src: &[u8], dst: &mut [u8]) {
 ///
 /// No garb path: `gray_to_rgb` lives in garb's `experimental_api` module, and
 /// a replicate is a shape LLVM widens on its own anyway.
+#[cfg(any(test, feature = "pnm"))]
 #[inline]
 pub(crate) fn gray_to_rgb_into(src: &[u8], dst: &mut [u8]) {
     for (g, o) in src.iter().zip(dst.as_chunks_mut::<3>().0.iter_mut()) {

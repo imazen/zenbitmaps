@@ -1,3 +1,4 @@
+#![cfg(feature = "pnm")]
 use enough::Unstoppable;
 use zenbitmaps::{PixelLayout, decode, encode_pam};
 #[cfg(feature = "zencodec")]

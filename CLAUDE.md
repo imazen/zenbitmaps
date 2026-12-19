@@ -12,13 +12,13 @@ These are lossless, simple formats used as ground truth for encode/decode pipeli
 
 ## Supported Formats
 
-### PNM family (always available)
+### PNM family (`pnm` feature)
 - **P5** (PGM binary) — grayscale, 8-bit and 16-bit
 - **P6** (PPM binary) — RGB, 8-bit and 16-bit
 - **P7** (PAM) — arbitrary channels, 8-bit and 16-bit
 - **PFM** — floating-point grayscale and RGB
 
-### Farbfeld (always available)
+### Farbfeld (`farbfeld` feature)
 - RGBA 16-bit (native endian output)
 - Encode from Rgba16, Rgba8, Rgb8, Gray8
 

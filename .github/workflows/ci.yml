@@ -41,8 +41,10 @@ jobs:
       - name: Test (default)
         run: cargo test
 
-      - name: Test (zencodec feature)
-        run: cargo test --features zencodec
+      - name: Test PNM and farbfeld independently
+        run: |
+          cargo test --locked --no-default-features --features pnm,zencodec
+          cargo test --locked --no-default-features --features farbfeld,zencodec
       - name: Shared contracts without inventory
         run: cargo test --features all,zencodec --test shared_contracts
 
@@ -128,7 +130,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Check (wasm32-wasip1)
-        run: cargo check --target wasm32-wasip1
+        run: |
+          cargo check --locked --target wasm32-wasip1
+          cargo check --locked --target wasm32-wasip1 --features pnm,farbfeld
 
   clippy:
     name: Clippy
@@ -145,6 +149,11 @@ jobs:
 
       - name: Clippy (zencodec)
         run: cargo clippy --locked --all-targets --features zencodec -- -D warnings
+
+      - name: Clippy (standalone PNM and farbfeld inventory)
+        run: |
+          cargo clippy --locked --all-targets --features pnm,inventory -- -D warnings
+          cargo clippy --locked --all-targets --features farbfeld,inventory -- -D warnings
 
       - name: Clippy (all features)
         run: cargo clippy --locked --all-targets --all-features -- -D warnings

@@ -1,7 +1,7 @@
 //! RGBA8 farbfeld encoding against an independent wire-format expectation:
 //! every 8-bit value in each channel position, row tails, and the 16-row
 //! cancellation cadence of the row writer.
-
+#![cfg(feature = "farbfeld")]
 use enough::{Stop, StopReason, Unstoppable};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use zenbitmaps::{BitmapError, PixelLayout, encode_farbfeld};

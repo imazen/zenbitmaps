@@ -34,7 +34,8 @@ feature-check:
     cargo check --features zencodec
     cargo test --no-default-features
     cargo test --features bmp
-    cargo test --features zencodec
+    cargo test --features pnm,zencodec
+    cargo test --features farbfeld,zencodec
     cargo test --all-features
 
 ci: fmt clippy test feature-check
@@ -140,9 +141,9 @@ coz-worker +args:
 # Regression checks for zero-height farbfeld encoding, including native i686.
 check-farbfeld-zero-height:
     cargo fmt -p zenbitmaps -- --check
-    cargo test --locked --lib farbfeld
-    CARGO_TARGET_I686_UNKNOWN_LINUX_GNU_RUNNER=env cargo test --locked --target i686-unknown-linux-gnu --lib farbfeld
-    CARGO_TARGET_I686_UNKNOWN_LINUX_GNU_RUNNER=env cargo test --locked --release --target i686-unknown-linux-gnu --lib farbfeld
+    cargo test --locked --features farbfeld --lib farbfeld
+    CARGO_TARGET_I686_UNKNOWN_LINUX_GNU_RUNNER=env cargo test --locked --target i686-unknown-linux-gnu --features farbfeld --lib farbfeld
+    CARGO_TARGET_I686_UNKNOWN_LINUX_GNU_RUNNER=env cargo test --locked --release --target i686-unknown-linux-gnu --features farbfeld --lib farbfeld
     cargo clippy --locked --all-targets --all-features -- -D warnings
 
 # Compare immutable source revisions with complete-byte and spec oracles.
@@ -175,13 +176,13 @@ tga-declared-rows-check:
 
 # Independent-reader diagnostic for canonical 16-bit PNM gray values.
 pnm-maxval-probe:
-    cargo run --locked --example pnm_maxval_probe
+    cargo run --locked --features pnm --example pnm_maxval_probe
 
 # Canonical deep PNM, including shared descriptors and independent reader.
 pnm-u16-check:
     cargo test --locked --lib --tests --examples --all-features
     cargo clippy --locked --all-targets --all-features -- -D warnings
-    cargo run --locked --example pnm_maxval_probe
+    cargo run --locked --features pnm --example pnm_maxval_probe
 
 # PNM current-sample evidence and padded native deep-output regressions.
 pnm-depth-check:
@@ -189,4 +190,4 @@ pnm-depth-check:
 
 # Independent numeric readback includes native U16 P5/P6/P7 output.
 pnm-depth-oracle:
-    cargo run --locked --features zencodec --example pnm_maxval_probe
+    cargo run --locked --features pnm,zencodec --example pnm_maxval_probe

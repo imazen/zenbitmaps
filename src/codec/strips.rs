@@ -40,6 +40,15 @@ const STRIP_TARGET_BYTES: usize = 256 * 1024;
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Body {
     /// Fixed-size rows starting at `data_offset`.
+    #[cfg_attr(
+        not(any(
+            feature = "pnm",
+            feature = "farbfeld",
+            feature = "bmp",
+            feature = "tga"
+        )),
+        allow(dead_code)
+    )]
     Rows {
         data_offset: u64,
         row_bytes: usize,
@@ -58,6 +67,10 @@ pub(crate) enum Body {
         worst_row_bytes: usize,
     },
     /// Decoded by the one-shot path from the complete file.
+    #[cfg_attr(
+        not(any(feature = "pnm", feature = "bmp", feature = "tga", feature = "hdr")),
+        allow(dead_code)
+    )]
     Whole,
 }
 

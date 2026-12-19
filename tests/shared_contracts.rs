@@ -1,3 +1,11 @@
+#![cfg(any(
+    feature = "pnm",
+    feature = "farbfeld",
+    feature = "bmp",
+    feature = "qoi",
+    feature = "tga",
+    feature = "hdr"
+))]
 #![cfg(feature = "zencodec")]
 use std::borrow::Cow;
 use zencodec::Metadata;
@@ -69,9 +77,25 @@ where
 fn all_available_formats_accept_strided_fixtures_and_honor_contracts() {
     use zenbitmaps::*;
     // Poison padding is outside the two RGB pixels in each row.
+    #[cfg(any(
+        feature = "pnm",
+        feature = "farbfeld",
+        feature = "bmp",
+        feature = "qoi",
+        feature = "tga"
+    ))]
     let bytes = [1, 2, 3, 4, 5, 6, 255, 255, 255, 7, 8, 9, 10, 11, 12];
+    #[cfg(any(
+        feature = "pnm",
+        feature = "farbfeld",
+        feature = "bmp",
+        feature = "qoi",
+        feature = "tga"
+    ))]
     let pixels = || PixelView::new(&bytes, 2, 2, 9, &formats::RGB8_SRGB).unwrap();
+    #[cfg(feature = "pnm")]
     check(PnmEncoderConfig::new(), PnmDecoderConfig::new(), pixels());
+    #[cfg(feature = "farbfeld")]
     check(
         FarbfeldEncoderConfig::new(),
         FarbfeldDecoderConfig::new(),
@@ -99,6 +123,13 @@ fn all_available_formats_accept_strided_fixtures_and_honor_contracts() {
     }
 }
 
+#[cfg(any(
+    feature = "pnm",
+    feature = "farbfeld",
+    feature = "bmp",
+    feature = "qoi",
+    feature = "tga"
+))]
 fn refuse_format<C: EncoderConfig>(cfg: C, format: zenpixels::PixelFormat, bytes: &[u8])
 where
     <C::Job as EncodeJob>::Enc: Encoder<Error = C::Error> + Send,
@@ -116,18 +147,33 @@ where
     assert!(cfg.encode(view).is_err(), "{format:?}");
 }
 
+#[cfg(any(
+    feature = "pnm",
+    feature = "farbfeld",
+    feature = "bmp",
+    feature = "qoi",
+    feature = "tga"
+))]
 #[test]
 fn adapters_refuse_unrepresentable_packing_color_and_alpha() {
-    use zenpixels::{AlphaMode, BitPacking, ColorSpace, PixelFormat, SampleLayout, Transfer};
+    #[cfg(feature = "farbfeld")]
+    use zenpixels::Transfer;
+    use zenpixels::{AlphaMode, PixelFormat};
+    #[cfg(feature = "pnm")]
+    use zenpixels::{BitPacking, ColorSpace, SampleLayout};
+    #[cfg(feature = "pnm")]
     let packed = SampleLayout::RGB16
         .try_with_packing(BitPacking::U10_LSB)
         .unwrap();
+    #[cfg(feature = "pnm")]
     let format = PixelFormat::new(packed, ColorSpace::SRGB).unwrap();
+    #[cfg(feature = "pnm")]
     refuse_format(
         zenbitmaps::PnmEncoderConfig::new(),
         format,
         bytemuck::cast_slice(&[1023u16, 512, 0]),
     );
+    #[cfg(feature = "pnm")]
     refuse_format(
         zenbitmaps::PnmEncoderConfig::new(),
         PixelFormat::RGBAF32_LINEAR,
@@ -138,7 +184,9 @@ fn adapters_refuse_unrepresentable_packing_color_and_alpha() {
             .with_alpha(AlphaMode::Premultiplied)
             .unwrap()
     };
+    #[cfg(feature = "pnm")]
     refuse_format(zenbitmaps::PnmEncoderConfig::new(), p(), &[64, 0, 0, 128]);
+    #[cfg(feature = "farbfeld")]
     refuse_format(
         zenbitmaps::FarbfeldEncoderConfig::new(),
         p(),
@@ -151,9 +199,11 @@ fn adapters_refuse_unrepresentable_packing_color_and_alpha() {
     #[cfg(feature = "tga")]
     refuse_format(zenbitmaps::TgaEncoderConfig::new(), p(), &[64, 0, 0, 128]);
 
+    #[cfg(feature = "farbfeld")]
     let linear = PixelFormat::RGB8_SRGB
         .with_transfer(Transfer::Linear)
         .unwrap();
+    #[cfg(feature = "farbfeld")]
     refuse_format(
         zenbitmaps::FarbfeldEncoderConfig::new(),
         linear,
@@ -161,6 +211,7 @@ fn adapters_refuse_unrepresentable_packing_color_and_alpha() {
     );
 }
 
+#[cfg(feature = "pnm")]
 #[test]
 fn pnm_bgra_keeps_alpha_and_failed_rows_cannot_finish() {
     use zencodec::encode::EncodeDeclaration;
@@ -183,6 +234,7 @@ fn pnm_bgra_keeps_alpha_and_failed_rows_cannot_finish() {
     assert!(rows.finish().is_err());
 }
 
+#[cfg(feature = "farbfeld")]
 #[test]
 fn unverified_opaque_storage_cannot_create_transparency() {
     use zenpixels::{AlphaMode, PixelFormat};

@@ -14,7 +14,7 @@ zencodec = { version = ">=0.2.0, <0.3.0" }
 
 [dependencies.zenbitmaps]
 path = ".."
-features = ["bmp", "qoi", "tga", "hdr", "inventory"]
+features = ["pnm", "farbfeld", "bmp", "qoi", "tga", "hdr", "inventory"]
 
 [[bin]]
 name = "fuzz_decode"
