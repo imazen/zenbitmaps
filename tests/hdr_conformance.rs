@@ -1070,3 +1070,38 @@ fn legacy_rgbe_matches_pull_push_and_inventory() {
     #[cfg(not(feature = "inventory"))]
     let _ = start;
 }
+
+#[test]
+fn configured_hdr_writer_preserves_samples_in_both_file_orders() {
+    use zenbitmaps::{HdrCompression, HdrWriteOptions, encode_hdr_view};
+    use zenpixels::{PixelFormat, PixelView};
+
+    let samples: Vec<[u8; 4]> = (0..9 * 8)
+        .flat_map(|pixel| [32.0 + pixel as f32 * 0.25, 16.0, 8.0].map(f32::to_ne_bytes))
+        .collect();
+    let format = PixelFormat::RGBF32_LINEAR;
+    let view = PixelView::from_bytes(samples.as_flattened(), 9, 8, &format).unwrap();
+    let default = encode_hdr_view(view.clone(), HdrWriteOptions::new(), Unstoppable).unwrap();
+    let expected = decode_hdr(&default, Unstoppable).unwrap();
+    for column_major in [false, true] {
+        for reverse_x in [false, true] {
+            for reverse_y in [false, true] {
+                for compression in [HdrCompression::Flat, HdrCompression::RunLength] {
+                    let options = HdrWriteOptions::new()
+                        .with_column_major(column_major)
+                        .with_reverse_x(reverse_x)
+                        .with_reverse_y(reverse_y)
+                        .with_compression(compression)
+                        .with_exposure(2.0)
+                        .with_color_correction([0.5; 3])
+                        .with_view("-vtv -vh 60 -vv 40")
+                        .with_pixel_aspect_ratio(1.25);
+                    let file = encode_hdr_view(view.clone(), options, Unstoppable).unwrap();
+                    let decoded = decode_hdr(&file, Unstoppable).unwrap();
+                    assert_eq!(decoded.pixels(), expected.pixels());
+                    assert!(file.windows(15).any(|bytes| bytes == b"PIXASPECT=1.25\n"));
+                }
+            }
+        }
+    }
+}

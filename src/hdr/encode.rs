@@ -50,9 +50,15 @@ pub(crate) fn write_header(
     samples: HdrSamples,
     primaries: Option<&CustomPrimaries>,
 ) {
+    write_color_header(out, samples, primaries);
+    let res_line = alloc::format!("\n-Y {height} +X {width}\n");
+    out.extend_from_slice(res_line.as_bytes());
+}
+
+fn write_color_header(out: &mut Vec<u8>, samples: HdrSamples, primaries: Option<&CustomPrimaries>) {
     out.extend_from_slice(b"#?RADIANCE\n");
     if samples == HdrSamples::XyzF32 {
-        out.extend_from_slice(b"FORMAT=32-bit_rle_xyze\n\n");
+        out.extend_from_slice(b"FORMAT=32-bit_rle_xyze\n");
     } else {
         out.extend_from_slice(b"FORMAT=32-bit_rle_rgbe\n");
         if let Some(primaries) = primaries {
@@ -60,14 +66,12 @@ pub(crate) fn write_header(
             let (gx, gy) = primaries.green().xy();
             let (bx, by) = primaries.blue().xy();
             let (wx, wy) = primaries.white_point().xy();
-            let line = alloc::format!("PRIMARIES={rx} {ry} {gx} {gy} {bx} {by} {wx} {wy}\n\n");
+            let line = alloc::format!("PRIMARIES={rx} {ry} {gx} {gy} {bx} {by} {wx} {wy}\n");
             out.extend_from_slice(line.as_bytes());
         } else {
-            out.extend_from_slice(b"PRIMARIES=0.64 0.33 0.30 0.60 0.15 0.06 0.3127 0.3290\n\n");
+            out.extend_from_slice(b"PRIMARIES=0.64 0.33 0.30 0.60 0.15 0.06 0.3127 0.3290\n");
         }
     }
-    let res_line = alloc::format!("-Y {height} +X {width}\n");
-    out.extend_from_slice(res_line.as_bytes());
 }
 
 pub(crate) fn encode_hdr(
@@ -110,7 +114,6 @@ pub(crate) fn encode_hdr(
     Ok(out)
 }
 
-#[cfg(feature = "zencodec")]
 pub(crate) fn custom_primaries(format: &zenpixels::PixelFormat) -> Option<&CustomPrimaries> {
     match format.color() {
         zenpixels::ColorSpace::RgbCustom { primaries, .. } => Some(primaries),
@@ -121,6 +124,7 @@ pub(crate) fn custom_primaries(format: &zenpixels::PixelFormat) -> Option<&Custo
 #[derive(Default)]
 pub(crate) struct EncodeScratch {
     scanline: Vec<u8>,
+    use_rle: bool,
     rgb8: Option<Box<[u32; 256]>>,
 }
 
@@ -145,7 +149,11 @@ impl EncodeScratch {
         } else {
             None
         };
-        Ok(Self { scanline, rgb8 })
+        Ok(Self {
+            scanline,
+            rgb8,
+            use_rle: (8..=0x7fff).contains(&width),
+        })
     }
 }
 
@@ -186,7 +194,7 @@ fn write_hdr_rows_with_scratch(
     out: &mut Vec<u8>,
     stop: &dyn Stop,
 ) -> crate::Result<()> {
-    let use_rle = (8..=0x7FFF).contains(&w);
+    let use_rle = scratch.use_rle;
     let rgbe_scanline = &mut scratch.scanline;
     let mut previous_encoded = 0..0;
     for row in 0..h {
@@ -410,6 +418,272 @@ fn first_run(mut bytes: &[u8]) -> Option<usize> {
         .windows(3)
         .position(|w| w[0] == w[1] && w[1] == w[2])
         .map(|i| offset + i)
+}
+
+/// Choose the storage for Radiance scanlines.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum HdrCompression {
+    /// Use scanline RLE for widths 8 through 32767, and flat storage otherwise.
+    #[default]
+    Auto,
+    /// Write each RGBE or XYZE quad directly.
+    Flat,
+    /// Require Radiance per-channel scanline RLE.
+    RunLength,
+}
+
+/// Explicit Radiance file order and common header records.
+#[derive(Clone, Copy, Debug)]
+pub struct HdrWriteOptions<'a> {
+    compression: HdrCompression,
+    column_major: bool,
+    reverse_x: bool,
+    reverse_y: bool,
+    view: Option<&'a str>,
+    aspect: Option<f32>,
+    exposure: f32,
+    color_correction: [f32; 3],
+}
+
+impl Default for HdrWriteOptions<'_> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<'a> HdrWriteOptions<'a> {
+    /// Standard top-down row order with automatic compression.
+    pub const fn new() -> Self {
+        Self {
+            compression: HdrCompression::Auto,
+            column_major: false,
+            reverse_x: false,
+            reverse_y: false,
+            view: None,
+            aspect: None,
+            exposure: 1.0,
+            color_correction: [1.0; 3],
+        }
+    }
+    /// Select flat or RLE file storage.
+    pub const fn with_compression(mut self, compression: HdrCompression) -> Self {
+        self.compression = compression;
+        self
+    }
+    /// Store columns as scanlines. Source coordinates remain top-left.
+    pub const fn with_column_major(mut self, column_major: bool) -> Self {
+        self.column_major = column_major;
+        self
+    }
+    /// Reverse file order along the horizontal axis.
+    pub const fn with_reverse_x(mut self, reverse: bool) -> Self {
+        self.reverse_x = reverse;
+        self
+    }
+    /// Reverse file order along the vertical axis.
+    pub const fn with_reverse_y(mut self, reverse: bool) -> Self {
+        self.reverse_y = reverse;
+        self
+    }
+    /// Include a single `VIEW` record.
+    pub const fn with_view(mut self, view: &'a str) -> Self {
+        self.view = Some(view);
+        self
+    }
+    /// Include a positive finite `PIXASPECT` ratio.
+    pub const fn with_pixel_aspect_ratio(mut self, ratio: f32) -> Self {
+        self.aspect = Some(ratio);
+        self
+    }
+    /// Apply a positive finite exposure to stored float samples.
+    pub const fn with_exposure(mut self, exposure: f32) -> Self {
+        self.exposure = exposure;
+        self
+    }
+    /// Apply RGB correction factors to stored linear RGB float samples.
+    pub const fn with_color_correction(mut self, factors: [f32; 3]) -> Self {
+        self.color_correction = factors;
+        self
+    }
+}
+
+pub(crate) fn encode_view(
+    pixels: zenpixels::PixelView<'_>,
+    options: HdrWriteOptions<'_>,
+    stop: &dyn Stop,
+) -> crate::Result<Vec<u8>> {
+    use zenpixels::{AlphaMode, ColorSpace, PixelFormat, SampleLayout, SignalRange, Transfer};
+
+    let format = pixels.format();
+    let samples = if format == &PixelLayout::XYZF32_RADIANCE {
+        HdrSamples::XyzF32
+    } else if format == &PixelFormat::RGBF32_LINEAR
+        || (format.layout() == SampleLayout::RGBF32
+            && matches!(
+                format.color(),
+                ColorSpace::RgbCustom {
+                    transfer: Transfer::Linear,
+                    range: SignalRange::Full,
+                    alpha: AlphaMode::None,
+                    diffuse_white: None,
+                    ..
+                }
+            ))
+    {
+        HdrSamples::LinearF32
+    } else if format.layout() == SampleLayout::RGB8 && format.color() == &ColorSpace::LINEAR_SRGB {
+        HdrSamples::LinearU8
+    } else {
+        #[cfg(feature = "zencodec")]
+        if format == &PixelFormat::RGB8_SRGB {
+            return encode_view_samples(pixels, HdrSamples::SrgbU8, options, stop);
+        }
+        return Err(at!(BitmapError::UnsupportedVariant(
+            UnsupportedKind::Feature,
+            "unsupported Radiance color or sample layout".into()
+        )));
+    };
+    encode_view_samples(pixels, samples, options, stop)
+}
+
+fn encode_view_samples(
+    pixels: zenpixels::PixelView<'_>,
+    samples: HdrSamples,
+    options: HdrWriteOptions<'_>,
+    stop: &dyn Stop,
+) -> crate::Result<Vec<u8>> {
+    let (width, height) = (pixels.width(), pixels.height());
+    if width == 0 || height == 0 {
+        return Err(at!(BitmapError::DimensionsTooLarge { width, height }));
+    }
+    let invalid = |message: &'static str| at!(BitmapError::InvalidHeader(message.into()));
+    let corrections = options
+        .color_correction
+        .map(|factor| factor * options.exposure);
+    if corrections
+        .iter()
+        .any(|&factor| !factor.is_finite() || factor <= 0.0)
+        || options.exposure <= 0.0
+        || options.color_correction.iter().any(|&factor| factor <= 0.0)
+        || options
+            .aspect
+            .is_some_and(|value| !value.is_finite() || value <= 0.0)
+        || options
+            .view
+            .is_some_and(|view| view.bytes().any(|byte| matches!(byte, b'\r' | b'\n' | 0)))
+    {
+        return Err(invalid("invalid Radiance header record"));
+    }
+    let adjusted = options.exposure != 1.0 || options.color_correction != [1.0; 3];
+    if (adjusted && samples.bytes_per_pixel() != 12)
+        || (options.color_correction != [1.0; 3] && samples == HdrSamples::XyzF32)
+    {
+        return Err(invalid(
+            "Radiance exposure requires float samples and COLORCORR requires an RGB frame",
+        ));
+    }
+    let (line_len, line_count) = if options.column_major {
+        (height, width)
+    } else {
+        (width, height)
+    };
+    let can_rle = (8..=0x7fff).contains(&line_len);
+    let rle = match options.compression {
+        HdrCompression::Auto => can_rle,
+        HdrCompression::Flat => false,
+        HdrCompression::RunLength if can_rle => true,
+        HdrCompression::RunLength => {
+            return Err(invalid(
+                "Radiance scanline RLE requires lengths 8 through 32767",
+            ));
+        }
+    };
+    stop.check()
+        .map_err(|reason| at!(BitmapError::from(reason)))?;
+    let bpp = samples.bytes_per_pixel();
+    let line_bytes = (line_len as usize)
+        .checked_mul(bpp)
+        .ok_or_else(|| at!(BitmapError::DimensionsTooLarge { width, height }))?;
+    let mut out = Vec::new();
+    write_color_header(&mut out, samples, custom_primaries(pixels.format()));
+    if let Some(view) = options.view {
+        out.extend_from_slice(alloc::format!("VIEW={view}\n").as_bytes());
+    }
+    if let Some(ratio) = options.aspect {
+        out.extend_from_slice(alloc::format!("PIXASPECT={ratio}\n").as_bytes());
+    }
+    if options.exposure != 1.0 {
+        out.extend_from_slice(alloc::format!("EXPOSURE={}\n", options.exposure).as_bytes());
+    }
+    if options.color_correction != [1.0; 3] {
+        let [r, g, b] = options.color_correction;
+        out.extend_from_slice(alloc::format!("COLORCORR={r} {g} {b}\n").as_bytes());
+    }
+    let x = if options.reverse_x { '-' } else { '+' };
+    let y = if options.reverse_y { '+' } else { '-' };
+    let resolution = if options.column_major {
+        alloc::format!("\n{x}X {width} {y}Y {height}\n")
+    } else {
+        alloc::format!("\n{y}Y {height} {x}X {width}\n")
+    };
+    out.extend_from_slice(resolution.as_bytes());
+    let mut scratch = EncodeScratch::new(line_len as usize, line_count as usize, samples)?;
+    scratch.use_rle = rle;
+    let mut line = Vec::new();
+    line.try_reserve_exact(line_bytes).map_err(|_| {
+        at!(BitmapError::OutOfMemory(
+            "Radiance file-order scanline".into()
+        ))
+    })?;
+    let orient = |index, size, reverse| if reverse { size - 1 - index } else { index };
+    for major in 0..line_count {
+        stop.check()
+            .map_err(|reason| at!(BitmapError::from(reason)))?;
+        let row_data = if !adjusted && !options.column_major && !options.reverse_x {
+            &pixels.row(orient(major, height, options.reverse_y))[..line_bytes]
+        } else {
+            line.clear();
+            for minor in 0..line_len {
+                let (x, y) = if options.column_major {
+                    (major, minor)
+                } else {
+                    (minor, major)
+                };
+                let x = orient(x, width, options.reverse_x) as usize;
+                let y = orient(y, height, options.reverse_y);
+                let pixel = &pixels.row(y)[x * bpp..(x + 1) * bpp];
+                if adjusted {
+                    for (&word, factor) in pixel.as_chunks::<4>().0.iter().zip(corrections) {
+                        let value = f32::from_ne_bytes(word) * factor;
+                        if !value.is_finite() {
+                            return Err(invalid("Radiance adjusted sample exceeds f32"));
+                        }
+                        line.extend_from_slice(&value.to_ne_bytes());
+                    }
+                } else {
+                    line.extend_from_slice(pixel);
+                }
+            }
+            &line
+        };
+        let wire_capacity = (line_len as usize)
+            .checked_mul(8)
+            .and_then(|n| n.checked_add(4))
+            .ok_or_else(|| at!(BitmapError::DimensionsTooLarge { width, height }))?;
+        out.try_reserve(wire_capacity)
+            .map_err(|_| at!(BitmapError::OutOfMemory("Radiance output".into())))?;
+        write_hdr_rows_with_scratch(
+            row_data,
+            line_len as usize,
+            1,
+            samples,
+            &mut scratch,
+            &mut out,
+            stop,
+        )?;
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

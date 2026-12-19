@@ -892,6 +892,19 @@ pub fn encode_hdr(
     hdr::encode(pixels, width, height, layout, &stop)
 }
 
+#[cfg(feature = "hdr")]
+pub use hdr::encode::{HdrCompression, HdrWriteOptions};
+
+/// Write an explicitly configured Radiance image from a zenpixels view.
+#[cfg(feature = "hdr")]
+pub fn encode_hdr_view(
+    pixels: zenpixels::PixelView<'_>,
+    options: HdrWriteOptions<'_>,
+    stop: impl Stop,
+) -> Result<alloc::vec::Vec<u8>> {
+    hdr::encode::encode_view(pixels, options, &stop)
+}
+
 // ── QOI encode/decode ────────────────────────────────────────────────
 
 /// Decode QOI data to pixels.

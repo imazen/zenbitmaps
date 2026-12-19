@@ -82,11 +82,11 @@ Present: RGBE and XYZE, flat and both Radiance run-length decoders, every valid 
 and direction, and exposure normalization. The writer emits RGBE or XYZE
 from the matching native sample format.
 
-- [ ] Retain header records on write, including exposure, COLORCORR,
-  pixel aspect and camera view. The decoder reverses chained RGBE
-  color correction and exposure and carries explicit RGB primaries.
-  The zencodec encoder writes custom RGB primaries.
-- [ ] Offer control over flat and scanline-RLE output.
+- [x] Write RGBE exposure, RGB COLORCORR, pixel aspect and camera view. The
+  zenpixels writer carries explicit RGB primaries and writes scalar exposure
+  in XYZE. The decoder reverses chained RGB color correction and exposure.
+- [x] Select flat or scanline-RLE output and either axis order or direction.
+- [ ] Preserve the RGB correction frame when decoding XYZE.
 - [x] Verify legacy repeat digits against Radiance 6.0.4.
 
 Reference: [Radiance file formats](https://floyd.lbl.gov/radiance/refer/filefmts.pdf).
