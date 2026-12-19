@@ -12,7 +12,7 @@
 #   pub modules                                 2
 #   pub types (struct/enum/trait/alias)        69
 #   pub consts/statics                         21
-#   free functions                             68
+#   free functions                             69
 #   inherent methods                           59
 #   struct fields                              17
 #   enum variants                              31
@@ -22,11 +22,11 @@
 #   auto-trait exceptions                      33
 #
 # per-module pub lines:
-#   (root)                          237
+#   (root)                          238
 #   dib                              10
 #   ico                              21
 
-## items (268 lines)
+## items (269 lines)
 
 pub mod dib
 #[non_exhaustive] pub enum dib::Compression
@@ -272,6 +272,7 @@ pub fn encode_bmp_pixels<P: EncodePixel>(&[P], u32, u32, impl enough::Stop) -> R
 pub fn encode_bmp_rgba(&[u8], u32, u32, PixelLayout, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
 pub fn encode_bmp_rgba_img<P: EncodePixel>(imgref::ImgRef<'_, P>, impl enough::Stop) -> Result<alloc::vec::Vec<u8>> where [P]: rgb::legacy::internal::pixel::ComponentBytes<u8>
 pub fn encode_bmp_rgba_pixels<P: EncodePixel>(&[P], u32, u32, impl enough::Stop) -> Result<alloc::vec::Vec<u8>> where [P]: rgb::legacy::internal::pixel::ComponentBytes<u8>
+pub fn encode_bmp_view(zenpixels::pixel::view::PixelView<'_>, BmpRasterOptions, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
 pub fn encode_hdr(&[u8], u32, u32, PixelLayout, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
 pub fn encode_hdr_view(zenpixels::pixel::view::PixelView<'_>, HdrWriteOptions<'_>, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
 pub fn encode_pam_img<P: EncodePixel>(imgref::ImgRef<'_, P>, impl enough::Stop) -> Result<alloc::vec::Vec<u8>> where [P]: rgb::legacy::internal::pixel::ComponentBytes<u8>

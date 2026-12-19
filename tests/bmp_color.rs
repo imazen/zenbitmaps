@@ -594,3 +594,48 @@ fn bmp_bitfield_writer_preserves_words_and_writes_masks() {
     let decoded = zenbitmaps::decode_bmp(&file, Unstoppable).unwrap();
     assert_eq!(decoded.pixels(), &[255, 0, 0, 0, 255, 0, 0, 0, 255]);
 }
+
+#[test]
+fn bmp_typed_view_writes_rgba_orientation_and_density() {
+    use zenbitmaps::{BmpRasterOptions, decode_bmp_raster, encode_bmp_view};
+    use zenpixels::PixelView;
+
+    let rgba = [19, 25, 49, 0, 100, 22, 14, 128, 90, 14, 33, 255, 7, 1, 3, 0];
+    let native = [
+        49, 25, 19, 0, 14, 22, 100, 128, 77, 77, 77, 33, 14, 90, 255, 3, 1, 7, 0, 88, 88, 88,
+    ];
+    let bgra = PixelFormat::BGRA8_SRGB;
+    let view = PixelView::new(&native, 2, 2, 11, &bgra).unwrap();
+    for top_down in [false, true] {
+        let options = BmpRasterOptions::new()
+            .with_top_down(top_down)
+            .with_pels_per_meter(1200, 2400);
+        let file = encode_bmp_view(view.clone(), options, Unstoppable).unwrap();
+        assert_eq!(&file[14..18], &108u32.to_le_bytes());
+        assert_eq!(
+            &file[22..26],
+            &(if top_down { -2i32 } else { 2 }).to_le_bytes()
+        );
+        assert_eq!(&file[38..42], &1200u32.to_le_bytes());
+        assert_eq!(&file[42..46], &2400u32.to_le_bytes());
+        let output = decode_bmp_raster(&file, None, Unstoppable).unwrap();
+        assert_eq!(output.format(), &PixelFormat::RGBA8_SRGB);
+        assert_eq!(output.as_view().as_contiguous_bytes().unwrap(), rgba);
+    }
+}
+
+#[test]
+fn bmp_typed_view_retains_icc_through_top_down_rgb() {
+    use zenbitmaps::{BmpRasterOptions, decode_bmp_raster, encode_bmp_view};
+
+    let original = decode_bmp_raster(BMP, None, Unstoppable).unwrap();
+    let bytes = encode_bmp_view(
+        original.as_view(),
+        BmpRasterOptions::new().with_top_down(true),
+        Unstoppable,
+    )
+    .unwrap();
+    let decoded = decode_bmp_raster(&bytes, None, Unstoppable).unwrap();
+    assert_profile(decoded.format());
+    assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap(), RGB);
+}

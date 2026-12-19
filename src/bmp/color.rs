@@ -238,7 +238,6 @@ pub(crate) struct EmbeddedProfile<'a> {
     pub(crate) intent: u32,
 }
 
-#[cfg(any(feature = "zencodec", feature = "ico"))]
 impl<'a> EmbeddedProfile<'a> {
     pub(crate) fn new(profile: &'a [u8], intent: RenderingIntent) -> Option<Self> {
         if !(132..=MAX_ICC_BYTES).contains(&profile.len())
