@@ -488,6 +488,7 @@ impl zencodec::encode::RowEncoder for TgaRowEncoder {
 #[derive(Clone, Debug)]
 pub struct TgaDecoderConfig {
     limits: Option<Limits>,
+    extension_color: bool,
 }
 
 impl Default for TgaDecoderConfig {
@@ -499,7 +500,27 @@ impl Default for TgaDecoderConfig {
 impl TgaDecoderConfig {
     /// Create a new TGA decoder config with default settings.
     pub fn new() -> Self {
-        Self { limits: None }
+        Self {
+            limits: None,
+            extension_color: false,
+        }
+    }
+
+    /// Honor the TGA 2.0 extension gamma and alpha association.
+    ///
+    /// Incremental decoding waits for EOF because the extension is located
+    /// through the footer. Whole-buffer and pull decoders inspect it directly.
+    pub fn with_extension_color(mut self, enabled: bool) -> Self {
+        self.extension_color = enabled;
+        self
+    }
+
+    fn extension<'a>(&self, data: &'a [u8]) -> crate::Result<Option<crate::TgaExtension<'a>>> {
+        if self.extension_color {
+            crate::tga::extension::inspect(data)
+        } else {
+            Ok(None)
+        }
     }
 }
 
@@ -560,6 +581,16 @@ fn tga_image_info(header: &crate::tga::decode::TgaHeader) -> ImageInfo {
         .with_source_encoding_details(BitmapSourceEncoding)
 }
 
+fn with_extension_info(mut info: ImageInfo, format: &PixelFormat) -> ImageInfo {
+    info.has_alpha = matches!(
+        format.alpha(),
+        zenpixels::AlphaMode::Straight | zenpixels::AlphaMode::Premultiplied
+    );
+    // The footer describes gamma but does not identify RGB chromaticities.
+    info.source_color.cicp = None;
+    info
+}
+
 impl TgaDecodeJob {
     fn into_strip_decoder(
         self,
@@ -605,12 +636,34 @@ impl<'a> zencodec::decode::DecodeJob<'a> for TgaDecodeJob {
 
     fn probe(&self, data: &[u8]) -> Result<ImageInfo, Self::Error> {
         let header = crate::tga::decode::parse_header(data).map_err(zencodec::CodecError::of)?;
-        Ok(tga_image_info(&header))
+        let info = tga_image_info(&header);
+        if let Some(extension) = self
+            .config
+            .extension(data)
+            .map_err(zencodec::CodecError::of)?
+        {
+            let format = extension
+                .format(header.output_layout().0)
+                .map_err(zencodec::CodecError::of)?;
+            return Ok(with_extension_info(info, &format));
+        }
+        Ok(info)
     }
 
     fn output_info(&self, data: &[u8]) -> Result<OutputInfo, Self::Error> {
         let header = crate::tga::decode::parse_header(data).map_err(zencodec::CodecError::of)?;
         let (layout, _) = header.output_layout();
+        if let Some(extension) = self
+            .config
+            .extension(data)
+            .map_err(zencodec::CodecError::of)?
+        {
+            let format = extension.format(layout).map_err(zencodec::CodecError::of)?;
+            let info = with_extension_info(tga_image_info(&header), &format);
+            return Ok(
+                OutputInfo::full_decode(info.width, info.height, format).with_alpha(info.has_alpha)
+            );
+        }
         let has_alpha = layout.default_format().layout().order().has_alpha_slot();
         let desc = layout_to_pixel_format(layout);
         Ok(
@@ -634,7 +687,7 @@ impl<'a> zencodec::decode::DecodeJob<'a> for TgaDecodeJob {
             self.max_input_bytes,
             limits,
             output,
-            crate::inventory::tga::walk,
+            |data, control| crate::inventory::tga::walk(data, control, self.config.extension_color),
         )
     }
 
@@ -690,7 +743,7 @@ impl<'a> zencodec::decode::DecodeJob<'a> for TgaDecodeJob {
             .into());
         }
 
-        let limits = self.limits.or(self.config.limits);
+        let limits = self.limits.or_else(|| self.config.limits.clone());
         let header = crate::tga::decode::parse_header(&data).map_err(zencodec::CodecError::of)?;
         let width = header.width as u32;
         let height = header.height as u32;
@@ -715,8 +768,28 @@ impl<'a> zencodec::decode::DecodeJob<'a> for TgaDecodeJob {
         }
 
         let src_bpp = header.src_bpp();
-        let descriptor = layout_to_pixel_format(layout);
-        let info = tga_image_info(&header);
+        let extension = self
+            .config
+            .extension(&data)
+            .map_err(zencodec::CodecError::of)?;
+        let mut info = tga_image_info(&header);
+        let (descriptor, raster_end) = if let Some(extension) = extension {
+            let format = extension.format(layout).map_err(zencodec::CodecError::of)?;
+            info = with_extension_info(info, &format);
+            (format, extension.offset())
+        } else {
+            (layout_to_pixel_format(layout), data.len())
+        };
+        let data = match data {
+            Cow::Borrowed(bytes) => Cow::Borrowed(&bytes[..raster_end]),
+            Cow::Owned(mut bytes) => {
+                bytes.truncate(raster_end);
+                Cow::Owned(bytes)
+            }
+        };
+        if data.len() < pixel_data_offset {
+            return Err(BitmapError::UnexpectedEof.into());
+        }
         let conversion = super::decode_selection::DecodeRowConversion::new(
             &descriptor,
             preferred,
@@ -869,7 +942,13 @@ impl super::strips::StripFormat for TgaStrips {
         let src_bpp = header.src_bpp();
         let info = tga_image_info(&header);
 
-        let body = if !header.is_rle() {
+        let use_footer = self
+            .job
+            .as_ref()
+            .is_some_and(|job| job.config.extension_color);
+        let body = if use_footer {
+            Body::Whole
+        } else if !header.is_rle() {
             let row_bytes = (width as usize)
                 .checked_mul(src_bpp)
                 .ok_or_else(|| whereat::at!(BitmapError::DimensionsTooLarge { width, height }))?;
@@ -1001,12 +1080,32 @@ impl zencodec::decode::Decode for TgaDecoder<'_> {
     fn decode(self) -> Result<DecodeOutput, Self::Error> {
         let limits = self.effective_limits();
         let stop: &dyn Stop = &self.pulse;
-        let decoded = crate::tga::decode_with_alloc_pref(&self.data, limits, self.alloc_pref, stop)
-            .map_err(zencodec::CodecError::of)?;
         let header =
             crate::tga::decode::parse_header(&self.data).map_err(zencodec::CodecError::of)?;
-        let output = decode_output_from_internal(decoded, tga_image_info(&header))
+        let mut info = tga_image_info(&header);
+        let decoded = if let Some(extension) = self
+            .config
+            .extension(&self.data)
+            .map_err(zencodec::CodecError::of)?
+        {
+            let decoded = crate::tga::decode_with_alloc_pref(
+                &self.data[..extension.offset()],
+                limits,
+                self.alloc_pref,
+                stop,
+            )
             .map_err(zencodec::CodecError::of)?;
+            let format = extension
+                .format(decoded.layout)
+                .map_err(zencodec::CodecError::of)?;
+            info = with_extension_info(info, &format);
+            decoded.with_pixel_format(format)
+        } else {
+            crate::tga::decode_with_alloc_pref(&self.data, limits, self.alloc_pref, stop)
+                .map_err(zencodec::CodecError::of)?
+        };
+        let output =
+            decode_output_from_internal(decoded, info).map_err(zencodec::CodecError::of)?;
         super::negotiate_bitmap_output(output, &self.preferred, limits, stop)
     }
 }

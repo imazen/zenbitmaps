@@ -643,7 +643,31 @@ pub fn decode_tga_with_limits<'a>(
 }
 
 #[cfg(feature = "tga")]
-pub use tga::TgaCompression;
+pub use tga::{TgaCompression, TgaExtension};
+
+/// Inspect the TGA 2.0 extension without decoding pixels.
+#[cfg(feature = "tga")]
+pub fn inspect_tga_extension(data: &[u8]) -> Result<Option<TgaExtension<'_>>> {
+    tga::extension::inspect(data)
+}
+
+/// Decode TGA to a zenpixels raster, honoring extension gamma and alpha association.
+#[cfg(feature = "tga")]
+pub fn decode_tga_raster(
+    data: &[u8],
+    limits: Option<&Limits>,
+    stop: impl Stop,
+) -> Result<zenpixels::PixelBuf> {
+    tga::decode_with_extension(data, limits, alloc_util::AllocPref::CodecDefault, &stop)?
+        .into_pixel_buf()
+        .map_err(|error| {
+            let message = alloc::format!("{error}");
+            at!(match error.error() {
+                zenpixels::BufferError::AllocationFailed => BitmapError::OutOfMemory(message),
+                _ => BitmapError::InvalidData(message),
+            })
+        })
+}
 
 /// Encode a zenpixels view as uncompressed or run-length encoded TGA.
 ///
