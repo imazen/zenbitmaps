@@ -309,3 +309,84 @@ fn ico_classic_entries_keep_mask_samples_and_profile() {
         p3.as_view().as_contiguous_bytes().unwrap()
     );
 }
+
+#[cfg(feature = "ico")]
+#[test]
+fn ico_indexed_and_wide_bitfield_entries_keep_masks_and_samples() {
+    use zenbitmaps::{
+        BmpIndexEncoding, Unstoppable,
+        ico::{Ico, IcoEntry, encode_entries},
+    };
+    use zenpixels::{
+        BitPacking, ChannelOrder, ColorSpace, PixelFormat, PixelView, SampleLayout, SampleType,
+    };
+
+    let gray = PixelFormat::GRAY8_SRGB;
+    let rgb = PixelFormat::RGB8_SRGB;
+    let indices = [1, 0, 0, 0, 1, 1];
+    let opacity = [255, 0, 255, 0, 255, 0];
+    let colors = [12, 14, 27, 90, 113, 240];
+    let mask = PixelView::from_bytes(&opacity, 3, 2, &gray).unwrap();
+    let palette = PixelView::from_bytes(&colors, 2, 1, &rgb).unwrap();
+    let index_view = PixelView::from_bytes(&indices, 3, 2, &gray).unwrap();
+    let expected: Vec<_> = indices
+        .into_iter()
+        .zip(opacity)
+        .flat_map(|(i, a)| {
+            let start = 3 * i as usize;
+            [colors[start], colors[start + 1], colors[start + 2], a]
+        })
+        .collect();
+    for encoding in [
+        BmpIndexEncoding::Indexed1,
+        BmpIndexEncoding::Indexed2,
+        BmpIndexEncoding::Indexed4,
+        BmpIndexEncoding::Indexed8,
+    ] {
+        let entry = IcoEntry::Indexed {
+            indices: index_view.clone(),
+            palette: palette.clone(),
+            encoding,
+            opacity: Some(mask.clone()),
+        };
+        let file = encode_entries(&[entry], Default::default()).unwrap();
+        let ico = Ico::parse(&file).unwrap();
+        let raster = ico.decode(0, None, Unstoppable).unwrap();
+        assert_eq!(raster.as_view().as_contiguous_bytes().unwrap(), expected);
+    }
+
+    let wide_layout = SampleLayout::new(SampleType::U32, ChannelOrder::Rgba)
+        .try_with_packing(BitPacking::Bitfields {
+            bits: [10, 10, 10, 2],
+            shifts: [20, 10, 0, 30],
+        })
+        .unwrap();
+    let wide = PixelFormat::new(wide_layout, ColorSpace::SRGB_ALPHA).unwrap();
+    let values = [1023, 512, 341, 682, 1, 1000];
+    let packed = [
+        (values[0] << 20) | (values[1] << 10) | values[2],
+        (2 << 30) | (values[3] << 20) | (values[4] << 10) | values[5],
+    ]
+    .map(u32::to_ne_bytes);
+    let view = PixelView::from_bytes(packed.as_flattened(), 2, 1, &wide).unwrap();
+    let entry = IcoEntry::Bitfields {
+        pixels: view,
+        opacity: None,
+    };
+    let ico = encode_entries(&[entry], Default::default()).unwrap();
+    assert_eq!(ico[22 + 108 + 8], 0x80);
+    let raster = Ico::parse(&ico)
+        .unwrap()
+        .decode(0, None, Unstoppable)
+        .unwrap();
+    assert_eq!(raster.format().layout(), SampleLayout::RGBA16);
+    let words = raster
+        .as_view()
+        .as_contiguous_bytes()
+        .unwrap()
+        .as_chunks::<2>()
+        .0;
+    let want = [65535u16, 32800, 21845, 0, 43690, 64, 64062, 43690];
+    let got: Vec<_> = words.iter().copied().map(u16::from_ne_bytes).collect();
+    assert_eq!(got, want);
+}

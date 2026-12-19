@@ -35,8 +35,9 @@ decode to typed zenpixels with payload ICC profiles and can be wrapped as
 separate GDI DIB headers or BMP files.
 
 - [x] Write classic ICO bitmap entries with AND masks and embedded ICC.
-- [ ] Extend fixtures for indexed and
-  wide-bitfield ICO entries and BMP V5 outer color on compressed DIBs.
+- [x] Write indexed, 24-bit RGB and wide-bitfield ICO entries with AND masks
+  and check the encoded sample representation against reference readers.
+- [ ] Cover BMP V5 outer color on compressed DIBs.
 
 ## Netpbm and PFM
 
