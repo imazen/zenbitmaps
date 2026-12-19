@@ -80,6 +80,7 @@ static PNM_DECODE_FORMATS: &[PixelFormat] = &[
 #[derive(Clone, Debug)]
 pub struct PnmEncoderConfig {
     variant: Option<PnmVariant>,
+    pfm_options: crate::PfmOptions,
     limits: ResourceLimits,
     decode_complexity: Option<zencodec::encode::DecodeComplexity>,
 }
@@ -95,6 +96,7 @@ impl PnmEncoderConfig {
     pub fn new() -> Self {
         Self {
             variant: None,
+            pfm_options: crate::PfmOptions::new(),
             limits: ResourceLimits::none(),
             decode_complexity: None,
         }
@@ -105,6 +107,12 @@ impl PnmEncoderConfig {
     /// PBM requires bilevel grayscale. PGM requires grayscale. PPM requires RGB.
     pub fn with_variant(mut self, variant: PnmVariant) -> Self {
         self.variant = Some(variant);
+        self
+    }
+
+    /// Set the byte order and sample scale for PFM output.
+    pub fn with_pfm_options(mut self, options: crate::PfmOptions) -> Self {
+        self.pfm_options = options;
         self
     }
 
@@ -387,9 +395,13 @@ impl PnmEncoder {
             }
             _ => return Err(Self::reject(zencodec::UnsupportedOperation::PixelFormat)),
         };
-        let bytes = super::contiguous_bytes(&pixels)?;
-        let encoded =
-            pnm::encode(&bytes, w, h, layout, format, stop).map_err(zencodec::CodecError::of)?;
+        let encoded = if format == pnm::PnmFormat::Pfm {
+            pnm::pfm::encode_view(pixels, self.config.pfm_options, stop)
+        } else {
+            let bytes = super::contiguous_bytes(&pixels)?;
+            pnm::encode(&bytes, w, h, layout, format, stop)
+        }
+        .map_err(zencodec::CodecError::of)?;
         Ok(EncodeOutput::new(encoded, ImageFormat::Pnm))
     }
 }
@@ -578,6 +590,7 @@ impl zencodec::encode::RowEncoder for PnmRowEncoder {
 #[derive(Clone, Debug)]
 pub struct PnmDecoderConfig {
     limits: Option<Limits>,
+    pfm_convention: crate::PfmScaleConvention,
 }
 
 impl Default for PnmDecoderConfig {
@@ -589,7 +602,16 @@ impl Default for PnmDecoderConfig {
 impl PnmDecoderConfig {
     /// Create a new PNM decoder config with default settings.
     pub fn new() -> Self {
-        Self { limits: None }
+        Self {
+            limits: None,
+            pfm_convention: crate::PfmScaleConvention::default(),
+        }
+    }
+
+    /// Select how PFM scale affects decoded floats.
+    pub fn with_pfm_scale_convention(mut self, convention: crate::PfmScaleConvention) -> Self {
+        self.pfm_convention = convention;
+        self
     }
 }
 
@@ -829,7 +851,7 @@ impl super::strips::StripFormat for PnmStrips {
             b"P1" | b"P2" | b"P3" | b"P4" | b"P5" | b"P6" | b"P7" | b"Pf" | b"PF" => {}
             _ => return Err(whereat::at!(BitmapError::UnrecognizedFormat)),
         }
-        let header = match pnm::decode::parse_header(prefix) {
+        let mut header = match pnm::decode::parse_header(prefix) {
             Ok(h) if h.data_offset <= prefix.len() => h,
             Ok(_) if !at_end => return Ok(None),
             Ok(_) => return Err(whereat::at!(BitmapError::UnexpectedEof)),
@@ -838,6 +860,9 @@ impl super::strips::StripFormat for PnmStrips {
             }
             Err(e) => return Err(e),
         };
+        if let Some(job) = &self.job {
+            header.pfm_convention = job.config.pfm_convention;
+        }
         let limits = self.limits.as_ref();
         limits::check_dimensions(header.width, header.height, limits)?;
         let (w, h, depth) = (
@@ -952,6 +977,7 @@ impl super::strips::StripFormat for PnmStrips {
                     pnm::decode::decode_pfm_row_into(
                         src_row,
                         header.pfm_scale,
+                        header.pfm_convention,
                         &mut dst.row_mut(r as u32)[..src_row_bytes],
                     );
                 }
@@ -1014,7 +1040,8 @@ impl zencodec::decode::Decode for PnmDecoder<'_> {
     fn decode(self) -> Result<DecodeOutput, Self::Error> {
         let limits = self.effective_limits();
         let stop: &dyn Stop = &self.pulse;
-        let header = pnm::decode::parse_header(&self.data).map_err(zencodec::CodecError::of)?;
+        let mut header = pnm::decode::parse_header(&self.data).map_err(zencodec::CodecError::of)?;
+        header.pfm_convention = self.config.pfm_convention;
         let decoded = pnm::decode_with_header(&self.data, &header, limits, self.alloc_pref, stop)
             .map_err(zencodec::CodecError::of)?;
         let output = decode_output_from_internal(decoded, header_to_image_info(&header))

@@ -161,3 +161,80 @@ fn explicit_pnm_variants_enforce_job_limits() {
     assert!(stream.push_rows(pixels).is_err());
     assert!(stream.pending_output().is_empty());
 }
+
+#[test]
+fn pfm_writer_preserves_values_with_both_orders_and_scale_conventions() {
+    use zenbitmaps::{
+        PfmByteOrder, PfmOptions, PfmScaleConvention, decode_pfm_raster, encode_pfm_view,
+    };
+    use zenpixels::{PixelFormat, PixelView};
+
+    let bits = [0.125f32, 0.375, 0.625, 0.875].map(f32::to_ne_bytes);
+    let format = PixelFormat::GRAYF32_LINEAR;
+    let view = PixelView::from_bytes(bits.as_flattened(), 2, 2, &format).unwrap();
+    for (order, convention, header, first) in [
+        (
+            PfmByteOrder::LittleEndian,
+            PfmScaleConvention::Multiply,
+            &b"Pf\n2 2\n-2.0\n"[..],
+            0.3125f32.to_le_bytes(),
+        ),
+        (
+            PfmByteOrder::BigEndian,
+            PfmScaleConvention::Netpbm,
+            &b"Pf\n2 2\n2.0\n"[..],
+            1.25f32.to_be_bytes(),
+        ),
+    ] {
+        let options = PfmOptions::new()
+            .with_byte_order(order)
+            .with_scale_convention(convention)
+            .try_with_scale(2.0)
+            .unwrap();
+        let encoded = encode_pfm_view(view.clone(), options, enough::Unstoppable).unwrap();
+        let payload = encoded.strip_prefix(header).unwrap();
+        assert_eq!(payload[..4], first);
+        let decoded = decode_pfm_raster(&encoded, convention, None, enough::Unstoppable).unwrap();
+        assert_eq!(
+            decoded.as_view().as_contiguous_bytes().unwrap(),
+            bits.as_flattened()
+        );
+    }
+}
+
+#[cfg(feature = "zencodec")]
+#[test]
+fn pfm_with_scale_matches_one_shot_and_buffered_rows() {
+    use zenbitmaps::{
+        PfmByteOrder, PfmOptions, PfmScaleConvention, PnmDecoderConfig, PnmEncoderConfig,
+    };
+    use zencodec::decode::{DecodeJob, DecoderConfig};
+    use zencodec::encode::{EncodeDeclaration, EncodeJob, Encoder, EncoderConfig, RowEncoder};
+    use zencodec_io::{CollectSink, drive_from_slice};
+    use zenpixels::{PixelFormat, PixelView};
+
+    let data = [0.125f32, 0.375, 0.625, 0.875].map(f32::to_ne_bytes);
+    let format = PixelFormat::GRAYF32_LINEAR;
+    let view = PixelView::from_bytes(data.as_flattened(), 2, 2, &format).unwrap();
+    let options = PfmOptions::new()
+        .with_byte_order(PfmByteOrder::BigEndian)
+        .with_scale_convention(PfmScaleConvention::Netpbm)
+        .try_with_scale(2.0)
+        .unwrap();
+    let job = || PnmEncoderConfig::new().with_pfm_options(options).job();
+    let direct = job().encoder().unwrap().encode(view.clone()).unwrap();
+    let mut rows = job()
+        .row_encoder(&EncodeDeclaration::new(2, 2, format.clone()))
+        .unwrap();
+    rows.push_rows(view).unwrap();
+    assert_eq!(rows.finish().unwrap().data(), direct.data());
+    let mut incremental = PnmDecoderConfig::new()
+        .with_pfm_scale_convention(PfmScaleConvention::Netpbm)
+        .job()
+        .dyn_incremental_decoder(&[])
+        .unwrap();
+    let mut sink = CollectSink::new();
+    let (info, _) = drive_from_slice(&mut *incremental, direct.data(), &mut sink, None, 5).unwrap();
+    assert_eq!(info.native_format, format);
+    assert_eq!(sink.bytes(), data.as_flattened());
+}

@@ -92,6 +92,7 @@ fn parse_p5_p6_header(data: &[u8], format: PnmFormat) -> crate::Result<PnmHeader
         depth,
         layout,
         pfm_scale: 0.0,
+        pfm_convention: super::pfm::PfmScaleConvention::default(),
         data_offset,
     })
 }
@@ -126,6 +127,7 @@ fn parse_pbm_header(data: &[u8]) -> crate::Result<PnmHeader> {
         depth: 1,
         layout: PixelLayout::Gray8,
         pfm_scale: 0.0,
+        pfm_convention: super::pfm::PfmScaleConvention::default(),
         data_offset,
     })
 }
@@ -280,6 +282,7 @@ fn parse_p7_header(data: &[u8]) -> crate::Result<PnmHeader> {
         depth,
         layout,
         pfm_scale: 0.0,
+        pfm_convention: super::pfm::PfmScaleConvention::default(),
         data_offset: info.raster_offset(),
     })
 }
@@ -342,6 +345,7 @@ fn parse_pfm_header(data: &[u8]) -> crate::Result<PnmHeader> {
         depth,
         layout,
         pfm_scale: scale,
+        pfm_convention: super::pfm::PfmScaleConvention::default(),
         data_offset,
     })
 }
@@ -413,7 +417,7 @@ pub(crate) fn decode_pfm(
             stop.check()
                 .map_err(|r| whereat::at!(BitmapError::from(r)))?;
         }
-        decode_pfm_row_into(src, header.pfm_scale, dst);
+        decode_pfm_row_into(src, header.pfm_scale, header.pfm_convention, dst);
     }
 
     Ok(out)
@@ -693,17 +697,37 @@ pub(crate) fn decode_integer_row_into(src_row: &[u8], maxval: u32, dst: &mut [u8
 }
 
 /// Decode a packed PFM row into native-endian F32 samples.
-pub(crate) fn decode_pfm_row_into(src_row: &[u8], pfm_scale: f32, dst: &mut [u8]) {
+pub(crate) fn decode_pfm_row_into(
+    src_row: &[u8],
+    pfm_scale: f32,
+    convention: super::pfm::PfmScaleConvention,
+    dst: &mut [u8],
+) {
     let scale = pfm_scale.abs();
+    let native = pfm_scale.is_sign_negative() == cfg!(target_endian = "little");
+    if scale == 1.0 && native {
+        dst.copy_from_slice(src_row);
+        return;
+    }
     let src = src_row.as_chunks::<4>().0;
     let dst = dst.as_chunks_mut::<4>().0;
-    if pfm_scale.is_sign_negative() == cfg!(target_endian = "little") {
+    if scale == 1.0 {
         for (src, dst) in src.iter().zip(dst) {
-            *dst = (f32::from_ne_bytes(*src) * scale).to_ne_bytes();
+            *dst = u32::from_ne_bytes(*src).swap_bytes().to_ne_bytes();
+        }
+        return;
+    }
+    let apply = |sample: f32| match convention {
+        super::pfm::PfmScaleConvention::Multiply => sample * scale,
+        super::pfm::PfmScaleConvention::Netpbm => sample / scale,
+    };
+    if native {
+        for (src, dst) in src.iter().zip(dst) {
+            *dst = apply(f32::from_ne_bytes(*src)).to_ne_bytes();
         }
     } else {
         for (src, dst) in src.iter().zip(dst) {
-            *dst = (f32::from_bits(u32::from_ne_bytes(*src).swap_bytes()) * scale).to_ne_bytes();
+            *dst = apply(f32::from_bits(u32::from_ne_bytes(*src).swap_bytes())).to_ne_bytes();
         }
     }
 }
