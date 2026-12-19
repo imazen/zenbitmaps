@@ -2,6 +2,7 @@
 //!
 //! Use top-level [`crate::decode_bmp`], [`crate::encode_bmp`], etc.
 
+pub(crate) mod array;
 pub(crate) mod color;
 pub use color::{BmpCalibration, BmpColorReference};
 pub(crate) mod decode;
