@@ -26,7 +26,7 @@ use crate::bmp::BmpPermissiveness;
 use crate::bmp::color::{BmpColor, CS_EMBEDDED, CS_LINKED};
 use crate::bmp::decode::header_trace;
 
-const KNOWN_HEADER_SIZES: [u32; 8] = [12, 16, 40, 52, 56, 64, 108, 124];
+const KNOWN_HEADER_SIZES: [u32; 7] = [12, 40, 52, 56, 64, 108, 124];
 
 struct Field {
     /// Offset inside the info header.
@@ -138,7 +138,8 @@ pub(crate) fn walk(
 
     // ── info header ──────────────────────────────────────────────────
     let ihsize = u32_le(data, 14).unwrap_or(0);
-    if !KNOWN_HEADER_SIZES.contains(&ihsize) {
+    let short_os2 = crate::bmp::decode::is_short_os2_header(ihsize);
+    if !short_os2 && !KNOWN_HEADER_SIZES.contains(&ihsize) {
         inv.push(
             None,
             Part::new(
@@ -183,7 +184,7 @@ pub(crate) fn walk(
             u64::from(u32_le(data, 22).unwrap_or(0)),
             u16_le(data, 26).unwrap_or(0),
             u16_le(data, 28).unwrap_or(0),
-            if ihsize >= 40 {
+            if ihsize >= 20 {
                 u32_le(data, 30).unwrap_or(0)
             } else {
                 0
@@ -192,15 +193,14 @@ pub(crate) fn walk(
     };
     let _ = planes;
     let height = u64::from((height_raw as u32 as i32).unsigned_abs());
-    let (xppm, yppm, clr_used) = if ihsize > 16 {
-        (
-            u32_le(data, 38).unwrap_or(0),
-            u32_le(data, 42).unwrap_or(0),
-            u32_le(data, 46).unwrap_or(0),
-        )
-    } else {
-        (0, 0, 0)
+    let header_u32 = |at: u64| {
+        if at + 4 <= dib_end {
+            u32_le(data, at).unwrap_or(0)
+        } else {
+            0
+        }
     };
+    let (xppm, yppm, clr_used) = (header_u32(38), header_u32(42), header_u32(46));
     let bitfields = matches!(comp_raw, 3 | 6);
     let masks_used = bitfields && matches!(bpp, 16 | 32);
     let masks_detail = || {
@@ -218,10 +218,8 @@ pub(crate) fn walk(
         "V4/V5 colour declaration; calibrated endpoints and gamma are not applied".to_string();
 
     let mut fields: Vec<Field> = Vec::new();
-    if os2 {
+    if os2 || ihsize == 16 {
         fields.push(field(4, 12, "geometry", Disposition::Structure));
-    } else if ihsize == 16 {
-        fields.push(field(4, 16, "geometry", Disposition::Structure));
     } else {
         fields.push(field(4, 16, "geometry", Disposition::Structure));
         fields.push(Field {
@@ -249,7 +247,7 @@ pub(crate) fn walk(
             }),
             ..field(
                 24,
-                8,
+                u64::from(ihsize.saturating_sub(24).min(8)),
                 "resolution",
                 if has_res {
                     Disposition::Metadata(MetadataKind::Resolution)
@@ -295,10 +293,15 @@ pub(crate) fn walk(
                     ..field(at, n, name, Disposition::Dropped)
                 });
             }
-        } else if ihsize == 64 {
+        } else if ihsize == 64 || (short_os2 && ihsize > 40) {
             fields.push(Field {
                 detail: Some("OS/2 2.x extension fields, not read".into()),
-                ..field(40, 24, "os2-extension", Disposition::Dropped)
+                ..field(
+                    40,
+                    u64::from(ihsize - 40),
+                    "os2-extension",
+                    Disposition::Dropped,
+                )
             });
         }
         if ihsize >= 124 {
@@ -328,7 +331,7 @@ pub(crate) fn walk(
     claimed.claim(14..dib_end);
     for f in fields {
         let (s, e) = (14 + f.at, 14 + f.at + f.len);
-        if e > dib_end {
+        if s == e || e > dib_end {
             continue;
         }
         let mut p = Part::new(
@@ -475,7 +478,7 @@ pub(crate) fn walk(
     } else {
         let known_comp = matches!(comp_raw, 0..=3 | 6);
         let rle = matches!(comp_raw, 1 | 2);
-        let os2_rle24 = ihsize == 64 && comp_raw == 4 && bpp == 24;
+        let os2_rle24 = (ihsize == 64 || short_os2) && comp_raw == 4 && bpp == 24;
         let (end, disposition, detail): (u64, Disposition, Option<String>) = if os2_rle24 {
             let result = crate::bmp::rle24::validate(
                 &data[pixel_start as usize..],

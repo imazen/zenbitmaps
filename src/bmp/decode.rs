@@ -38,6 +38,11 @@ pub enum BmpPermissiveness {
     Permissive,
 }
 
+/// Sizes ending at a complete OS/2 2.x field and distinct from Windows headers.
+pub(crate) const fn is_short_os2_header(size: u32) -> bool {
+    matches!(size, 16 | 20 | 24 | 28 | 32 | 36 | 42 | 44 | 46 | 48 | 60)
+}
+
 // ── Compression enum ────────────────────────────────────────────────
 
 #[derive(Debug, Eq, PartialEq, Copy, Clone)]
@@ -663,12 +668,12 @@ impl<'a> BmpDecoderState<'a> {
                 bpp = self.bytes.get_u16_le_err()?;
                 compression = BmpCompression::Rgb;
             }
-            16 | 40 | 52 | 56 | 64 | 108 | 124 => {
+            size if is_short_os2_header(size) || matches!(size, 40 | 52 | 56 | 64 | 108 | 124) => {
                 width = self.bytes.get_u32_le_err()?;
                 height = self.bytes.get_u32_le_err()?;
                 planes = self.bytes.get_u16_le_err()?;
                 bpp = self.bytes.get_u16_le_err()?;
-                compression = if ihsize >= 40 {
+                compression = if ihsize >= 20 {
                     let code = self.bytes.get_u32_le_err()?;
                     external_alpha = ihsize == 40 && code == 6;
                     if external_alpha && hsize < 70 {
@@ -677,9 +682,10 @@ impl<'a> BmpDecoderState<'a> {
                         )));
                     }
                     // OS/2 uses 3 for Huffman and 4 for RLE24, not Windows bitfields.
-                    let compression = match (ihsize, code, bpp) {
-                        (64, 4, 24) => Some(BmpCompression::Rle24),
-                        (64, 3.., _) => None,
+                    let os2 = ihsize == 64 || is_short_os2_header(ihsize);
+                    let compression = match (os2, code, bpp) {
+                        (true, 4, 24) => Some(BmpCompression::Rle24),
+                        (true, 3.., _) => None,
                         _ => BmpCompression::from_u32(code, is_permissive),
                     };
                     match compression {
@@ -695,14 +701,21 @@ impl<'a> BmpDecoderState<'a> {
                     BmpCompression::Rgb
                 };
 
-                if ihsize > 16 {
-                    let image_size_field = self.bytes.get_u32_le_err()?;
-                    let x_pixels = self.bytes.get_u32_le_err()?;
-                    let y_pixels = self.bytes.get_u32_le_err()?;
+                if ihsize >= 20 {
+                    let mut optional_u32 = |end| {
+                        if ihsize >= end {
+                            self.bytes.get_u32_le_err()
+                        } else {
+                            Ok(0)
+                        }
+                    };
+                    let image_size_field = optional_u32(24)?;
+                    let x_pixels = optional_u32(28)?;
+                    let y_pixels = optional_u32(32)?;
                     self.x_pels_per_meter = x_pixels;
                     self.y_pels_per_meter = y_pixels;
-                    color_used = self.bytes.get_u32_le_err()?;
-                    let _important_colors = self.bytes.get_u32_le_err()?;
+                    color_used = optional_u32(36)?;
+                    let _important_colors = optional_u32(40)?;
 
                     // Strict: validate DPI and image data size fields
                     if is_strict {
@@ -760,7 +773,7 @@ impl<'a> BmpDecoderState<'a> {
                     }
 
                     match ihsize {
-                        64 => self.bytes.skip(24)?,  // OS/2 2.x extension fields
+                        42 | 44 | 46 | 48 | 60 | 64 => self.bytes.skip(ihsize as usize - 40)?,
                         108 => self.bytes.skip(52)?, // V4 color space, endpoints and gamma
                         124 => self.bytes.skip(68)?, // V4 fields plus V5 profile and intent
                         _ => {}
