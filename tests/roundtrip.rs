@@ -179,9 +179,12 @@ fn p3_ascii_ppm_16bit_retains_rgb16() {
     assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap(), expected);
 
     // The exact fuzz invariant: PAM re-encode → re-decode is pixel-lossless.
-    let pam =
-        zenbitmaps::encode_pnm_variant(decoded.as_view(), zenbitmaps::PnmVariant::Pam, Unstoppable)
-            .unwrap();
+    let pam = zenbitmaps::encode_pnm(
+        decoded.as_view(),
+        &zenbitmaps::PnmEncoderConfig::new().with_variant(zenbitmaps::PnmVariant::Pam),
+        Unstoppable,
+    )
+    .unwrap();
     let decoded2 = decode(&pam, Unstoppable).unwrap();
     assert_eq!(
         decoded.as_view().as_contiguous_bytes().unwrap(),
@@ -317,7 +320,12 @@ fn pam_roundtrip_gray16_lossless() {
     // would byte-swap on every round.
     let bin = gray16_p5_binary();
     let d = decode(&bin, Unstoppable).unwrap();
-    let pam = encode_pnm_variant(d.as_view(), zenbitmaps::PnmVariant::Pam, Unstoppable).unwrap();
+    let pam = encode_pnm(
+        d.as_view(),
+        &PnmEncoderConfig::new().with_variant(zenbitmaps::PnmVariant::Pam),
+        Unstoppable,
+    )
+    .unwrap();
     let d2 = decode(&pam, Unstoppable).unwrap();
     assert_eq!(d2.format().layout(), zenpixels::SampleLayout::GRAY16);
     assert_eq!(
@@ -435,7 +443,12 @@ fn gray16_tall_crosses_stop_interval_and_roundtrips() {
     }
 
     // decode → encode_pam → decode is lossless across the multi-interval image.
-    let pam = encode_pnm_variant(d.as_view(), zenbitmaps::PnmVariant::Pam, Unstoppable).unwrap();
+    let pam = encode_pnm(
+        d.as_view(),
+        &PnmEncoderConfig::new().with_variant(zenbitmaps::PnmVariant::Pam),
+        Unstoppable,
+    )
+    .unwrap();
     let d2 = decode(&pam, Unstoppable).unwrap();
     assert_eq!(
         d.as_view().as_contiguous_bytes().unwrap(),
@@ -533,7 +546,12 @@ fn gray16_ascii_source_pam_roundtrip_lossless() {
     let ascii = gray16_p2_ascii();
     let d = decode(ascii.as_bytes(), Unstoppable).unwrap();
     assert_eq!(d.format().layout(), zenpixels::SampleLayout::GRAY16);
-    let pam = encode_pnm_variant(d.as_view(), zenbitmaps::PnmVariant::Pam, Unstoppable).unwrap();
+    let pam = encode_pnm(
+        d.as_view(),
+        &PnmEncoderConfig::new().with_variant(zenbitmaps::PnmVariant::Pam),
+        Unstoppable,
+    )
+    .unwrap();
     let d2 = decode(&pam, Unstoppable).unwrap();
     assert_eq!(
         d.as_view().as_contiguous_bytes().unwrap(),
@@ -1059,8 +1077,12 @@ fn pam_16bit_rgb_and_rgba_retain_u16() {
             .flat_map(u16::to_ne_bytes)
             .collect::<Vec<_>>()
     );
-    let encoded =
-        encode_pnm_variant(d.as_view(), zenbitmaps::PnmVariant::Pam, Unstoppable).unwrap();
+    let encoded = encode_pnm(
+        d.as_view(),
+        &PnmEncoderConfig::new().with_variant(zenbitmaps::PnmVariant::Pam),
+        Unstoppable,
+    )
+    .unwrap();
     assert_eq!(
         decode(&encoded, Unstoppable)
             .unwrap()
@@ -1261,7 +1283,7 @@ fn bmp_roundtrip_rgb8() {
     .unwrap();
     assert_eq!(&encoded[0..2], b"BM");
 
-    let decoded = decode_bmp(&encoded, Unstoppable).unwrap();
+    let decoded = decode_bmp(&encoded, &BmpDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.width(), 3);
     assert_eq!(decoded.height(), 2);
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGB8);
@@ -1293,7 +1315,7 @@ fn bmp_roundtrip_rgba8() {
         Unstoppable,
     )
     .unwrap();
-    let decoded = decode_bmp(&encoded, Unstoppable).unwrap();
+    let decoded = decode_bmp(&encoded, &BmpDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGBA8);
     assert_eq!(
         decoded.as_view().as_contiguous_bytes().unwrap(),
@@ -1320,14 +1342,14 @@ fn bmp32_top_down_and_partial_pixel() {
         bmp.extend_from_slice(row);
     }
     assert_eq!(
-        decode_bmp(&bmp, Unstoppable)
+        decode_bmp(&bmp, &BmpDecoderConfig::new(), Unstoppable)
             .unwrap()
             .as_view()
             .as_contiguous_bytes()
             .unwrap(),
         pixels
     );
-    let native = decode_bmp_native(&bmp, Unstoppable).unwrap();
+    let native = bmp::decode_native(&bmp, None, Unstoppable).unwrap();
     assert!(
         native
             .as_view()
@@ -1345,7 +1367,12 @@ fn bmp32_top_down_and_partial_pixel() {
     bmp.pop();
     let mut expected = pixels;
     expected[23] = 0;
-    let decoded = decode_bmp_permissive(&bmp, BmpPermissiveness::Permissive, Unstoppable).unwrap();
+    let decoded = decode_bmp(
+        &bmp,
+        &BmpDecoderConfig::new().with_permissiveness(BmpPermissiveness::Permissive),
+        Unstoppable,
+    )
+    .unwrap();
     assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap(), expected);
 }
 
@@ -1375,10 +1402,10 @@ fn bmp_gray8_roundtrip(w: u32, h: u32) {
     // Exercise the explicit palette and historical implicit ramp independently.
     let view =
         crate::pixel_fixtures::view(&pixels, w, h, zenpixels::PixelFormat::GRAY8_SRGB).unwrap();
-    let implicit_options = BmpRasterOptions::new().with_gray_encoding(BmpGrayEncoding::Implicit);
-    let implicit = encode_bmp_view(view, implicit_options, Unstoppable).unwrap();
+    let implicit_cfg = BmpEncoderConfig::new().with_gray_encoding(BmpGrayEncoding::Implicit);
+    let implicit = encode_bmp(view, &implicit_cfg, Unstoppable).unwrap();
     assert_eq!(
-        decode_bmp(&encoded, Unstoppable)
+        decode_bmp(&encoded, &BmpDecoderConfig::new(), Unstoppable)
             .unwrap()
             .as_view()
             .as_contiguous_bytes()
@@ -1389,7 +1416,7 @@ fn bmp_gray8_roundtrip(w: u32, h: u32) {
             .collect::<Vec<_>>(),
     );
 
-    let decoded = decode_bmp(&implicit, Unstoppable).unwrap();
+    let decoded = decode_bmp(&implicit, &BmpDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::GRAY8);
     assert_eq!(decoded.width(), w);
     assert_eq!(decoded.height(), h);
@@ -1403,8 +1430,8 @@ fn bmp_gray8_roundtrip(w: u32, h: u32) {
 
     // Lossless roundtrip: decode(encode(decode(x))) == decode(x).
     let p1 = decoded.as_view().as_contiguous_bytes().unwrap();
-    let re = encode_bmp_view(decoded.as_view(), implicit_options, Unstoppable).unwrap();
-    let d2 = decode_bmp(&re, Unstoppable).unwrap();
+    let re = encode_bmp(decoded.as_view(), &implicit_cfg, Unstoppable).unwrap();
+    let d2 = decode_bmp(&re, &BmpDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(
         d2.as_view().as_contiguous_bytes().unwrap(),
         p1,
@@ -1512,7 +1539,7 @@ fn bmp_roundtrip_paletted8_odd_width() {
         expected.extend_from_slice(&palette[i as usize]);
     }
 
-    let decoded = decode_bmp(&bmp, Unstoppable).unwrap();
+    let decoded = decode_bmp(&bmp, &BmpDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGB8);
     assert_eq!(decoded.width(), w);
     assert_eq!(decoded.height(), h);
@@ -1527,7 +1554,7 @@ fn bmp_roundtrip_paletted8_odd_width() {
     let re =
         crate::pixel_fixtures::encode_bmp(&p1, w, h, zenpixels::SampleLayout::RGB8, Unstoppable)
             .unwrap();
-    let d2 = decode_bmp(&re, Unstoppable).unwrap();
+    let d2 = decode_bmp(&re, &BmpDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(
         d2.as_view().as_contiguous_bytes().unwrap(),
         &p1[..],
@@ -1730,7 +1757,7 @@ fn farbfeld_encode_bgra8() {
     )
     .unwrap();
     // Decode and verify channel order
-    let decoded = decode_farbfeld(&encoded, Unstoppable).unwrap();
+    let decoded = decode_farbfeld(&encoded, &FarbfeldDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGBA16);
     let px = decoded.as_view().as_contiguous_bytes().unwrap();
     // RGBA16 big-endian: R=200*257, G=150*257, B=100*257, A=255*257
@@ -1777,7 +1804,7 @@ fn farbfeld_encode_bgr8() {
         Unstoppable,
     )
     .unwrap();
-    let decoded = decode_farbfeld(&encoded, Unstoppable).unwrap();
+    let decoded = decode_farbfeld(&encoded, &FarbfeldDecoderConfig::new(), Unstoppable).unwrap();
     let px = decoded.as_view().as_contiguous_bytes().unwrap();
     let r = u16::from_be_bytes([px[0], px[1]]);
     let g = u16::from_be_bytes([px[2], px[3]]);
@@ -1805,7 +1832,7 @@ fn qoi_roundtrip_rgb8() {
     .unwrap();
     assert_eq!(&encoded[..4], b"qoif");
 
-    let decoded = decode_qoi(&encoded, Unstoppable).unwrap();
+    let decoded = decode_qoi(&encoded, &QoiDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.width(), 3);
     assert_eq!(decoded.height(), 2);
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGB8);
@@ -1833,7 +1860,7 @@ fn qoi_roundtrip_rgba8() {
         Unstoppable,
     )
     .unwrap();
-    let decoded = decode_qoi(&encoded, Unstoppable).unwrap();
+    let decoded = decode_qoi(&encoded, &QoiDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGBA8);
     assert_eq!(
         decoded.as_view().as_contiguous_bytes().unwrap(),
@@ -1850,7 +1877,7 @@ fn qoi_roundtrip_bgra8() {
         crate::pixel_fixtures::encode_qoi(&bgra, 1, 1, zenpixels::SampleLayout::BGRA8, Unstoppable)
             .unwrap();
     // QOI stores as RGBA, so decode gives RGBA
-    let decoded = decode_qoi(&encoded, Unstoppable).unwrap();
+    let decoded = decode_qoi(&encoded, &QoiDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGBA8);
     // Should be swizzled: R=200, G=150, B=100, A=255
     assert_eq!(
@@ -1875,7 +1902,11 @@ fn qoi_limits_reject() {
         max_pixels: Some(50),
         ..Default::default()
     };
-    let result = decode_qoi_with_limits(&encoded, &limits, Unstoppable);
+    let result = decode_qoi(
+        &encoded,
+        &QoiDecoderConfig::new().with_limits(limits),
+        Unstoppable,
+    );
     assert!(matches!(
         result.as_ref().map_err(|e| e.error()),
         Err(BitmapError::LimitExceeded(_))
@@ -1919,7 +1950,8 @@ const QOI_RUN_RGB_5X3: &[u8] = &[
 #[test]
 fn qoi_decode_run_to_edge_rgb_no_panic() {
     // Previously panicked with "mid > len" in rapid-qoi's decode_range.
-    let decoded = decode_qoi(QOI_RUN_RGB_4X4, Unstoppable).expect("must decode without panic");
+    let decoded = decode_qoi(QOI_RUN_RGB_4X4, &QoiDecoderConfig::new(), Unstoppable)
+        .expect("must decode without panic");
     assert_eq!(decoded.width(), 4);
     assert_eq!(decoded.height(), 4);
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGB8);
@@ -1937,7 +1969,8 @@ fn qoi_decode_run_to_edge_rgb_no_panic() {
 #[cfg(feature = "qoi")]
 #[test]
 fn qoi_decode_run_to_edge_rgba_no_panic() {
-    let decoded = decode_qoi(QOI_RUN_RGBA_4X4, Unstoppable).expect("must decode without panic");
+    let decoded = decode_qoi(QOI_RUN_RGBA_4X4, &QoiDecoderConfig::new(), Unstoppable)
+        .expect("must decode without panic");
     assert_eq!(decoded.width(), 4);
     assert_eq!(decoded.height(), 4);
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGBA8);
@@ -1954,7 +1987,8 @@ fn qoi_decode_run_to_edge_rgba_no_panic() {
 #[test]
 fn qoi_decode_run_spans_rows_rgb() {
     // 5x3 image where a run crosses multiple row boundaries.
-    let decoded = decode_qoi(QOI_RUN_RGB_5X3, Unstoppable).expect("must decode without panic");
+    let decoded = decode_qoi(QOI_RUN_RGB_5X3, &QoiDecoderConfig::new(), Unstoppable)
+        .expect("must decode without panic");
     assert_eq!(decoded.width(), 5);
     assert_eq!(decoded.height(), 3);
     let expected: Vec<u8> = std::iter::repeat_n([12u8, 200, 64], 15).flatten().collect();
@@ -1981,7 +2015,7 @@ fn qoi_roundtrip_solid_run_heavy() {
         Unstoppable,
     )
     .unwrap();
-    let decoded = decode_qoi(&encoded, Unstoppable).unwrap();
+    let decoded = decode_qoi(&encoded, &QoiDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.width(), w);
     assert_eq!(decoded.height(), h);
     assert_eq!(
@@ -2019,7 +2053,7 @@ fn qoi_1x1_rgb() {
         Unstoppable,
     )
     .unwrap();
-    let decoded = decode_qoi(&encoded, Unstoppable).unwrap();
+    let decoded = decode_qoi(&encoded, &QoiDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.width(), 1);
     assert_eq!(decoded.height(), 1);
     assert_eq!(
@@ -2040,7 +2074,7 @@ fn qoi_1x1_rgba() {
         Unstoppable,
     )
     .unwrap();
-    let decoded = decode_qoi(&encoded, Unstoppable).unwrap();
+    let decoded = decode_qoi(&encoded, &QoiDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGBA8);
     assert_eq!(
         decoded.as_view().as_contiguous_bytes().unwrap(),
@@ -2061,7 +2095,7 @@ fn qoi_wide_image() {
         Unstoppable,
     )
     .unwrap();
-    let decoded = decode_qoi(&encoded, Unstoppable).unwrap();
+    let decoded = decode_qoi(&encoded, &QoiDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.width(), 200);
     assert_eq!(decoded.height(), 1);
     assert_eq!(
@@ -2083,7 +2117,7 @@ fn qoi_tall_image() {
         Unstoppable,
     )
     .unwrap();
-    let decoded = decode_qoi(&encoded, Unstoppable).unwrap();
+    let decoded = decode_qoi(&encoded, &QoiDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.width(), 1);
     assert_eq!(decoded.height(), 200);
     assert_eq!(
@@ -2111,7 +2145,7 @@ fn qoi_large_enough_for_cancellation_check() {
         Unstoppable,
     )
     .unwrap();
-    let decoded = decode_qoi(&encoded, Unstoppable).unwrap();
+    let decoded = decode_qoi(&encoded, &QoiDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(
         decoded.as_view().as_contiguous_bytes().unwrap(),
         &pixels[..]
@@ -2128,7 +2162,7 @@ fn qoi_encode_bgr8() {
     let encoded =
         crate::pixel_fixtures::encode_qoi(&bgr, 1, 1, zenpixels::SampleLayout::BGR8, Unstoppable)
             .unwrap();
-    let decoded = decode_qoi(&encoded, Unstoppable).unwrap();
+    let decoded = decode_qoi(&encoded, &QoiDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGB8);
     // Should be swizzled: R=30, G=20, B=10
     assert_eq!(
@@ -2145,7 +2179,7 @@ fn qoi_encode_bgrx8() {
     let encoded =
         crate::pixel_fixtures::encode_qoi(&bgrx, 1, 1, zenpixels::SampleLayout::BGRX8, Unstoppable)
             .unwrap();
-    let decoded = decode_qoi(&encoded, Unstoppable).unwrap();
+    let decoded = decode_qoi(&encoded, &QoiDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGBA8);
     // Swizzled to RGBA with A=255
     assert_eq!(
@@ -2159,7 +2193,7 @@ fn qoi_encode_bgrx8() {
 #[cfg(feature = "qoi")]
 #[test]
 fn qoi_decode_empty_input() {
-    let result = decode_qoi(&[], Unstoppable);
+    let result = decode_qoi(&[], &QoiDecoderConfig::new(), Unstoppable);
     assert!(result.is_err());
 }
 
@@ -2167,14 +2201,18 @@ fn qoi_decode_empty_input() {
 #[test]
 fn qoi_decode_truncated_header() {
     // Less than 14 bytes (QOI header size)
-    let result = decode_qoi(b"qoif12345", Unstoppable);
+    let result = decode_qoi(b"qoif12345", &QoiDecoderConfig::new(), Unstoppable);
     assert!(result.is_err());
 }
 
 #[cfg(feature = "qoi")]
 #[test]
 fn qoi_decode_wrong_magic() {
-    let result = decode_qoi(b"qoix\x00\x00\x00\x01\x00\x00\x00\x01\x03\x00", Unstoppable);
+    let result = decode_qoi(
+        b"qoix\x00\x00\x00\x01\x00\x00\x00\x01\x03\x00",
+        &QoiDecoderConfig::new(),
+        Unstoppable,
+    );
     assert!(result.is_err());
 }
 
@@ -2189,7 +2227,7 @@ fn qoi_decode_truncated_pixel_data() {
     data.push(3); // channels = RGB
     data.push(0); // colorspace = sRGB
     // No pixel data — decoder should error
-    let result = decode_qoi(&data, Unstoppable);
+    let result = decode_qoi(&data, &QoiDecoderConfig::new(), Unstoppable);
     assert!(result.is_err());
 }
 
@@ -2292,7 +2330,11 @@ fn qoi_limits_max_width() {
         max_width: Some(50),
         ..Default::default()
     };
-    let result = decode_qoi_with_limits(&encoded, &limits, Unstoppable);
+    let result = decode_qoi(
+        &encoded,
+        &QoiDecoderConfig::new().with_limits(limits),
+        Unstoppable,
+    );
     assert!(matches!(
         result.as_ref().map_err(|e| e.error()),
         Err(BitmapError::LimitExceeded(_))
@@ -2315,7 +2357,11 @@ fn qoi_limits_max_height() {
         max_height: Some(50),
         ..Default::default()
     };
-    let result = decode_qoi_with_limits(&encoded, &limits, Unstoppable);
+    let result = decode_qoi(
+        &encoded,
+        &QoiDecoderConfig::new().with_limits(limits),
+        Unstoppable,
+    );
     assert!(matches!(
         result.as_ref().map_err(|e| e.error()),
         Err(BitmapError::LimitExceeded(_))
@@ -2338,7 +2384,11 @@ fn qoi_limits_max_memory() {
         max_memory_bytes: Some(100), // way too small for 30000 bytes output
         ..Default::default()
     };
-    let result = decode_qoi_with_limits(&encoded, &limits, Unstoppable);
+    let result = decode_qoi(
+        &encoded,
+        &QoiDecoderConfig::new().with_limits(limits),
+        Unstoppable,
+    );
     assert!(matches!(
         result.as_ref().map_err(|e| e.error()),
         Err(BitmapError::LimitExceeded(_))
@@ -2367,7 +2417,7 @@ fn qoi_decode_cancellation() {
     )
     .unwrap();
 
-    let result = decode_qoi(&encoded, AlreadyStopped);
+    let result = decode_qoi(&encoded, &QoiDecoderConfig::new(), AlreadyStopped);
     assert!(matches!(
         result.as_ref().map_err(|e| e.error()),
         Err(BitmapError::Cancelled(_))
@@ -2479,7 +2529,7 @@ fn tga_roundtrip_rgb8() {
         Unstoppable,
     )
     .unwrap();
-    let decoded = decode_tga(&encoded, Unstoppable).unwrap();
+    let decoded = decode_tga(&encoded, &TgaDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.width(), 3);
     assert_eq!(decoded.height(), 2);
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGB8);
@@ -2503,7 +2553,7 @@ fn tga_roundtrip_rgba8() {
         Unstoppable,
     )
     .unwrap();
-    let decoded = decode_tga(&encoded, Unstoppable).unwrap();
+    let decoded = decode_tga(&encoded, &TgaDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.width(), 2);
     assert_eq!(decoded.height(), 2);
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGBA8);
@@ -2525,7 +2575,7 @@ fn tga_roundtrip_gray8() {
         Unstoppable,
     )
     .unwrap();
-    let decoded = decode_tga(&encoded, Unstoppable).unwrap();
+    let decoded = decode_tga(&encoded, &TgaDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.width(), 3);
     assert_eq!(decoded.height(), 2);
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::GRAY8);
@@ -2548,7 +2598,7 @@ fn tga_1x1() {
         Unstoppable,
     )
     .unwrap();
-    let decoded = decode_tga(&encoded, Unstoppable).unwrap();
+    let decoded = decode_tga(&encoded, &TgaDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.width(), 1);
     assert_eq!(decoded.height(), 1);
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGB8);
@@ -2567,7 +2617,7 @@ fn tga_encode_bgr8() {
         crate::pixel_fixtures::encode_tga(&bgr, 1, 1, zenpixels::SampleLayout::BGR8, Unstoppable)
             .unwrap();
     // Decode gives RGB
-    let decoded = decode_tga(&encoded, Unstoppable).unwrap();
+    let decoded = decode_tga(&encoded, &TgaDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGB8);
     // Should be swizzled to RGB: R=30, G=20, B=10
     assert_eq!(
@@ -2584,7 +2634,7 @@ fn tga_encode_bgra8() {
     let encoded =
         crate::pixel_fixtures::encode_tga(&bgra, 1, 1, zenpixels::SampleLayout::BGRA8, Unstoppable)
             .unwrap();
-    let decoded = decode_tga(&encoded, Unstoppable).unwrap();
+    let decoded = decode_tga(&encoded, &TgaDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGBA8);
     // Swizzled to RGBA: R=200, G=150, B=100, A=255
     assert_eq!(
@@ -2609,7 +2659,11 @@ fn tga_limits_reject() {
         max_pixels: Some(50),
         ..Default::default()
     };
-    let result = decode_tga_with_limits(&encoded, &limits, Unstoppable);
+    let result = decode_tga(
+        &encoded,
+        &TgaDecoderConfig::new().with_limits(limits),
+        Unstoppable,
+    );
     assert!(matches!(
         result.as_ref().map_err(|e| e.error()),
         Err(BitmapError::LimitExceeded(_))
@@ -2619,7 +2673,7 @@ fn tga_limits_reject() {
 #[cfg(feature = "tga")]
 #[test]
 fn tga_decode_empty() {
-    let result = decode_tga(&[], Unstoppable);
+    let result = decode_tga(&[], &TgaDecoderConfig::new(), Unstoppable);
     assert!(result.is_err());
 }
 
@@ -2632,7 +2686,7 @@ fn tga_decode_truncated() {
     data[12] = 10; // width = 10
     data[14] = 10; // height = 10
     data[16] = 24; // pixel_depth = 24
-    let result = decode_tga(&data, Unstoppable);
+    let result = decode_tga(&data, &TgaDecoderConfig::new(), Unstoppable);
     assert!(result.is_err());
 }
 
@@ -2776,7 +2830,7 @@ fn hdr_roundtrip_rgbf32() {
         Unstoppable,
     )
     .unwrap();
-    let decoded = decode_hdr(&encoded, Unstoppable).unwrap();
+    let decoded = decode_hdr(&encoded, &HdrDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.width(), 5);
     assert_eq!(decoded.height(), 2);
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGBF32);
@@ -2807,7 +2861,7 @@ fn hdr_1x1() {
         Unstoppable,
     )
     .unwrap();
-    let decoded = decode_hdr(&encoded, Unstoppable).unwrap();
+    let decoded = decode_hdr(&encoded, &HdrDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.width(), 1);
     assert_eq!(decoded.height(), 1);
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGBF32);
@@ -2835,7 +2889,7 @@ fn hdr_wide_image() {
         Unstoppable,
     )
     .unwrap();
-    let decoded = decode_hdr(&encoded, Unstoppable).unwrap();
+    let decoded = decode_hdr(&encoded, &HdrDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.width(), 64);
     assert_eq!(decoded.height(), 2);
 
@@ -2851,7 +2905,7 @@ fn hdr_wide_image() {
 #[cfg(feature = "hdr")]
 #[test]
 fn hdr_decode_empty() {
-    let result = decode_hdr(&[], Unstoppable);
+    let result = decode_hdr(&[], &HdrDecoderConfig::new(), Unstoppable);
     assert!(result.is_err());
 }
 
@@ -2859,7 +2913,7 @@ fn hdr_decode_empty() {
 #[test]
 fn hdr_decode_truncated() {
     // Valid magic but truncated before resolution line
-    let result = decode_hdr(b"#?RADIANCE\n", Unstoppable);
+    let result = decode_hdr(b"#?RADIANCE\n", &HdrDecoderConfig::new(), Unstoppable);
     assert!(result.is_err());
 }
 
@@ -2879,7 +2933,11 @@ fn hdr_limits_reject() {
         max_pixels: Some(50),
         ..Default::default()
     };
-    let result = decode_hdr_with_limits(&encoded, &limits, Unstoppable);
+    let result = decode_hdr(
+        &encoded,
+        &HdrDecoderConfig::new().with_limits(limits),
+        Unstoppable,
+    );
     assert!(matches!(
         result.as_ref().map_err(|e| e.error()),
         Err(BitmapError::LimitExceeded(_))
@@ -2945,7 +3003,7 @@ fn hdr_encode_rgb8() {
         Unstoppable,
     )
     .unwrap();
-    let decoded = decode_hdr(&encoded, Unstoppable).unwrap();
+    let decoded = decode_hdr(&encoded, &HdrDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGBF32);
     let result = read_rgbf32_pixels(decoded.as_view().as_contiguous_bytes().unwrap());
 
@@ -3014,7 +3072,7 @@ fn hdr_cancellation() {
         Unstoppable,
     )
     .unwrap();
-    let result = decode_hdr(&encoded, AlreadyStopped);
+    let result = decode_hdr(&encoded, &HdrDecoderConfig::new(), AlreadyStopped);
     assert!(matches!(
         result.as_ref().map_err(|e| e.error()),
         Err(BitmapError::Cancelled(_))
@@ -3044,7 +3102,7 @@ fn hdr_1000x1000_roundtrip() {
         Unstoppable,
     )
     .unwrap();
-    let decoded = decode_hdr(&encoded, Unstoppable).unwrap();
+    let decoded = decode_hdr(&encoded, &HdrDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.width(), w);
     assert_eq!(decoded.height(), h);
 }
@@ -3103,9 +3161,12 @@ fn deep_pam_normalizes_all_channels_and_roundtrips() {
                 expected,
                 "maxval={maxval} channels={channels}"
             );
-            let pam =
-                encode_pnm_variant(decoded.as_view(), zenbitmaps::PnmVariant::Pam, Unstoppable)
-                    .unwrap();
+            let pam = encode_pnm(
+                decoded.as_view(),
+                &PnmEncoderConfig::new().with_variant(zenbitmaps::PnmVariant::Pam),
+                Unstoppable,
+            )
+            .unwrap();
             assert_eq!(
                 decode(&pam, Unstoppable)
                     .unwrap()

@@ -147,7 +147,7 @@ fn fixture_p6_binary_ppm() {
 #[test]
 fn fixture_bmp_rgb24() {
     let data = fixture("rgb24.bmp");
-    let decoded = decode_bmp(&data, Unstoppable).unwrap();
+    let decoded = decode_bmp(&data, &BmpDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!((decoded.width(), decoded.height()), (8, 8));
     // BMP should match P6 reference exactly
     assert_eq!(
@@ -160,7 +160,7 @@ fn fixture_bmp_rgb24() {
 #[test]
 fn fixture_bmp_rgba32() {
     let data = fixture("rgba32.bmp");
-    let decoded = decode_bmp(&data, Unstoppable).unwrap();
+    let decoded = decode_bmp(&data, &BmpDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!((decoded.width(), decoded.height()), (8, 8));
 }
 
@@ -173,7 +173,7 @@ fn fixture_bmp_rgba32() {
 fn fixture_farbfeld() {
     let data = fixture("rgba16.ff");
     assert_eq!(&data[..8], b"farbfeld");
-    let decoded = decode_farbfeld(&data, Unstoppable).unwrap();
+    let decoded = decode_farbfeld(&data, &FarbfeldDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!((decoded.width(), decoded.height()), (8, 8));
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGBA16);
 }
@@ -183,7 +183,7 @@ fn fixture_farbfeld() {
 fn fixture_qoi() {
     let data = fixture("rgb8.qoi");
     assert_eq!(&data[..4], b"qoif");
-    let decoded = decode_qoi(&data, Unstoppable).unwrap();
+    let decoded = decode_qoi(&data, &QoiDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!((decoded.width(), decoded.height()), (8, 8));
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGB8);
     assert_eq!(
@@ -200,7 +200,7 @@ fn fixture_qoi() {
 #[test]
 fn fixture_tga_rgb24() {
     let data = fixture("rgb24.tga");
-    let decoded = decode_tga(&data, Unstoppable).unwrap();
+    let decoded = decode_tga(&data, &TgaDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!((decoded.width(), decoded.height()), (8, 8));
     // IM may produce color-mapped (type 1) TGA, verify decode succeeds
     assert!(
@@ -213,7 +213,7 @@ fn fixture_tga_rgb24() {
 #[test]
 fn fixture_tga_rgba32() {
     let data = fixture("rgba32.tga");
-    let decoded = decode_tga(&data, Unstoppable).unwrap();
+    let decoded = decode_tga(&data, &TgaDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!((decoded.width(), decoded.height()), (8, 8));
 }
 
@@ -221,7 +221,7 @@ fn fixture_tga_rgba32() {
 #[test]
 fn fixture_tga_gray8() {
     let data = fixture("gray8.tga");
-    let decoded = decode_tga(&data, Unstoppable).unwrap();
+    let decoded = decode_tga(&data, &TgaDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!((decoded.width(), decoded.height()), (8, 8));
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::GRAY8);
 }
@@ -235,7 +235,7 @@ fn fixture_tga_gray8() {
 fn fixture_hdr() {
     let data = fixture("float.hdr");
     assert!(data.starts_with(b"#?R"));
-    let decoded = decode_hdr(&data, Unstoppable).unwrap();
+    let decoded = decode_hdr(&data, &HdrDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!((decoded.width(), decoded.height()), (8, 8));
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGBF32);
     // Verify top-left pixel is red-ish (R high, G/B low)

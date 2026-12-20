@@ -6,7 +6,11 @@ fuzz_target!(|data: &[u8]| {
     // Try PNM decode, then roundtrip
     if let Ok(decoded) = decode(data, enough::Unstoppable) {
         // Re-encode based on layout (we can't know original format, so use PAM which handles all)
-        let reencoded = encode_pnm_variant(decoded.as_view(), PnmVariant::Pam, Unstoppable);
+        let reencoded = encode_pnm(
+            decoded.as_view(),
+            &PnmEncoderConfig::new().with_variant(PnmVariant::Pam),
+            Unstoppable,
+        );
 
         let Ok(reencoded) = reencoded else { return };
         let Ok(decoded2) = decode(&reencoded, enough::Unstoppable) else {
@@ -23,11 +27,12 @@ fuzz_target!(|data: &[u8]| {
     }
 
     // Try BMP decode, then roundtrip
-    if let Ok(decoded) = decode_bmp(data, enough::Unstoppable) {
-        let reencoded = encode_bmp_view(decoded.as_view(), BmpRasterOptions::new(), Unstoppable);
+    if let Ok(decoded) = decode_bmp(data, &BmpDecoderConfig::new(), enough::Unstoppable) {
+        let reencoded = encode_bmp(decoded.as_view(), &BmpEncoderConfig::new(), Unstoppable);
 
         let Ok(reencoded) = reencoded else { return };
-        let Ok(decoded2) = decode_bmp(&reencoded, enough::Unstoppable) else {
+        let Ok(decoded2) = decode_bmp(&reencoded, &BmpDecoderConfig::new(), enough::Unstoppable)
+        else {
             panic!("re-encoded BMP data failed to decode");
         };
 

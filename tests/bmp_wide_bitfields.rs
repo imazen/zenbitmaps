@@ -3,7 +3,7 @@
 //! Rgba16 by bit replication, so every code shifts back out exactly.
 #![cfg(feature = "bmp")]
 
-use zenbitmaps::decode_bmp;
+use zenbitmaps::{BmpDecoderConfig, decode_bmp};
 
 fn le32(v: u32) -> [u8; 4] {
     v.to_le_bytes()
@@ -106,7 +106,7 @@ fn bitfields_10_10_10_2_decode_to_rgba16_exactly() {
         .collect();
     let bmp = build_32bpp(4, 2, masks, true, &file);
 
-    let out = decode_bmp(&bmp, enough::Unstoppable).expect("decode");
+    let out = decode_bmp(&bmp, &BmpDecoderConfig::new(), enough::Unstoppable).expect("decode");
     assert_eq!(out.format().layout(), zenpixels::SampleLayout::RGBA16);
     let px = rgba16(out.as_view().as_contiguous_bytes().unwrap());
     let top_down: Vec<[u32; 4]> = codes[4..8].iter().chain(&codes[0..4]).copied().collect();
@@ -141,7 +141,7 @@ fn bitfields_11_11_10_without_alpha_mask_are_opaque_rgba16() {
         .collect();
     let bmp = build_32bpp(2, 1, masks, false, &file);
 
-    let out = decode_bmp(&bmp, enough::Unstoppable).expect("decode");
+    let out = decode_bmp(&bmp, &BmpDecoderConfig::new(), enough::Unstoppable).expect("decode");
     assert_eq!(out.format().layout(), zenpixels::SampleLayout::RGBA16);
     let px = rgba16(out.as_view().as_contiguous_bytes().unwrap());
     for (got, c) in px.iter().zip(&codes) {
@@ -162,7 +162,7 @@ fn bitfields_11_11_10_without_alpha_mask_are_opaque_rgba16() {
 fn bitfields_8_8_8_8_stay_rgba8() {
     let masks = [0x00ff_0000, 0x0000_ff00, 0x0000_00ff, 0xff00_0000];
     let bmp = build_32bpp(1, 1, masks, true, &[0x80_11_22_33]);
-    let out = decode_bmp(&bmp, enough::Unstoppable).expect("decode");
+    let out = decode_bmp(&bmp, &BmpDecoderConfig::new(), enough::Unstoppable).expect("decode");
     assert_eq!(out.format().layout(), zenpixels::SampleLayout::RGBA8);
     assert_eq!(
         out.as_view().as_contiguous_bytes().unwrap(),
@@ -175,5 +175,5 @@ fn bitfield_wider_than_16_bits_is_refused() {
     // A 17-bit red mask cannot be held in Rgba16 without dropping a bit.
     let masks = [0x0001_ffff, 0x00fe_0000, 0x7f00_0000, 0];
     let bmp = build_32bpp(1, 1, masks, false, &[0]);
-    assert!(decode_bmp(&bmp, enough::Unstoppable).is_err());
+    assert!(decode_bmp(&bmp, &BmpDecoderConfig::new(), enough::Unstoppable).is_err());
 }

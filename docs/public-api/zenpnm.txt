@@ -6,17 +6,17 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zenpnm.txt 32 lines (supported surface) | zenpnm.features.txt 7 added (features: inventory,std,zencodec) | zenpnm.internal.txt 0 lines (0 hidden + 0 excluded-feature)
+# files: zenpnm.txt 24 lines (supported surface) | zenpnm.features.txt 5 added (features: inventory,std,zencodec) | zenpnm.internal.txt 0 lines (0 hidden + 0 excluded-feature)
 
 ## summary
 #
 #   pub modules                                 1
-#   re-exports                                 31
+#   re-exports                                 23
 #
 # per-module pub lines:
-#   (root)                           32
+#   (root)                           24
 
-## items (32 lines)
+## items (24 lines)
 
 pub mod zenpnm
 pub use At
@@ -27,6 +27,8 @@ pub use PfmByteOrder
 pub use PfmOptions
 pub use PfmScaleConvention
 pub use PnmAlphaPolicy
+pub use PnmDecoderConfig
+pub use PnmEncoderConfig
 pub use PnmGrayPolicy
 pub use PnmIntegerOptions
 pub use PnmSamplePolicy
@@ -36,17 +38,7 @@ pub use Result
 pub use Stop
 pub use Unstoppable
 pub use UnsupportedKind
-pub use append_pnm_frame
-pub use decode_pam_codes
-pub use decode_pam_next_codes
-pub use decode_pfm_raster
-pub use decode_pnm_codes
-pub use decode_pnm_next
-pub use decode_pnm_raster
-pub use encode_pam_code_rows
-pub use encode_pam_codes
-pub use encode_pfm_view
-pub use encode_pnm_variant
-pub use encode_pnm_variant_with_options
-pub use inspect_pam
+pub use decode_pnm
+pub use encode_pnm
+pub use pnm
 pub use zenpixels

@@ -45,6 +45,49 @@ pub(crate) fn encode_bmp(
     }
 }
 
+/// Exact encoded BMP file size in bytes for a view admitted by `encode_view`.
+pub(crate) fn estimate_encoded_bytes(
+    width: u32,
+    height: u32,
+    format: &zenpixels::PixelFormat,
+    options: super::variants::BmpRasterOptions,
+) -> crate::Result<usize> {
+    use zenpixels::{ColorSpace, PixelFormat};
+
+    let w = width as usize;
+    let h = height as usize;
+    let (header_plus_palette, bpp, profile_len) = if format == &PixelFormat::GRAY8_SRGB {
+        let pal = if options.gray_encoding == super::variants::BmpGrayEncoding::Implicit {
+            0usize
+        } else {
+            256 * 4
+        };
+        (14 + 40 + pal, 1usize, 0usize)
+    } else {
+        let bpp = format.layout().bytes_per_pixel();
+        let (hdr, prof) = match format.color() {
+            ColorSpace::Icc { profile, .. } => (14 + 124, profile.len()),
+            _ if bpp == 4 => (14 + 108, 0),
+            _ => (14 + 40, 0),
+        };
+        (hdr, bpp, prof)
+    };
+    let active = w
+        .checked_mul(bpp)
+        .ok_or_else(|| at!(BitmapError::DimensionsTooLarge { width, height }))?;
+    let stride = active
+        .checked_add(3)
+        .map(|n| n & !3)
+        .ok_or_else(|| at!(BitmapError::DimensionsTooLarge { width, height }))?;
+    let pixels = stride
+        .checked_mul(h)
+        .ok_or_else(|| at!(BitmapError::DimensionsTooLarge { width, height }))?;
+    header_plus_palette
+        .checked_add(pixels)
+        .and_then(|n| n.checked_add(profile_len))
+        .ok_or_else(|| at!(BitmapError::DimensionsTooLarge { width, height }))
+}
+
 pub(crate) fn encode_view(
     view: zenpixels::PixelView<'_>,
     options: super::variants::BmpRasterOptions,
@@ -105,8 +148,8 @@ pub(crate) fn encode_view(
     let (bpp, swap) = match (format.layout(), format.alpha()) {
         (SampleLayout::RGB8, AlphaMode::None) => (3, true),
         (SampleLayout::BGR8, AlphaMode::None) => (3, false),
-        (SampleLayout::RGBA8, AlphaMode::Straight) => (4, true),
-        (SampleLayout::BGRA8, AlphaMode::Straight) => (4, false),
+        (SampleLayout::RGBA8, AlphaMode::Straight | AlphaMode::Opaque) => (4, true),
+        (SampleLayout::BGRA8, AlphaMode::Straight | AlphaMode::Opaque) => (4, false),
         _ if padding => (4, false),
         _ => return Err(unsupported()),
     };
@@ -114,7 +157,14 @@ pub(crate) fn encode_view(
         ColorSpace::Icc {
             profile, intent, ..
         } => Some(EmbeddedProfile::new(profile, *intent).ok_or_else(unsupported)?),
-        color if padding || color == &ColorSpace::SRGB || color == &ColorSpace::SRGB_ALPHA => None,
+        ColorSpace::Rgb {
+            primaries: zenpixels::Primaries::Bt709,
+            transfer: zenpixels::Transfer::Srgb,
+            range: zenpixels::SignalRange::Full,
+            diffuse_white: None,
+            ..
+        } => None,
+        _ if padding => None,
         _ => return Err(unsupported()),
     };
     stop.check()

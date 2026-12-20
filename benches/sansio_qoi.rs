@@ -141,7 +141,16 @@ zenbench::main!(|suite| {
                         .max_time(std::time::Duration::from_secs(2))
                         .max_rounds(40);
                     g.bench("one-shot decode_qoi", move |b| {
-                        b.iter(|| black_box(zenbitmaps::decode_qoi(encoded, Unstoppable).unwrap()))
+                        b.iter(|| {
+                            black_box(
+                                zenbitmaps::decode_qoi(
+                                    encoded,
+                                    &QoiDecoderConfig::new(),
+                                    Unstoppable,
+                                )
+                                .unwrap(),
+                            )
+                        })
                     });
                     g.bench("step, whole slice", move |b| {
                         b.iter(|| black_box(decode_incremental(encoded, usize::MAX)))
@@ -203,7 +212,9 @@ zenbench::main!(|suite| {
                     .max_rounds(40);
                 g.bench("one-shot decode + encode", move |b| {
                     b.iter(|| {
-                        let out = zenbitmaps::decode_qoi(encoded, Unstoppable).unwrap();
+                        let out =
+                            zenbitmaps::decode_qoi(encoded, &QoiDecoderConfig::new(), Unstoppable)
+                                .unwrap();
                         black_box(
                             crate::pixel_fixtures::encode_qoi(
                                 out.as_view().as_contiguous_bytes().unwrap(),

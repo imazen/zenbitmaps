@@ -18,9 +18,9 @@ fn ppm_pixels_roundtrip() {
         RGB8::new(0, 0, 255),
         RGB8::new(128, 128, 128),
     ];
-    let encoded = encode_pnm_variant(
+    let encoded = encode_pnm(
         PixelView::from_pixels_with_color(&pixels, 2, 2, ColorSpace::SRGB).unwrap(),
-        PnmVariant::BinaryPpm,
+        &PnmEncoderConfig::new().with_variant(PnmVariant::BinaryPpm),
         Unstoppable,
     )
     .unwrap();
@@ -34,9 +34,9 @@ fn ppm_pixels_roundtrip() {
 #[test]
 fn pam_rgba_pixels_roundtrip() {
     let pixels = vec![RGBA8::new(255, 0, 0, 255), RGBA8::new(0, 255, 0, 128)];
-    let encoded = encode_pnm_variant(
+    let encoded = encode_pnm(
         PixelView::from_pixels_with_color(&pixels, 2, 1, ColorSpace::SRGB_ALPHA).unwrap(),
-        PnmVariant::Pam,
+        &PnmEncoderConfig::new().with_variant(PnmVariant::Pam),
         Unstoppable,
     )
     .unwrap();
@@ -59,9 +59,9 @@ fn imgvec_roundtrip() {
         2,
         2,
     );
-    let encoded = encode_pnm_variant(
+    let encoded = encode_pnm(
         PixelView::from_imgref(img.as_ref(), ColorSpace::SRGB).unwrap(),
-        PnmVariant::BinaryPpm,
+        &PnmEncoderConfig::new().with_variant(PnmVariant::BinaryPpm),
         Unstoppable,
     )
     .unwrap();
@@ -80,9 +80,9 @@ fn imgvec_roundtrip() {
 #[test]
 fn decode_into_matching_dims() {
     let pixels = vec![RGB8::new(255, 0, 0); 6];
-    let encoded = encode_pnm_variant(
+    let encoded = encode_pnm(
         PixelView::from_pixels_with_color(&pixels, 3, 2, ColorSpace::SRGB).unwrap(),
-        PnmVariant::BinaryPpm,
+        &PnmEncoderConfig::new().with_variant(PnmVariant::BinaryPpm),
         Unstoppable,
     )
     .unwrap();
@@ -101,9 +101,9 @@ fn decode_into_matching_dims() {
 #[test]
 fn decode_into_dimension_mismatch() {
     let pixels = vec![RGB8::new(255, 0, 0); 4];
-    let encoded = encode_pnm_variant(
+    let encoded = encode_pnm(
         PixelView::from_pixels_with_color(&pixels, 2, 2, ColorSpace::SRGB).unwrap(),
-        PnmVariant::BinaryPpm,
+        &PnmEncoderConfig::new().with_variant(PnmVariant::BinaryPpm),
         Unstoppable,
     )
     .unwrap();
@@ -123,9 +123,9 @@ fn decode_into_dimension_mismatch() {
 #[test]
 fn decode_into_layout_mismatch() {
     let pixels = vec![RGB8::new(255, 0, 0); 4];
-    let encoded = encode_pnm_variant(
+    let encoded = encode_pnm(
         PixelView::from_pixels_with_color(&pixels, 2, 2, ColorSpace::SRGB).unwrap(),
-        PnmVariant::BinaryPpm,
+        &PnmEncoderConfig::new().with_variant(PnmVariant::BinaryPpm),
         Unstoppable,
     )
     .unwrap();
@@ -162,9 +162,9 @@ fn strided_imgref_encode() {
     let full = imgref::ImgVec::new(buf, 4, 3);
     let sub = full.as_ref().sub_image(0, 0, 2, 2);
 
-    let encoded = encode_pnm_variant(
+    let encoded = encode_pnm(
         PixelView::from_imgref(sub, ColorSpace::SRGB).unwrap(),
-        PnmVariant::BinaryPpm,
+        &PnmEncoderConfig::new().with_variant(PnmVariant::BinaryPpm),
         Unstoppable,
     )
     .unwrap();
@@ -191,9 +191,9 @@ fn strided_decode_into() {
         RGB8::new(3, 3, 3),
         RGB8::new(4, 4, 4),
     ];
-    let encoded = encode_pnm_variant(
+    let encoded = encode_pnm(
         PixelView::from_pixels_with_color(&pixels, 2, 2, ColorSpace::SRGB).unwrap(),
-        PnmVariant::BinaryPpm,
+        &PnmEncoderConfig::new().with_variant(PnmVariant::BinaryPpm),
         Unstoppable,
     )
     .unwrap();
@@ -226,9 +226,9 @@ fn strided_decode_into() {
 #[test]
 fn decode_output_as_pixels() {
     let pixels = vec![RGB8::new(100, 200, 50); 4];
-    let encoded = encode_pnm_variant(
+    let encoded = encode_pnm(
         PixelView::from_pixels_with_color(&pixels, 2, 2, ColorSpace::SRGB).unwrap(),
-        PnmVariant::BinaryPpm,
+        &PnmEncoderConfig::new().with_variant(PnmVariant::BinaryPpm),
         Unstoppable,
     )
     .unwrap();
@@ -243,9 +243,9 @@ fn decode_output_as_pixels() {
 #[test]
 fn decode_output_to_imgvec() {
     let pixels = vec![RGB8::new(1, 2, 3), RGB8::new(4, 5, 6)];
-    let encoded = encode_pnm_variant(
+    let encoded = encode_pnm(
         PixelView::from_pixels_with_color(&pixels, 2, 1, ColorSpace::SRGB).unwrap(),
-        PnmVariant::BinaryPpm,
+        &PnmEncoderConfig::new().with_variant(PnmVariant::BinaryPpm),
         Unstoppable,
     )
     .unwrap();
@@ -260,9 +260,9 @@ fn decode_output_to_imgvec() {
 #[test]
 fn as_imgref_zero_copy_pnm() {
     let pixels = vec![RGB8::new(10, 20, 30), RGB8::new(40, 50, 60)];
-    let encoded = encode_pnm_variant(
+    let encoded = encode_pnm(
         PixelView::from_pixels_with_color(&pixels, 2, 1, ColorSpace::SRGB).unwrap(),
-        PnmVariant::BinaryPpm,
+        &PnmEncoderConfig::new().with_variant(PnmVariant::BinaryPpm),
         Unstoppable,
     )
     .unwrap();
@@ -288,7 +288,7 @@ fn as_imgref_owned_bmp() {
         Unstoppable,
     )
     .unwrap();
-    let decoded = decode_bmp(&encoded, Unstoppable).unwrap();
+    let decoded = decode_bmp(&encoded, &BmpDecoderConfig::new(), Unstoppable).unwrap();
     let decoded: zenpixels::PixelBuf = decoded;
     let imgref = decoded.as_view().as_imgref::<RGB8>().unwrap();
     assert_eq!(imgref.width(), 2);
@@ -301,9 +301,9 @@ fn as_imgref_owned_bmp() {
 #[test]
 fn as_imgref_layout_mismatch() {
     let pixels = vec![RGB8::new(1, 2, 3)];
-    let encoded = encode_pnm_variant(
+    let encoded = encode_pnm(
         PixelView::from_pixels_with_color(&pixels, 1, 1, ColorSpace::SRGB).unwrap(),
-        PnmVariant::BinaryPpm,
+        &PnmEncoderConfig::new().with_variant(PnmVariant::BinaryPpm),
         Unstoppable,
     )
     .unwrap();

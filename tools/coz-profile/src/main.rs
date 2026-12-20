@@ -64,16 +64,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             (state >> 24) as u8
         })
         .collect();
-    let view = PixelView::from_bytes(&pixels, width, height, &format)?;
-    let encoded = zenbitmaps::encode_farbfeld_view(view.clone(), Unstoppable)?;
+    let view = PixelView::from_bytes(&pixels, width, height, format)?;
+    let enc_cfg = zenbitmaps::FarbfeldEncoderConfig::new();
+    let dec_cfg = zenbitmaps::FarbfeldDecoderConfig::new();
+    let encoded = zenbitmaps::encode_farbfeld(view.clone(), &enc_cfg, Unstoppable)?;
     let run_once = || {
         if encoding {
-            let output = zenbitmaps::encode_farbfeld_view(black_box(view.clone()), Unstoppable)
-                .expect("encode");
+            let output =
+                zenbitmaps::encode_farbfeld(black_box(view.clone()), &enc_cfg, Unstoppable)
+                    .expect("encode");
             black_box(output.as_slice());
         } else {
-            let output =
-                zenbitmaps::decode_farbfeld(black_box(&encoded), Unstoppable).expect("decode");
+            let output = zenbitmaps::decode_farbfeld(black_box(&encoded), &dec_cfg, Unstoppable)
+                .expect("decode");
             black_box(output.as_view().as_contiguous_bytes().unwrap());
         }
         coz::progress!("farbfeld-operation");
@@ -98,9 +101,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     // Full output bytes are checked outside the measured batches.
     let result = if encoding {
-        zenbitmaps::encode_farbfeld_view(view, Unstoppable)?
+        zenbitmaps::encode_farbfeld(view, &enc_cfg, Unstoppable)?
     } else {
-        zenbitmaps::decode_farbfeld(&encoded, Unstoppable)?
+        zenbitmaps::decode_farbfeld(&encoded, &dec_cfg, Unstoppable)?
             .as_view()
             .as_contiguous_bytes()
             .unwrap()

@@ -178,7 +178,7 @@ fn streaming_encoder_swizzles_bgra_and_in_place() {
 }
 
 fn decode_oneshot(data: &[u8]) -> (u32, u32, usize, Vec<u8>) {
-    let out = zenbitmaps::decode_qoi(data, Unstoppable).unwrap();
+    let out = zenbitmaps::decode_qoi(data, &QoiDecoderConfig::new(), Unstoppable).unwrap();
     let ch = out.format().layout().bytes_per_pixel();
     (
         out.width(),
@@ -312,21 +312,39 @@ fn truncated_input_is_an_error_at_every_cut() {
         data.len() - 9,
         data.len() - 1,
     ] {
+        // Default config is strict: every cut (including inside the 8-byte
+        // end marker) must fail across both direct and incremental paths.
         let mut dec = QoiDecoderConfig::new()
             .job()
             .dyn_incremental_decoder(&[])
             .unwrap();
         let mut sink = CollectSink::new();
-        let one_shot = zenbitmaps::decode_qoi(&data[..cut], Unstoppable);
+        let one_shot = zenbitmaps::decode_qoi(&data[..cut], &QoiDecoderConfig::new(), Unstoppable);
+        assert!(
+            matches!(
+                drive_from_slice(&mut *dec, &data[..cut], &mut sink, None, 64),
+                Err(DriveError::Step(StepError::Codec(_)))
+            ),
+            "default strict mode must reject cut {cut}"
+        );
+        assert!(one_shot.is_err(), "cut {cut}: strict paths disagree");
+
+        // Explicit permissive config accepts cuts inside the 8-byte end marker
+        // while still rejecting any cut inside pixel data.
+        let permissive = QoiDecoderConfig::new().with_strict(false);
+        let mut dec = permissive
+            .clone()
+            .job()
+            .dyn_incremental_decoder(&[])
+            .unwrap();
+        let mut sink = CollectSink::new();
+        let one_shot = zenbitmaps::decode_qoi(&data[..cut], &permissive, Unstoppable);
         match drive_from_slice(&mut *dec, &data[..cut], &mut sink, None, 64) {
             Err(DriveError::Step(StepError::Codec(_))) => {
-                assert!(one_shot.is_err(), "cut {cut}: paths disagree")
+                assert!(one_shot.is_err(), "cut {cut}: permissive paths disagree")
             }
-            // Cutting inside the 8-byte end marker leaves every pixel; the
-            // end marker is not pixel data (the inventory classifies it as
-            // skipped), so both paths accept it.
             Ok(_) if cut >= data.len() - 8 => {
-                assert!(one_shot.is_ok(), "cut {cut}: paths disagree");
+                assert!(one_shot.is_ok(), "cut {cut}: permissive paths disagree");
                 assert_eq!(sink.bytes(), &pixels[..]);
             }
             other => panic!("cut {cut}: {other:?}"),
@@ -662,7 +680,9 @@ fn qoi_roundtrips_linear_transfer_through_every_encode_path() {
         }
         let streamed = rows.finish().unwrap();
         assert_eq!(streamed.data(), output.data());
-        let decoded = zenbitmaps::decode_qoi(output.data(), enough::Unstoppable).unwrap();
+        let decoded =
+            zenbitmaps::decode_qoi(output.data(), &QoiDecoderConfig::new(), enough::Unstoppable)
+                .unwrap();
         assert_eq!(decoded.format().transfer(), Some(Transfer::Linear));
         assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap(), expected);
     }
@@ -694,7 +714,7 @@ fn strict_qoi_validates_pixel_count_and_marker_in_all_decode_paths() {
                 .unwrap()
         };
         assert_eq!(
-            zenbitmaps::decode_qoi_strict(data, None, enough::Unstoppable).is_ok(),
+            zenbitmaps::decode_qoi(data, &QoiDecoderConfig::new(), enough::Unstoppable).is_ok(),
             accept
         );
         assert_eq!(
@@ -743,14 +763,17 @@ fn strict_qoi_keeps_all_opcodes_and_both_transfer_flags() {
     for (flag, transfer) in [(0, Transfer::Srgb), (1, Transfer::Linear)] {
         let format = formats::RGBA8_SRGB.clone().with_transfer(transfer).unwrap();
         let view = PixelView::from_bytes(expected.as_flattened(), 3, 3, &format).unwrap();
-        let encoded = zenbitmaps::encode_qoi_view(view, enough::Unstoppable).unwrap();
+        let encoded =
+            zenbitmaps::encode_qoi(view, &QoiEncoderConfig::new(), enough::Unstoppable).unwrap();
         assert_eq!(encoded[13], flag);
         let mut manual = b"qoif\0\0\0\x03\0\0\0\x03\x04\0".to_vec();
         manual[13] = flag;
         manual.extend_from_slice(&stream);
         manual.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 1]);
         for data in [&encoded, &manual] {
-            let decoded = zenbitmaps::decode_qoi_strict(data, None, enough::Unstoppable).unwrap();
+            let decoded =
+                zenbitmaps::decode_qoi(data, &QoiDecoderConfig::new(), enough::Unstoppable)
+                    .unwrap();
             assert_eq!(decoded.format(), &format);
             assert_eq!(
                 decoded.as_view().as_contiguous_bytes().unwrap(),

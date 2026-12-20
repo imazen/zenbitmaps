@@ -33,6 +33,7 @@ mod encode;
 // internal buffer-sizing invariants zenbitmaps itself controls, not
 // adversarial-input-shaped), so it stays a `Display`/`Debug` string.
 pub(crate) use decode::DecodeError;
+pub(crate) use encode::EncodeError;
 
 const QOI_OP_INDEX: u8 = 0x00; /* 00xxxxxx */
 const QOI_OP_DIFF: u8 = 0x40; /* 01xxxxxx */

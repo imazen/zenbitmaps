@@ -27,7 +27,11 @@ const BOMB: &[u8] = &[
 fn rle_decompression_bomb_rejected_fast() {
     let t = Instant::now();
     // A 158-byte file cannot legitimately encode a ~134 MB image: reject it.
-    let r = zenbitmaps::decode_bmp(BOMB, enough::Unstoppable);
+    let r = zenbitmaps::decode_bmp(
+        BOMB,
+        &zenbitmaps::BmpDecoderConfig::new(),
+        enough::Unstoppable,
+    );
     assert!(
         r.is_err(),
         "tiny RLE BMP declaring a huge image must be rejected"

@@ -35,28 +35,87 @@ pub(crate) enum RowFile {
 }
 
 impl RowFile {
-    fn header(
+    fn discards_alpha(self) -> bool {
+        match self {
+            #[cfg(feature = "pnm")]
+            Self::PnmVariant(writer) => writer.discards_alpha(),
+            _ => false,
+        }
+    }
+
+    /// Exact bytes appended per encoded row when fixed-width, or `None` for
+    /// variable-length formats (plain ASCII PNM, Radiance RLE).
+    fn exact_row_bytes(self, width: u32) -> Option<usize> {
+        let _ = width;
+        match self {
+            #[cfg(feature = "pnm")]
+            Self::Pnm(fmt, layout) => {
+                let bpp = match fmt {
+                    crate::pnm::PnmFormat::Pbm => return Some((width as usize).div_ceil(8)),
+                    crate::pnm::PnmFormat::Pgm => {
+                        if layout == PixelLayout::Gray16 {
+                            2
+                        } else {
+                            1
+                        }
+                    }
+                    crate::pnm::PnmFormat::Ppm => {
+                        if layout == PixelLayout::Rgb16 {
+                            6
+                        } else {
+                            3
+                        }
+                    }
+                    crate::pnm::PnmFormat::Pam => layout.bytes_per_pixel(),
+                    crate::pnm::PnmFormat::Pfm => return None,
+                };
+                (width as usize).checked_mul(bpp)
+            }
+            #[cfg(feature = "pnm")]
+            Self::PnmVariant(writer) => writer.exact_row_bytes(width),
+            #[cfg(feature = "farbfeld")]
+            Self::Farbfeld(_) => (width as usize).checked_mul(8),
+            #[cfg(feature = "hdr")]
+            Self::Hdr(_, _) => None,
+        }
+    }
+
+    fn min_row_bytes(self, width: u32) -> usize {
+        self.exact_row_bytes(width).unwrap_or(1)
+    }
+
+    fn allocate_header(
         self,
         width: u32,
         height: u32,
         #[cfg(feature = "hdr")] format: &PixelFormat,
-        #[cfg_attr(not(feature = "pnm"), allow(unused_variables))] stop: &dyn Stop,
+        scratch_est: usize,
+        limits: Option<&Limits>,
     ) -> crate::Result<Vec<u8>> {
         match self {
             #[cfg(feature = "pnm")]
             Self::Pnm(fmt, layout) => {
-                crate::pnm::encode::encode_parts(&[], width, height, 0, layout, fmt, stop)
+                let _ = scratch_est;
+                crate::pnm::encode::allocate_header_bounded(width, height, layout, fmt, limits)
             }
             #[cfg(feature = "pnm")]
-            Self::PnmVariant(writer) => Ok(writer.header(width, height)),
+            Self::PnmVariant(writer) => {
+                let _ = scratch_est;
+                writer.allocate_header(width, height, limits)
+            }
             #[cfg(feature = "farbfeld")]
             Self::Farbfeld(_) => {
+                let _ = scratch_est;
                 if width == 0 {
                     return Err(whereat::at!(BitmapError::InvalidData(
                         "farbfeld width is zero".into()
                     )));
                 }
-                let mut v = Vec::with_capacity(16);
+                crate::limits::check_encode_memory(16, limits)?;
+                let mut v = Vec::new();
+                v.try_reserve_exact(16).map_err(|_| {
+                    whereat::at!(BitmapError::OutOfMemory("farbfeld header".into()))
+                })?;
                 v.extend_from_slice(b"farbfeld");
                 v.extend_from_slice(&width.to_be_bytes());
                 v.extend_from_slice(&height.to_be_bytes());
@@ -64,10 +123,15 @@ impl RowFile {
             }
             #[cfg(feature = "hdr")]
             Self::Hdr(samples, _) => {
-                let mut v = Vec::new();
                 let primaries = crate::hdr::encode::custom_primaries(format);
-                crate::hdr::encode::write_header(&mut v, width, height, samples, primaries);
-                Ok(v)
+                crate::hdr::encode::allocate_header_bounded(
+                    width,
+                    height,
+                    samples,
+                    primaries,
+                    scratch_est,
+                    limits,
+                )
             }
         }
     }
@@ -75,6 +139,7 @@ impl RowFile {
     /// Append the encoded rows of `pixels` (`rows` packed rows) to `out`,
     /// without a header: the bytes the format's one-shot encoder writes
     /// after its header for those rows.
+    #[allow(clippy::too_many_arguments)]
     fn append_rows(
         self,
         pixels: &[u8],
@@ -82,6 +147,7 @@ impl RowFile {
         rows: u32,
         #[cfg(feature = "hdr")] rgbe_scratch: &mut crate::hdr::encode::EncodeScratch,
         out: &mut Vec<u8>,
+        max_out: Option<usize>,
         stop: &dyn Stop,
     ) -> crate::Result<()> {
         match self {
@@ -90,9 +156,12 @@ impl RowFile {
                 crate::pnm::encode::append_rows(pixels, width, rows, layout, fmt, out, stop)
             }
             #[cfg(feature = "pnm")]
-            Self::PnmVariant(writer) => writer.append_rows(pixels, width, rows, out, stop),
+            Self::PnmVariant(writer) => {
+                writer.append_rows_bounded(pixels, width, rows, out, max_out, stop)
+            }
             #[cfg(feature = "farbfeld")]
             Self::Farbfeld(layout) => {
+                let _ = max_out;
                 crate::farbfeld::append_rows(pixels, width, rows, layout, out, stop)
             }
             #[cfg(feature = "hdr")]
@@ -105,6 +174,7 @@ impl RowFile {
                     layout,
                     rgbe_scratch,
                     out,
+                    max_out,
                     stop,
                 )
             }
@@ -144,14 +214,27 @@ impl RowStream {
         if let Some(l) = &limits {
             l.check(width, height).map_err(CodecError::of)?;
         }
+        #[cfg(feature = "hdr")]
+        let scratch_est = match file {
+            RowFile::Hdr(samples, _) => crate::hdr::encode::EncodeScratch::estimated_heap_bytes(
+                width as usize,
+                height as usize,
+                samples,
+            ),
+            #[cfg(any(feature = "pnm", feature = "farbfeld"))]
+            _ => 0,
+        };
+        #[cfg(not(feature = "hdr"))]
+        let scratch_est = 0usize;
         let mut out = OutputBuffer::new();
         *out.vec_mut() = file
-            .header(
+            .allocate_header(
                 width,
                 height,
                 #[cfg(feature = "hdr")]
                 &descriptor,
-                stop,
+                scratch_est,
+                limits.as_ref(),
             )
             .map_err(CodecError::of)?;
         #[cfg(feature = "hdr")]
@@ -203,13 +286,59 @@ impl RowStream {
         if let Some(l) = &self.limits {
             l.check(self.width, total).map_err(CodecError::of)?;
         }
-        super::validate_encode_opacity(&rows, stop)?;
+        if self.file.discards_alpha() {
+            crate::require_display_order(&rows).map_err(CodecError::of)?;
+        } else {
+            super::validate_encode_opacity(&rows, stop)?;
+        }
         // Encode straight into the output buffer: packed strips in one call,
         // strided ones a row at a time (no gathering copy). A strip that fails
         // leaves nothing behind.
         let (file, width) = (self.file, self.width);
+        #[cfg(feature = "hdr")]
+        let scratch_bytes = self.rgbe_scratch.heap_bytes();
+        #[cfg(not(feature = "hdr"))]
+        let scratch_bytes = 0usize;
         let out = self.out.vec_mut();
         let start = out.len();
+        let strip_min = file
+            .min_row_bytes(width)
+            .checked_mul(rows.height() as usize)
+            .ok_or_else(|| {
+                err(BitmapError::DimensionsTooLarge {
+                    width,
+                    height: rows.height(),
+                })
+            })?;
+        crate::limits::check_encode_memory(
+            start
+                .saturating_add(strip_min)
+                .saturating_add(scratch_bytes),
+            self.limits.as_ref(),
+        )
+        .map_err(CodecError::of)?;
+        let max_out = if let Some(max) = self.limits.as_ref().and_then(|l| l.max_memory_bytes) {
+            let Some(avail_u64) = max.checked_sub(scratch_bytes as u64) else {
+                return Err(err(BitmapError::LimitExceeded(alloc::format!(
+                    "encode memory {scratch_bytes} bytes exceeds memory limit {max}"
+                ))));
+            };
+            Some(usize::try_from(avail_u64).unwrap_or(usize::MAX))
+        } else {
+            None
+        };
+        // When a memory cap is active on a fixed-width row format, reserve the
+        // exact strip growth up front so `Vec` doubling cannot overshoot the cap.
+        if max_out.is_some()
+            && let Some(exact_row) = file.exact_row_bytes(width)
+            && let Some(exact_strip) = exact_row.checked_mul(rows.height() as usize)
+        {
+            out.try_reserve_exact(exact_strip).map_err(|_| {
+                err(BitmapError::OutOfMemory(
+                    "row stream output allocation".into(),
+                ))
+            })?;
+        }
         #[cfg(feature = "hdr")]
         let rgbe_scratch = &mut self.rgbe_scratch;
         let written = match rows.as_contiguous_bytes() {
@@ -220,6 +349,7 @@ impl RowStream {
                 #[cfg(feature = "hdr")]
                 rgbe_scratch,
                 out,
+                max_out,
                 stop,
             ),
             None => (0..rows.height()).try_for_each(|y| {
@@ -230,11 +360,19 @@ impl RowStream {
                     #[cfg(feature = "hdr")]
                     rgbe_scratch,
                     out,
+                    max_out,
                     stop,
                 )
             }),
         };
         if let Err(e) = written {
+            out.truncate(start);
+            return Err(CodecError::of(e));
+        }
+        if let Err(e) = crate::limits::check_encode_memory(
+            out.capacity().max(out.len()).saturating_add(scratch_bytes),
+            self.limits.as_ref(),
+        ) {
             out.truncate(start);
             return Err(CodecError::of(e));
         }
@@ -286,6 +424,8 @@ pub(crate) fn pnm_file(desc: &PixelFormat) -> Option<RowFile> {
         (SampleType::U16, ChannelOrder::Rgb) => RowFile::Pnm(PnmFormat::Ppm, PixelLayout::Rgb16),
         (SampleType::U16, ChannelOrder::Rgba) => RowFile::Pnm(PnmFormat::Pam, PixelLayout::Rgba16),
         (SampleType::U8, ChannelOrder::Rgb) => RowFile::Pnm(PnmFormat::Ppm, PixelLayout::Rgb8),
+        (SampleType::U8, ChannelOrder::Bgr) => RowFile::Pnm(PnmFormat::Ppm, PixelLayout::Bgr8),
+        (SampleType::U8, ChannelOrder::Bgrx) => RowFile::Pnm(PnmFormat::Ppm, PixelLayout::Bgrx8),
         (SampleType::U8, ChannelOrder::Rgba) => RowFile::Pnm(PnmFormat::Pam, PixelLayout::Rgba8),
         (SampleType::U8, ChannelOrder::Gray) => RowFile::Pnm(PnmFormat::Pgm, PixelLayout::Gray8),
         (SampleType::U8, ChannelOrder::Bgra) => RowFile::Pnm(PnmFormat::Pam, PixelLayout::Bgra8),

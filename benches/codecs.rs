@@ -33,16 +33,15 @@ fn encode(kind: usize, pixels: &[u8], side: u32, layout: zenpixels::SampleLayout
 fn decode(kind: usize, data: &[u8]) -> Result<zenpixels::PixelCow<'_>> {
     let pixels = match kind {
         0 => return zenbitmaps::decode(data, Unstoppable),
-        1 => zenbitmaps::decode_farbfeld_raster(data, None, Unstoppable),
-        2 => zenbitmaps::decode_bmp_raster(data, None, Unstoppable),
-        3 => zenbitmaps::decode_qoi_raster(data, None, Unstoppable),
-        4 => zenbitmaps::decode_tga_raster(data, None, Unstoppable),
-        5 => zenbitmaps::decode_hdr_raster(
+        1 => zenbitmaps::decode_farbfeld(
             data,
-            zenbitmaps::HdrReadOptions::new(),
-            None,
+            &zenbitmaps::FarbfeldDecoderConfig::new(),
             Unstoppable,
         ),
+        2 => zenbitmaps::decode_bmp(data, &zenbitmaps::BmpDecoderConfig::new(), Unstoppable),
+        3 => zenbitmaps::decode_qoi(data, &zenbitmaps::QoiDecoderConfig::new(), Unstoppable),
+        4 => zenbitmaps::decode_tga(data, &zenbitmaps::TgaDecoderConfig::new(), Unstoppable),
+        5 => zenbitmaps::decode_hdr(data, &zenbitmaps::HdrDecoderConfig::new(), Unstoppable),
         _ => unreachable!(),
     }?;
     Ok(zenpixels::PixelCow::Owned(pixels))

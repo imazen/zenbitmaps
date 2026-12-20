@@ -9,17 +9,15 @@
 
 ## summary
 #
-#   re-exports                                  7
+#   re-exports                                  5
 #
 # per-module pub lines:
-#   (root)                            7
+#   (root)                            5
 
-## items (7 lines)
+## items (5 lines)
 
 pub use PnmDecodeJob
 pub use PnmDecoder
-pub use PnmDecoderConfig
 pub use PnmEncodeJob
 pub use PnmEncoder
-pub use PnmEncoderConfig
 pub use PnmRowEncoder

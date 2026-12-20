@@ -113,6 +113,9 @@ impl<'a> TgaWriteOptions<'a> {
         self.aspect = Some((numerator, denominator));
         self
     }
+    pub(crate) fn postage_stamp(&self) -> Option<&'a PixelView<'a>> {
+        self.metadata.postage_stamp
+    }
 }
 
 /// Optional authored TGA extension and developer records.
@@ -198,7 +201,7 @@ impl ColorEncoding {
         }
         let alpha_type = match format.alpha() {
             AlphaMode::None => 0,
-            AlphaMode::Straight => 3,
+            AlphaMode::Straight | AlphaMode::Opaque => 3,
             AlphaMode::Premultiplied => 4,
             _ => return Err(invalid("TGA writer needs declared alpha association")),
         };
@@ -231,6 +234,25 @@ impl ColorEncoding {
             }
         };
         let color = format.color().clone().with_alpha(AlphaMode::None);
+        let full_range_no_dw = match &color {
+            ColorSpace::Untagged { .. } => true,
+            ColorSpace::Gray {
+                range,
+                diffuse_white,
+                ..
+            }
+            | ColorSpace::Rgb {
+                range,
+                diffuse_white,
+                ..
+            } => *range == zenpixels::SignalRange::Full && diffuse_white.is_none(),
+            _ => false,
+        };
+        if !full_range_no_dw {
+            return Err(invalid(
+                "TGA requires full-range samples with no custom diffuse white",
+            ));
+        }
         if options.gamma.is_some()
             && !matches!(
                 color,
@@ -284,10 +306,38 @@ impl ColorEncoding {
     }
 }
 
+#[cfg(feature = "zencodec")]
+pub(crate) fn validate_format(format: &PixelFormat, options: &TgaWriteOptions<'_>) -> Result<()> {
+    let color = ColorEncoding::from_pixel_format(format, options)?;
+    let step = options.interleave.step();
+    let metadata = &options.metadata;
+    let write_extension = options.extension
+        || options.gamma.is_some()
+        || options.aspect.is_some()
+        || color.alpha_type == 4
+        || metadata.has_extension();
+    if step != 1 && (write_extension || !metadata.developer.is_empty()) {
+        return Err(invalid(
+            "legacy TGA interleave cannot be combined with a TGA 2.0 footer",
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn encode(
     pixels: PixelView<'_>,
     palette: Option<(PixelView<'_>, u16)>,
     options: TgaWriteOptions<'_>,
+    stop: &dyn Stop,
+) -> Result<Vec<u8>> {
+    encode_with_limits(pixels, palette, options, None, stop)
+}
+
+pub(crate) fn encode_with_limits(
+    pixels: PixelView<'_>,
+    palette: Option<(PixelView<'_>, u16)>,
+    options: TgaWriteOptions<'_>,
+    limits: Option<&crate::Limits>,
     stop: &dyn Stop,
 ) -> Result<Vec<u8>> {
     let (width, height) = (pixels.width(), pixels.height());
@@ -295,60 +345,55 @@ pub(crate) fn encode(
         return Err(at!(BitmapError::DimensionsTooLarge { width, height }));
     }
     let rle = options.compression == TgaCompression::RunLength;
-    let mut output = Vec::new();
-    let mut scanlines = Vec::new();
-    if options.metadata.scanline_table {
-        reserve(&mut scanlines, height as usize * 4)?;
-    }
-    reserve(&mut output, 18)?;
-    output.resize(18, 0);
-    output[12..14].copy_from_slice(&(width as u16).to_le_bytes());
-    output[14..16].copy_from_slice(&(height as u16).to_le_bytes());
-    let (color, image_type, pixel_bits, index_bounds) = if let Some((palette, start)) = &palette {
-        let colors = palette.width();
-        let end = u32::from(*start)
-            .checked_add(colors)
-            .filter(|&end| end <= 65_536)
-            .ok_or_else(|| invalid("TGA palette range exceeds 65536"))?;
-        if palette.height() != 1 || !(1..=u32::from(u16::MAX)).contains(&colors) {
-            return Err(invalid(
-                "TGA palette must have one row with 1 through 65535 entries",
-            ));
-        }
-        let color = ColorEncoding::from_pixel_format(palette.format(), &options)?;
-        let index = pixels.format().layout();
-        if color.gray
-            || index.order() != ChannelOrder::Generic(1)
-            || !index.packing().is_full()
-            || !matches!(index.sample(), SampleType::U8 | SampleType::U16)
-        {
-            return Err(invalid(
-                "TGA palette images require RGB entries and generic U8/U16 indices",
-            ));
-        }
-        output[1] = 1;
-        output[3..5].copy_from_slice(&start.to_le_bytes());
-        output[5..7].copy_from_slice(&(colors as u16).to_le_bytes());
-        output[7] = color.bits;
-        let bpp = palette.format().layout().bytes_per_pixel();
-        reserve(&mut output, colors as usize * bpp)?;
-        for pixel in palette.row(0)[..colors as usize * bpp].chunks_exact(bpp) {
-            color.write_pixel(pixel, &mut output);
-        }
-        (
-            color,
-            1,
-            (index.sample().byte_size() * 8) as u8,
-            Some(u32::from(*start)..end),
-        )
-    } else {
-        let color = ColorEncoding::from_pixel_format(pixels.format(), &options)?;
-        let image_type = if color.gray { 3 } else { 2 };
-        let bits = color.bits;
-        (color, image_type, bits, None)
-    };
-    output[2] = image_type + if rle { 8 } else { 0 };
-    output[16] = pixel_bits;
+    let bpp = pixels.format().layout().bytes_per_pixel();
+    let row_bytes = width as usize * bpp;
+
+    let mut header = [0u8; 18];
+    header[12..14].copy_from_slice(&(width as u16).to_le_bytes());
+    header[14..16].copy_from_slice(&(height as u16).to_le_bytes());
+    let (color, image_type, pixel_bits, index_bounds, palette_bytes) =
+        if let Some((palette, start)) = &palette {
+            let colors = palette.width();
+            let end = u32::from(*start)
+                .checked_add(colors)
+                .filter(|&end| end <= 65_536)
+                .ok_or_else(|| invalid("TGA palette range exceeds 65536"))?;
+            if palette.height() != 1 || !(1..=u32::from(u16::MAX)).contains(&colors) {
+                return Err(invalid(
+                    "TGA palette must have one row with 1 through 65535 entries",
+                ));
+            }
+            let color = ColorEncoding::from_pixel_format(palette.format(), &options)?;
+            let index = pixels.format().layout();
+            if color.gray
+                || index.order() != ChannelOrder::Generic(1)
+                || !index.packing().is_full()
+                || !matches!(index.sample(), SampleType::U8 | SampleType::U16)
+            {
+                return Err(invalid(
+                    "TGA palette images require RGB entries and generic U8/U16 indices",
+                ));
+            }
+            header[1] = 1;
+            header[3..5].copy_from_slice(&start.to_le_bytes());
+            header[5..7].copy_from_slice(&(colors as u16).to_le_bytes());
+            header[7] = color.bits;
+            let pal_bpp = palette.format().layout().bytes_per_pixel();
+            (
+                color,
+                1,
+                (index.sample().byte_size() * 8) as u8,
+                Some(u32::from(*start)..end),
+                colors as usize * pal_bpp,
+            )
+        } else {
+            let color = ColorEncoding::from_pixel_format(pixels.format(), &options)?;
+            let image_type = if color.gray { 3 } else { 2 };
+            let bits = color.bits;
+            (color, image_type, bits, None, 0usize)
+        };
+    header[2] = image_type + if rle { 8 } else { 0 };
+    header[16] = pixel_bits;
     let step = options.interleave.step();
     let metadata = &options.metadata;
     let write_extension = options.extension
@@ -362,11 +407,63 @@ pub(crate) fn encode(
         ));
     }
     let descriptor = options.origin.descriptor() | ((step as u8).trailing_zeros() as u8) << 6;
-    output[17] = descriptor | color.alpha_bits;
-    let bpp = pixels.format().layout().bytes_per_pixel();
-    let row_bytes = width as usize * bpp;
+    header[17] = descriptor | color.alpha_bits;
+
+    let scanline_cap = if options.metadata.scanline_table {
+        height as usize * 4
+    } else {
+        0
+    };
+    let row_cap = if rle { row_bytes } else { 0 };
+    let initial_output = if !rle {
+        18usize
+            .checked_add(palette_bytes)
+            .and_then(|n| n.checked_add(row_bytes.saturating_mul(height as usize)))
+            .ok_or_else(|| at!(BitmapError::DimensionsTooLarge { width, height }))?
+    } else {
+        18usize.saturating_add(palette_bytes)
+    };
+    crate::limits::check_encode_memory(
+        initial_output
+            .saturating_add(row_cap)
+            .saturating_add(scanline_cap),
+        limits,
+    )?;
+
+    let mut scanlines = Vec::new();
+    if scanline_cap > 0 {
+        scanlines
+            .try_reserve_exact(scanline_cap)
+            .map_err(|_| at!(BitmapError::OutOfMemory("TGA scanline table".into())))?;
+    }
     let mut row = Vec::new();
-    reserve(&mut row, row_bytes)?;
+    if row_cap > 0 {
+        row.try_reserve_exact(row_cap)
+            .map_err(|_| at!(BitmapError::OutOfMemory("TGA RLE scanline".into())))?;
+    }
+    let max_out = if let Some(max) = limits.and_then(|l| l.max_memory_bytes) {
+        let aux = row.capacity().saturating_add(scanlines.capacity()) as u64;
+        let Some(avail_u64) = max.checked_sub(aux) else {
+            return Err(at!(BitmapError::LimitExceeded(alloc::format!(
+                "TGA encode memory {aux} bytes exceeds memory limit {max}"
+            ))));
+        };
+        Some(usize::try_from(avail_u64).unwrap_or(usize::MAX))
+    } else {
+        None
+    };
+
+    let mut output = Vec::new();
+    reserve_bounded(&mut output, initial_output, max_out)?;
+    output.extend_from_slice(&header);
+    if let Some((palette, _)) = &palette {
+        let colors = palette.width() as usize;
+        let pal_bpp = palette.format().layout().bytes_per_pixel();
+        for pixel in palette.row(0)[..colors * pal_bpp].chunks_exact(pal_bpp) {
+            color.write_pixel(pixel, &mut output);
+        }
+    }
+
     let pixel_start = output.len();
     for file_y in 0..height {
         if options.metadata.scanline_table {
@@ -382,39 +479,68 @@ pub(crate) fn encode(
             height - row_from_origin - 1
         };
         let data = &pixels.row(source_y)[..row_bytes];
-        row.clear();
-        for x in 0..width as usize {
-            let source_x = if descriptor & 0x10 != 0 {
-                width as usize - x - 1
-            } else {
-                x
-            };
-            let pixel = &data[source_x * bpp..(source_x + 1) * bpp];
-            if let Some(bounds) = &index_bounds {
-                let code = match pixel {
-                    [byte] => u16::from(*byte),
-                    [a, b] => u16::from_ne_bytes([*a, *b]),
-                    _ => unreachable!("index format validated"),
-                };
-                if !bounds.contains(&u32::from(code)) {
-                    return Err(invalid("TGA index is outside its palette"));
-                }
-                row.extend_from_slice(&code.to_le_bytes()[..bpp]);
-            } else {
-                color.write_pixel(pixel, &mut row);
-            }
-        }
-        reserve(
-            &mut output,
-            row_bytes + if rle { width as usize } else { 0 },
-        )?;
         if rle {
+            row.clear();
+            for x in 0..width as usize {
+                let source_x = if descriptor & 0x10 != 0 {
+                    width as usize - x - 1
+                } else {
+                    x
+                };
+                let pixel = &data[source_x * bpp..(source_x + 1) * bpp];
+                if let Some(bounds) = &index_bounds {
+                    let code = match pixel {
+                        [byte] => u16::from(*byte),
+                        [a, b] => u16::from_ne_bytes([*a, *b]),
+                        _ => unreachable!("index format validated"),
+                    };
+                    if !bounds.contains(&u32::from(code)) {
+                        return Err(invalid("TGA index is outside its palette"));
+                    }
+                    row.extend_from_slice(&code.to_le_bytes()[..bpp]);
+                } else {
+                    color.write_pixel(pixel, &mut row);
+                }
+            }
+            let rle_len = if max_out.is_some() {
+                super::encode::rle_row_len(&row, bpp)
+            } else {
+                row_bytes + width as usize
+            };
+            reserve_bounded(&mut output, rle_len, max_out)?;
             super::encode::write_rle_row(&row, bpp, &mut output);
         } else {
-            output.extend_from_slice(&row);
+            // Uncompressed rows write directly into the pre-allocated output
+            // buffer with zero per-row heap scratch.
+            for x in 0..width as usize {
+                let source_x = if descriptor & 0x10 != 0 {
+                    width as usize - x - 1
+                } else {
+                    x
+                };
+                let pixel = &data[source_x * bpp..(source_x + 1) * bpp];
+                if let Some(bounds) = &index_bounds {
+                    let code = match pixel {
+                        [byte] => u16::from(*byte),
+                        [a, b] => u16::from_ne_bytes([*a, *b]),
+                        _ => unreachable!("index format validated"),
+                    };
+                    if !bounds.contains(&u32::from(code)) {
+                        return Err(invalid("TGA index is outside its palette"));
+                    }
+                    output.extend_from_slice(&code.to_le_bytes()[..bpp]);
+                } else {
+                    color.write_pixel(pixel, &mut output);
+                }
+            }
         }
     }
-    let developer_offset = write_developer(&mut output, metadata.developer, stop)?;
+    drop(row);
+    let max_out = limits.and_then(|l| l.max_memory_bytes).map(|max| {
+        let aux = scanlines.capacity() as u64;
+        usize::try_from(max.saturating_sub(aux)).unwrap_or(usize::MAX)
+    });
+    let developer_offset = write_developer(&mut output, metadata.developer, max_out, stop)?;
     let mut extension_offset = 0;
     if write_extension {
         use super::extension::SIZE;
@@ -439,10 +565,16 @@ pub(crate) fn encode(
             }
         }
         if !scanlines.is_empty() {
-            extension[490..494].copy_from_slice(&append(&mut output, &scanlines)?.to_le_bytes());
+            extension[490..494]
+                .copy_from_slice(&append_bounded(&mut output, &scanlines, max_out)?.to_le_bytes());
         }
+        drop(scanlines);
+        let max_out = limits
+            .and_then(|l| l.max_memory_bytes)
+            .map(|max| usize::try_from(max).unwrap_or(usize::MAX));
         if let Some(table) = metadata.correction {
-            extension[482..486].copy_from_slice(&append(&mut output, table)?.to_le_bytes());
+            extension[482..486]
+                .copy_from_slice(&append_bounded(&mut output, table, max_out)?.to_le_bytes());
         }
         if let Some(stamp) = metadata.postage_stamp {
             let w = stamp.width() as usize;
@@ -461,19 +593,36 @@ pub(crate) fn encode(
                 extension: false,
                 ..options
             };
-            let encoded = encode(stamp.clone(), palette, stamp_options, stop)?;
-            let stamp_offset = append(&mut output, &[w as u8, h as u8])?;
-            append(
-                &mut output,
-                &encoded[pixel_start..pixel_start + w * h * bpp],
+            let stamp_limits = limits.map(|l| {
+                let mut sub = l.clone();
+                if let Some(max) = sub.max_memory_bytes {
+                    sub.max_memory_bytes = Some(max.saturating_sub(output.capacity() as u64));
+                }
+                sub
+            });
+            let encoded = encode_with_limits(
+                stamp.reborrow(),
+                palette,
+                stamp_options,
+                stamp_limits.as_ref(),
+                stop,
             )?;
+            let stamp_max_out = max_out.map(|m| m.saturating_sub(encoded.capacity()));
+            let stamp_offset = offset(&output)?;
+            reserve_bounded(&mut output, 2 + w * h * bpp, stamp_max_out)?;
+            output.extend_from_slice(&[w as u8, h as u8]);
+            output.extend_from_slice(&encoded[pixel_start..pixel_start + w * h * bpp]);
+            drop(encoded);
             extension[486..490].copy_from_slice(&stamp_offset.to_le_bytes());
         }
         extension[494] = color.alpha_type;
-        extension_offset = append(&mut output, &extension)?;
+        extension_offset = append_bounded(&mut output, &extension, max_out)?;
     }
+    let max_out = limits
+        .and_then(|l| l.max_memory_bytes)
+        .map(|max| usize::try_from(max).unwrap_or(usize::MAX));
     if extension_offset != 0 || developer_offset != 0 {
-        reserve(&mut output, 26)?;
+        reserve_bounded(&mut output, 26, max_out)?;
         output.extend_from_slice(&extension_offset.to_le_bytes());
         output.extend_from_slice(&developer_offset.to_le_bytes());
         output.extend_from_slice(super::extension::SIGNATURE);
@@ -481,15 +630,23 @@ pub(crate) fn encode(
     Ok(output)
 }
 
-fn write_developer(output: &mut Vec<u8>, entries: &[(u16, &[u8])], stop: &dyn Stop) -> Result<u32> {
+fn write_developer(
+    output: &mut Vec<u8>,
+    entries: &[(u16, &[u8])],
+    max_out: Option<usize>,
+    stop: &dyn Stop,
+) -> Result<u32> {
     if entries.is_empty() {
         return Ok(0);
     }
     let count =
         u16::try_from(entries.len()).map_err(|_| invalid("too many TGA developer entries"))?;
+    let dir_bytes = 2 + entries.len() * 10;
+    let dir_max = max_out.map(|m| m.saturating_sub(output.capacity()));
     let mut directory = Vec::new();
-    reserve(&mut directory, 2 + entries.len() * 10)?;
+    reserve_bounded(&mut directory, dir_bytes, dir_max)?;
     directory.extend_from_slice(&count.to_le_bytes());
+    let inner_max = max_out.map(|m| m.saturating_sub(directory.capacity()));
     for (tag, payload) in entries {
         stop.check()
             .map_err(|reason| at!(BitmapError::from(reason)))?;
@@ -499,7 +656,7 @@ fn write_developer(output: &mut Vec<u8>, entries: &[(u16, &[u8])], stop: &dyn St
         location
             .checked_add(len)
             .ok_or_else(|| invalid("TGA developer data exceeds u32"))?;
-        reserve(output, payload.len())?;
+        reserve_bounded(output, payload.len(), inner_max)?;
         for chunk in payload.chunks(16384) {
             stop.check()
                 .map_err(|reason| at!(BitmapError::from(reason)))?;
@@ -509,16 +666,16 @@ fn write_developer(output: &mut Vec<u8>, entries: &[(u16, &[u8])], stop: &dyn St
         directory.extend_from_slice(&location.to_le_bytes());
         directory.extend_from_slice(&len.to_le_bytes());
     }
-    append(output, &directory)
+    append_bounded(output, &directory, inner_max)
 }
 
 fn offset(output: &[u8]) -> Result<u32> {
     u32::try_from(output.len()).map_err(|_| invalid("TGA metadata offset exceeds u32"))
 }
 
-fn append(output: &mut Vec<u8>, bytes: &[u8]) -> Result<u32> {
+fn append_bounded(output: &mut Vec<u8>, bytes: &[u8], max_out: Option<usize>) -> Result<u32> {
     let at = offset(output)?;
-    reserve(output, bytes.len())?;
+    reserve_bounded(output, bytes.len(), max_out)?;
     output.extend_from_slice(bytes);
     Ok(at)
 }
@@ -530,8 +687,114 @@ fn invalid(message: &'static str) -> crate::At<BitmapError> {
     ))
 }
 
-fn reserve(output: &mut Vec<u8>, additional: usize) -> Result<()> {
-    output
-        .try_reserve(additional)
-        .map_err(|_| at!(BitmapError::OutOfMemory("TGA output".into())))
+fn reserve_bounded(output: &mut Vec<u8>, additional: usize, max_out: Option<usize>) -> Result<()> {
+    if let Some(max) = max_out {
+        let new_len = output.len().checked_add(additional).ok_or_else(|| {
+            at!(BitmapError::LimitExceeded(alloc::format!(
+                "TGA output exceeds memory limit {max}"
+            )))
+        })?;
+        if new_len > max {
+            return Err(at!(BitmapError::LimitExceeded(alloc::format!(
+                "TGA encode memory {new_len} bytes exceeds memory limit {max}"
+            ))));
+        }
+        if output.capacity() < new_len {
+            output
+                .try_reserve_exact(new_len - output.len())
+                .map_err(|_| at!(BitmapError::OutOfMemory("TGA output".into())))?;
+        }
+        Ok(())
+    } else {
+        output
+            .try_reserve(additional)
+            .map_err(|_| at!(BitmapError::OutOfMemory("TGA output".into())))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Limits;
+    use enough::Unstoppable;
+
+    #[test]
+    fn auxiliary_developer_and_postage_stamp_charge_simultaneous_allocations() {
+        let px = [10u8, 20, 30];
+        let view = PixelView::from_bytes(&px, 1, 1, PixelFormat::RGB8_SRGB).unwrap();
+
+        // Developer directory: 5 empty entries -> 52 B directory alongside 21 B output (73 B on
+        // admission) and 73 B output + 52 B directory = 125 B peak before directory drops (final
+        // file is 73 + 26 = 99 B).
+        let empty_entries: [(u16, &[u8]); 5] = [(1, &[]), (2, &[]), (3, &[]), (4, &[]), (5, &[])];
+        let dev_opts = TgaWriteOptions::new().with_metadata(TgaMetadata {
+            developer: &empty_entries,
+            ..TgaMetadata::new()
+        });
+        let uncapped_dev = encode_with_limits(view.clone(), None, dev_opts, None, &Unstoppable)
+            .expect("uncapped developer TGA");
+        assert_eq!(uncapped_dev.len(), 99);
+        // Directory admission itself requires 21 B existing output + 52 B directory = 73 B.
+        let dev_72 = Limits {
+            max_memory_bytes: Some(72),
+            ..Default::default()
+        };
+        assert!(
+            encode_with_limits(view.clone(), None, dev_opts, Some(&dev_72), &Unstoppable).is_err(),
+            "developer directory admission must charge existing output capacity"
+        );
+        // Simultaneous peak is output(21 + 52 = 73) + directory(52) = 125 B.
+        let dev_124 = Limits {
+            max_memory_bytes: Some(124),
+            ..Default::default()
+        };
+        assert!(
+            encode_with_limits(view.clone(), None, dev_opts, Some(&dev_124), &Unstoppable).is_err(),
+            "developer directory must charge output + directory simultaneously"
+        );
+        let dev_125 = Limits {
+            max_memory_bytes: Some(125),
+            ..Default::default()
+        };
+        let bounded_dev =
+            encode_with_limits(view.clone(), None, dev_opts, Some(&dev_125), &Unstoppable)
+                .expect("developer TGA should succeed at exact 125 B simultaneous peak");
+        assert_eq!(bounded_dev, uncapped_dev);
+
+        // Postage stamp: 1x1 RGB8 main (21 B) + 16x16 RGB8 stamp (encoded = 18 + 768 = 786 B
+        // live while appending 2 + 768 = 770 B to output -> 21 + 770 = 791 B output + 786 B
+        // encoded = 1,577 B simultaneous peak > final 21 + 770 + 495 + 26 = 1,312 B!).
+        let stamp_px = alloc::vec![42u8; 16 * 16 * 3];
+        let stamp_view = PixelView::from_bytes(&stamp_px, 16, 16, PixelFormat::RGB8_SRGB).unwrap();
+        let stamp_opts = TgaWriteOptions::new().with_metadata(TgaMetadata {
+            postage_stamp: Some(&stamp_view),
+            ..TgaMetadata::new()
+        });
+        let uncapped_stamp = encode_with_limits(view.clone(), None, stamp_opts, None, &Unstoppable)
+            .expect("uncapped stamp TGA");
+        assert_eq!(uncapped_stamp.len(), 1_312);
+        let stamp_1576 = Limits {
+            max_memory_bytes: Some(1_576),
+            ..Default::default()
+        };
+        assert!(
+            encode_with_limits(
+                view.clone(),
+                None,
+                stamp_opts,
+                Some(&stamp_1576),
+                &Unstoppable
+            )
+            .is_err(),
+            "postage stamp must charge output + encoded stamp simultaneously"
+        );
+        let stamp_1577 = Limits {
+            max_memory_bytes: Some(1_577),
+            ..Default::default()
+        };
+        let bounded_stamp =
+            encode_with_limits(view, None, stamp_opts, Some(&stamp_1577), &Unstoppable)
+                .expect("stamp TGA should succeed at exact 1,577 B simultaneous peak");
+        assert_eq!(bounded_stamp, uncapped_stamp);
+    }
 }

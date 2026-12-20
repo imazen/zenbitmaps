@@ -793,4 +793,485 @@ fn streaming_decoders_zero_steady_allocs_and_bounded_peak_ram() {
         );
         assert!(peak_pump < frame_rgba_bytes / 4);
     }
+
+    // ── Exact peak-allocation proofs for capped encoders (zero transient overshoot) ──
+    {
+        use zenbitmaps::{Limits, PnmEncoderConfig, PnmVariant, encode_pnm};
+        use zencodec::ResourceLimits;
+        use zencodec::encode::{EncodeDeclaration, EncodeJob, EncoderConfig, RowEncoder};
+
+        // 1x1 Plain PGM ("P2\n1 1\n255\n" = 11 B + "255\n" = 4 B -> 15 B total).
+        let pgm_px = [255u8];
+        let pgm_view = PixelView::from_bytes(&pgm_px, 1, 1, PixelFormat::GRAY8_SRGB).unwrap();
+        let pgm_decl = EncodeDeclaration::new(1, 1, PixelFormat::GRAY8_SRGB);
+
+        let (pgm_row_out, _, pgm_row_peak) = measure_allocs(|| {
+            let mut enc = PnmEncoderConfig::new()
+                .with_variant(PnmVariant::PlainPgm)
+                .job()
+                .with_limits(ResourceLimits::none().with_max_memory(15))
+                .row_encoder(&pgm_decl)
+                .unwrap();
+            enc.push_rows(pgm_view.clone()).unwrap();
+            enc.finish().unwrap().into_vec()
+        });
+        assert_eq!(pgm_row_out.as_slice(), b"P2\n1 1\n255\n255\n");
+        assert!(
+            pgm_row_peak <= 15,
+            "1x1 Plain PGM row encoder peak live bytes {pgm_row_peak} exceeded 15-byte cap"
+        );
+
+        let pgm_cfg = PnmEncoderConfig::new()
+            .with_variant(PnmVariant::PlainPgm)
+            .with_limits(Limits {
+                max_memory_bytes: Some(15),
+                ..Default::default()
+            });
+        let (pgm_direct, _, pgm_direct_peak) =
+            measure_allocs(|| encode_pnm(pgm_view, &pgm_cfg, Unstoppable).unwrap());
+        assert_eq!(pgm_direct.as_slice(), b"P2\n1 1\n255\n255\n");
+        assert!(
+            pgm_direct_peak <= 15,
+            "1x1 Plain PGM direct encode peak live bytes {pgm_direct_peak} exceeded 15-byte cap"
+        );
+
+        // Strided 1x2 Gray8 native binary PGM (stride=2, "P5\n1 2\n255\n" = 11 B + 2 B = 13 B):
+        // zero gather copy, fails at cap=12 before allocating, succeeds at cap=13 with peak <= 13 B.
+        let gray_fmt = PixelFormat::GRAY8_SRGB;
+        let strided_gray = [10u8, 0xFF, 20u8, 0xFF];
+        let strided_view = PixelView::new(&strided_gray, 1, 2, 2, &gray_fmt).unwrap();
+        let pgm_bin_12 = PnmEncoderConfig::new()
+            .with_variant(PnmVariant::BinaryPgm)
+            .with_limits(Limits {
+                max_memory_bytes: Some(12),
+                ..Default::default()
+            });
+        assert!(encode_pnm(strided_view.clone(), &pgm_bin_12, Unstoppable).is_err());
+        // Wide strided 512x2 Gray8 (stride=520) under 200 B cap must never allocate a 1024 B gather.
+        let wide_strided_gray = vec![7u8; 520 * 2];
+        let wide_gray_view = PixelView::new(&wide_strided_gray, 512, 2, 520, &gray_fmt).unwrap();
+        let pgm_bin_200 = PnmEncoderConfig::new()
+            .with_variant(PnmVariant::BinaryPgm)
+            .with_limits(Limits {
+                max_memory_bytes: Some(200),
+                ..Default::default()
+            });
+        let (wide_err, _, wide_err_peak) =
+            measure_allocs(|| encode_pnm(wide_gray_view, &pgm_bin_200, Unstoppable));
+        assert!(wide_err.is_err());
+        assert!(
+            wide_err_peak < 1024,
+            "rejected strided 512x2 PGM allocated {wide_err_peak} B (>= 1024 B gather)"
+        );
+        let pgm_bin_13 = PnmEncoderConfig::new()
+            .with_variant(PnmVariant::BinaryPgm)
+            .with_limits(Limits {
+                max_memory_bytes: Some(13),
+                ..Default::default()
+            });
+        let (bin_ok, _, bin_ok_peak) =
+            measure_allocs(|| encode_pnm(strided_view, &pgm_bin_13, Unstoppable).unwrap());
+        assert_eq!(bin_ok.as_slice(), b"P5\n1 2\n255\n\x0a\x14");
+        assert!(
+            bin_ok_peak <= 13,
+            "strided native binary PGM peak live bytes {bin_ok_peak} exceeded 13-byte cap"
+        );
+    }
+
+    #[cfg(feature = "hdr")]
+    {
+        use zenbitmaps::{HdrCompression, HdrEncoderConfig, HdrSamplePolicy, Limits, encode_hdr};
+        use zencodec::ResourceLimits;
+        use zencodec::encode::{EncodeDeclaration, EncodeJob, Encoder, EncoderConfig, RowEncoder};
+
+        // 1x1 linear RGB float [0.5, 0.25, 0.125] with Quantize: 99 B header + 4 B RGBE = 103 B
+        // output + 4 B scanline scratch = 107 B simultaneous peak.
+        let hdr_px: [f32; 3] = [0.5, 0.25, 0.125];
+        let hdr_view = PixelView::from_samples(&hdr_px, 1, 1, PixelFormat::RGBF32_LINEAR).unwrap();
+        let cap_103 = HdrEncoderConfig::new()
+            .with_sample_policy(HdrSamplePolicy::Quantize)
+            .with_limits(Limits {
+                max_memory_bytes: Some(103),
+                ..Default::default()
+            });
+        assert!(encode_hdr(hdr_view.clone(), &cap_103, Unstoppable).is_err());
+        assert!(
+            cap_103
+                .job()
+                .encoder()
+                .unwrap()
+                .encode(hdr_view.clone())
+                .is_err()
+        );
+
+        let cap_107 = HdrEncoderConfig::new()
+            .with_sample_policy(HdrSamplePolicy::Quantize)
+            .with_limits(Limits {
+                max_memory_bytes: Some(107),
+                ..Default::default()
+            });
+        let (hdr_direct, _, hdr_direct_peak) =
+            measure_allocs(|| encode_hdr(hdr_view.clone(), &cap_107, Unstoppable).unwrap());
+        assert_eq!(hdr_direct.len(), 103);
+        assert_eq!(hdr_direct.capacity(), 103);
+        assert!(
+            hdr_direct_peak <= 107,
+            "1x1 direct HDR peak live bytes {hdr_direct_peak} exceeded 107-byte cap"
+        );
+
+        let (hdr_generic, _, hdr_generic_peak) = measure_allocs(|| {
+            HdrEncoderConfig::new()
+                .with_sample_policy(HdrSamplePolicy::Quantize)
+                .job()
+                .with_limits(ResourceLimits::none().with_max_memory(107))
+                .encoder()
+                .unwrap()
+                .encode(hdr_view.clone())
+                .unwrap()
+                .into_vec()
+        });
+        assert_eq!(hdr_generic, hdr_direct);
+        assert_eq!(hdr_generic.capacity(), 103);
+        assert!(
+            hdr_generic_peak <= 107,
+            "1x1 generic HDR peak live bytes {hdr_generic_peak} exceeded 107-byte cap"
+        );
+
+        // Strided 16x2 all-zero RGBF32 (stride=204 B): zero 384-byte gather copy.
+        // Header (100 B) + 2 RLE rows (24 B) + 64 B scratch = 188 B peak:
+        // succeeds under 200 B cap with peak <= 200 B, and fails at 150 B without allocating 384 B.
+        let hdr_fmt = PixelFormat::RGBF32_LINEAR;
+        let strided_hdr_buf = vec![0u8; 204 * 2];
+        let strided_hdr_view = PixelView::new(&strided_hdr_buf, 16, 2, 204, &hdr_fmt).unwrap();
+        let (strided_hdr_ok, _, strided_hdr_peak) = measure_allocs(|| {
+            HdrEncoderConfig::new()
+                .with_sample_policy(HdrSamplePolicy::Quantize)
+                .job()
+                .with_limits(ResourceLimits::none().with_max_memory(200))
+                .encoder()
+                .unwrap()
+                .encode(strided_hdr_view.clone())
+                .unwrap()
+                .into_vec()
+        });
+        assert!(!strided_hdr_ok.is_empty());
+        assert!(
+            strided_hdr_peak <= 200,
+            "strided 16x2 HDR peak live bytes {strided_hdr_peak} exceeded 200 B cap"
+        );
+        let (strided_hdr_err, _, strided_hdr_err_peak) = measure_allocs(|| {
+            HdrEncoderConfig::new()
+                .with_sample_policy(HdrSamplePolicy::Quantize)
+                .job()
+                .with_limits(ResourceLimits::none().with_max_memory(150))
+                .encoder()
+                .unwrap()
+                .encode(strided_hdr_view)
+        });
+        assert!(strided_hdr_err.is_err());
+        assert!(
+            strided_hdr_err_peak < 384,
+            "strided 16x2 HDR allocated {strided_hdr_err_peak} B (>= 384 B gather) before failing"
+        );
+
+        // Buffered 1x1 RGBF32 Flat HDR RowEncoder: 12 B retained frame + 4 B scratch + 103 B
+        // output = 119 B peak. Must fail at 107 B and 118 B, succeed at 119 B with peak <= 119 B.
+        let hdr_decl = EncodeDeclaration::new(1, 1, PixelFormat::RGBF32_LINEAR);
+        for cap in [107u64, 118u64] {
+            let res = HdrEncoderConfig::new()
+                .with_compression(HdrCompression::Flat)
+                .with_sample_policy(HdrSamplePolicy::Quantize)
+                .job()
+                .with_limits(ResourceLimits::none().with_max_memory(cap))
+                .row_encoder(&hdr_decl)
+                .and_then(|mut enc| {
+                    enc.push_rows(hdr_view.clone())?;
+                    enc.finish()
+                });
+            assert!(
+                res.is_err(),
+                "buffered 1x1 Flat HDR row encoder must reject cap={cap} (peak=119 B)"
+            );
+        }
+        let (buf_hdr_out, _, buf_hdr_peak) = measure_allocs(|| {
+            let mut enc = HdrEncoderConfig::new()
+                .with_compression(HdrCompression::Flat)
+                .with_sample_policy(HdrSamplePolicy::Quantize)
+                .job()
+                .with_limits(ResourceLimits::none().with_max_memory(119))
+                .row_encoder(&hdr_decl)
+                .unwrap();
+            enc.push_rows(hdr_view).unwrap();
+            enc.finish().unwrap().into_vec()
+        });
+        assert_eq!(buf_hdr_out, hdr_direct);
+        assert!(
+            buf_hdr_peak <= 119,
+            "buffered 1x1 Flat HDR row encoder peak live bytes {buf_hdr_peak} exceeded 119-byte cap"
+        );
+    }
+
+    #[cfg(feature = "qoi")]
+    {
+        use zenbitmaps::QoiEncoderConfig;
+        use zencodec::ResourceLimits;
+        use zencodec::encode::{EncodeDeclaration, EncodeJob, RowEncoder};
+
+        let black = [0u8, 0, 0];
+        let qoi_view = PixelView::from_bytes(&black, 1, 1, PixelFormat::RGB8_SRGB).unwrap();
+        let qoi_decl = EncodeDeclaration::new(1, 1, PixelFormat::RGB8_SRGB);
+        let (qoi_out, _, qoi_peak) = measure_allocs(|| {
+            let mut enc = QoiEncoderConfig::new()
+                .job()
+                .with_limits(ResourceLimits::none().with_max_memory(25))
+                .row_encoder(&qoi_decl)
+                .unwrap();
+            enc.push_rows(qoi_view).unwrap();
+            enc.finish().unwrap().into_vec()
+        });
+        assert_eq!(qoi_out.len(), 23);
+        assert!(
+            qoi_peak <= 25,
+            "1x1 QOI row encoder peak live bytes {qoi_peak} exceeded 25-byte cap"
+        );
+    }
+
+    // ── Sol delta sibling witnesses: strided TGA, buffered PFM, buffered BMP compaction ──
+    #[cfg(feature = "tga")]
+    {
+        use zenbitmaps::{Limits, TgaEncoderConfig, encode_tga};
+        use zencodec::ResourceLimits;
+        use zencodec::encode::{EncodeJob, Encoder, EncoderConfig};
+
+        // 1x2 RGB8 TGA with 6-byte stride (18 B header + 6 B pixels = 24 B exact, zero row scratch).
+        let rgb_fmt = PixelFormat::RGB8_SRGB;
+        let strided_tga = [10u8, 20, 30, 0xAA, 0xBB, 0xCC, 40, 50, 60, 0xDD, 0xEE, 0xFF];
+        let strided_tga_view = PixelView::new(&strided_tga, 1, 2, 6, &rgb_fmt).unwrap();
+        let tga_cap23 = TgaEncoderConfig::new().with_limits(Limits {
+            max_memory_bytes: Some(23),
+            ..Default::default()
+        });
+        assert!(encode_tga(strided_tga_view.clone(), &tga_cap23, Unstoppable).is_err());
+        assert!(
+            tga_cap23
+                .job()
+                .encoder()
+                .unwrap()
+                .encode(strided_tga_view.clone())
+                .is_err()
+        );
+
+        let tga_cap24 = TgaEncoderConfig::new().with_limits(Limits {
+            max_memory_bytes: Some(24),
+            ..Default::default()
+        });
+        let (tga_direct, _, tga_direct_peak) = measure_allocs(|| {
+            encode_tga(strided_tga_view.clone(), &tga_cap24, Unstoppable).unwrap()
+        });
+        assert_eq!(tga_direct.len(), 24);
+        assert_eq!(tga_direct.capacity(), 24);
+        assert!(
+            tga_direct_peak <= 24,
+            "strided 1x2 TGA direct peak live bytes {tga_direct_peak} exceeded 24-byte cap"
+        );
+
+        let (tga_generic, _, tga_generic_peak) = measure_allocs(|| {
+            TgaEncoderConfig::new()
+                .job()
+                .with_limits(ResourceLimits::none().with_max_memory(24))
+                .encoder()
+                .unwrap()
+                .encode(strided_tga_view)
+                .unwrap()
+                .into_vec()
+        });
+        assert_eq!(tga_generic, tga_direct);
+        assert_eq!(tga_generic.capacity(), 24);
+        assert!(
+            tga_generic_peak <= 24,
+            "strided 1x2 TGA generic peak live bytes {tga_generic_peak} exceeded 24-byte cap"
+        );
+    }
+
+    {
+        use zenbitmaps::PnmEncoderConfig;
+        use zencodec::ResourceLimits;
+        use zencodec::encode::{EncodeDeclaration, EncodeJob, EncoderConfig, RowEncoder};
+
+        // 1x1 RGBF32 buffered PFM ([0.5, 0.25, 0.125]): 12 B retained frame + 24 B PFM = 36 B exact.
+        let pfm_px: [f32; 3] = [0.5, 0.25, 0.125];
+        let pfm_view = PixelView::from_samples(&pfm_px, 1, 1, PixelFormat::RGBF32_LINEAR).unwrap();
+        let pfm_decl = EncodeDeclaration::new(1, 1, PixelFormat::RGBF32_LINEAR);
+        assert!(
+            PnmEncoderConfig::new()
+                .job()
+                .with_limits(ResourceLimits::none().with_max_memory(35))
+                .row_encoder(&pfm_decl)
+                .and_then(|mut enc| {
+                    enc.push_rows(pfm_view.clone())?;
+                    enc.finish()
+                })
+                .is_err()
+        );
+        let (pfm_out, _, pfm_peak) = measure_allocs(|| {
+            let mut enc = PnmEncoderConfig::new()
+                .job()
+                .with_limits(ResourceLimits::none().with_max_memory(36))
+                .row_encoder(&pfm_decl)
+                .unwrap();
+            enc.push_rows(pfm_view).unwrap();
+            enc.finish().unwrap().into_vec()
+        });
+        assert_eq!(pfm_out.len(), 24);
+        assert!(
+            pfm_peak <= 36,
+            "buffered 1x1 PFM row encoder peak live bytes {pfm_peak} exceeded 36-byte cap"
+        );
+    }
+
+    #[cfg(feature = "bmp")]
+    {
+        use zenbitmaps::BmpEncoderConfig;
+        use zencodec::ResourceLimits;
+        use zencodec::encode::{EncodeDeclaration, EncodeJob, EncoderConfig, RowEncoder};
+
+        // 64x1 RGBA8 [17, x, 19, 255] buffered BMP under 634-byte cap (256 B retained + 378 B V4
+        // RGBA8 BMP = 634 B): skips optional compaction rather than peaking at 734 B.
+        let mut rgba = Vec::with_capacity(64 * 4);
+        for x in 0..64u8 {
+            rgba.extend_from_slice(&[17, x, 19, 255]);
+        }
+        let bmp_view = PixelView::from_bytes(&rgba, 64, 1, PixelFormat::RGBA8_SRGB).unwrap();
+        let bmp_decl = EncodeDeclaration::new(64, 1, PixelFormat::RGBA8_SRGB);
+        let (bmp_out, _, bmp_peak) = measure_allocs(|| {
+            let mut enc = BmpEncoderConfig::new()
+                .job()
+                .with_limits(ResourceLimits::none().with_max_memory(634))
+                .row_encoder(&bmp_decl)
+                .unwrap();
+            enc.push_rows(bmp_view).unwrap();
+            enc.finish().unwrap().into_vec()
+        });
+        assert!(!bmp_out.is_empty());
+        assert!(
+            bmp_peak <= 634,
+            "buffered 64x1 RGBA8 BMP row encoder peak live bytes {bmp_peak} exceeded 634-byte cap"
+        );
+    }
+
+    // ── Sol compaction metadata-free witnesses: 256x1 RGBA8 sRGB ──
+    {
+        use zencodec::ResourceLimits;
+        use zencodec::encode::{EncodeJob, Encoder, EncoderConfig};
+
+        let mut rgba = Vec::with_capacity(256 * 4);
+        for x in 0..256u32 {
+            rgba.push((x & 0xFF) as u8);
+            rgba.push((47 * x + 4) as u8);
+            rgba.push((61 * x + 19) as u8);
+            rgba.push(255);
+        }
+        let view = PixelView::from_bytes(&rgba, 256, 1, PixelFormat::RGBA8_SRGB).unwrap();
+
+        // PNM: 768 B compacted slab + 781 B P6 output = 1,549 B exact (Arc<ColorOrigin> freed).
+        {
+            let uncapped = zenbitmaps::PnmEncoderConfig::new()
+                .job()
+                .encoder()
+                .unwrap()
+                .encode(view.clone())
+                .unwrap()
+                .into_vec();
+            let (out, _, peak) = measure_allocs(|| {
+                zenbitmaps::PnmEncoderConfig::new()
+                    .job()
+                    .with_limits(ResourceLimits::none().with_max_memory(1_549))
+                    .encoder()
+                    .unwrap()
+                    .encode(view.clone())
+                    .unwrap()
+                    .into_vec()
+            });
+            assert_eq!(out, uncapped);
+            assert!(
+                peak <= 1_549,
+                "compacted 256x1 RGBA8 PNM peak live bytes {peak} exceeded 1,549-byte cap"
+            );
+        }
+
+        #[cfg(feature = "tga")]
+        {
+            // TGA: 768 B compacted slab + 786 B RGB8 TGA = 1,554 B exact.
+            let uncapped = zenbitmaps::TgaEncoderConfig::new()
+                .job()
+                .encoder()
+                .unwrap()
+                .encode(view.clone())
+                .unwrap()
+                .into_vec();
+            let (out, _, peak) = measure_allocs(|| {
+                zenbitmaps::TgaEncoderConfig::new()
+                    .job()
+                    .with_limits(ResourceLimits::none().with_max_memory(1_554))
+                    .encoder()
+                    .unwrap()
+                    .encode(view.clone())
+                    .unwrap()
+                    .into_vec()
+            });
+            assert_eq!(out, uncapped);
+            assert!(
+                peak <= 1_554,
+                "compacted 256x1 RGBA8 TGA peak live bytes {peak} exceeded 1,554-byte cap"
+            );
+        }
+
+        #[cfg(feature = "qoi")]
+        {
+            // QOI: 768 B compacted slab + 1,046 B RGB8 QOI = 1,814 B exact.
+            let uncapped = zenbitmaps::QoiEncoderConfig::new()
+                .job()
+                .encoder()
+                .unwrap()
+                .encode(view.clone())
+                .unwrap()
+                .into_vec();
+            let (out, _, peak) = measure_allocs(|| {
+                zenbitmaps::QoiEncoderConfig::new()
+                    .job()
+                    .with_limits(ResourceLimits::none().with_max_memory(1_814))
+                    .encoder()
+                    .unwrap()
+                    .encode(view.clone())
+                    .unwrap()
+                    .into_vec()
+            });
+            assert_eq!(out, uncapped);
+            assert!(
+                peak <= 1_814,
+                "compacted 256x1 RGBA8 QOI peak live bytes {peak} exceeded 1,814-byte cap"
+            );
+        }
+
+        #[cfg(feature = "bmp")]
+        {
+            // BMP: 768 B compacted slab + 822 B 24-bit BMP = 1,590 B peak when compacted (2,102 B
+            // threshold), and uncompacted V4 RGBA8 (1,146 B) when below threshold.
+            let (out, _, peak) = measure_allocs(|| {
+                zenbitmaps::BmpEncoderConfig::new()
+                    .job()
+                    .with_limits(ResourceLimits::none().with_max_memory(2_102))
+                    .encoder()
+                    .unwrap()
+                    .encode(view)
+                    .unwrap()
+                    .into_vec()
+            });
+            assert_eq!(out.len(), 822);
+            assert!(
+                peak <= 1_590,
+                "compacted 256x1 RGBA8 BMP peak live bytes {peak} exceeded 1,590 B"
+            );
+        }
+    }
 }

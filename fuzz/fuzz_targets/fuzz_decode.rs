@@ -6,6 +6,10 @@ fuzz_target!(|data: &[u8]| {
     let _ = zenbitmaps::decode(data, enough::Unstoppable);
 
     // Try each format explicitly — must never panic
-    let _ = zenbitmaps::decode_bmp(data, enough::Unstoppable);
-    let _ = zenbitmaps::decode_farbfeld(data, enough::Unstoppable);
+    let _ = zenbitmaps::decode_bmp(data, &zenbitmaps::BmpDecoderConfig::new(), enough::Unstoppable);
+    let _ = zenbitmaps::decode_farbfeld(
+        data,
+        &zenbitmaps::FarbfeldDecoderConfig::new(),
+        enough::Unstoppable,
+    );
 });

@@ -4,7 +4,8 @@
     feature = "bmp",
     feature = "qoi",
     feature = "tga",
-    feature = "hdr"
+    feature = "hdr",
+    feature = "ico"
 ))]
 #![cfg(feature = "zencodec")]
 use std::borrow::Cow;
@@ -107,6 +108,22 @@ fn all_available_formats_accept_strided_fixtures_and_honor_contracts() {
     check(QoiEncoderConfig::new(), QoiDecoderConfig::new(), pixels());
     #[cfg(feature = "tga")]
     check(TgaEncoderConfig::new(), TgaDecoderConfig::new(), pixels());
+    #[cfg(feature = "ico")]
+    {
+        let rgba = [
+            1, 2, 3, 255, 4, 5, 6, 128, 255, 255, 255, 255, 7, 8, 9, 64, 10, 11, 12, 0,
+        ];
+        check(
+            IcoEncoderConfig::new(),
+            IcoDecoderConfig::new(),
+            PixelView::new(&rgba, 2, 2, 12, &formats::RGBA8_SRGB).unwrap(),
+        );
+        check(
+            IcoEncoderConfig::new().with_entry_format(IcoEntryFormat::Bitmap),
+            IcoDecoderConfig::new(),
+            PixelView::new(&rgba, 2, 2, 12, &formats::RGBA8_SRGB).unwrap(),
+        );
+    }
     #[cfg(feature = "hdr")]
     {
         let bytes: Vec<u8> = [
@@ -198,6 +215,8 @@ fn adapters_refuse_unrepresentable_packing_color_and_alpha() {
     refuse_format(zenbitmaps::QoiEncoderConfig::new(), p(), &[64, 0, 0, 128]);
     #[cfg(feature = "tga")]
     refuse_format(zenbitmaps::TgaEncoderConfig::new(), p(), &[64, 0, 0, 128]);
+    #[cfg(feature = "ico")]
+    refuse_format(zenbitmaps::IcoEncoderConfig::new(), p(), &[64, 0, 0, 128]);
 
     #[cfg(feature = "farbfeld")]
     let linear = PixelFormat::RGB8_SRGB

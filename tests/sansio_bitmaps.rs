@@ -640,7 +640,12 @@ fn hdr_srgb_encoder_linearizes_one_shot_and_rows() {
     let mut rows = cfg.job().row_encoder(&decl).unwrap();
     rows.push_rows(pixels()).unwrap();
     assert_eq!(whole.data(), rows.finish().unwrap().data());
-    let raw = zenbitmaps::decode_hdr(whole.data(), Unstoppable).unwrap();
+    let raw = zenbitmaps::decode_hdr(
+        whole.data(),
+        &zenbitmaps::HdrDecoderConfig::new(),
+        Unstoppable,
+    )
+    .unwrap();
     let r = f32::from_ne_bytes(
         raw.as_view().as_contiguous_bytes().unwrap()[..4]
             .try_into()
@@ -688,9 +693,11 @@ fn bmp_files() {
 #[cfg(feature = "tga")]
 #[test]
 fn tga_files() {
-    let cfg = zenbitmaps::TgaDecoderConfig::new();
+    let default_cfg = zenbitmaps::TgaDecoderConfig::new();
+    let fast_cfg = zenbitmaps::TgaDecoderConfig::new().with_extension_color(false);
     for f in ["gray8.tga", "rgb24.tga"] {
-        check_file(f, cfg.clone(), &fixture(f));
+        check_file(f, default_cfg.clone(), &fixture(f));
+        check_file(f, fast_cfg.clone(), &fixture(f));
     }
     let rgba = noise(19 * 7 * 4, 10);
     let tga = crate::pixel_fixtures::encode_tga(
@@ -701,10 +708,24 @@ fn tga_files() {
         Unstoppable,
     )
     .unwrap();
-    check_file_with_streaming("encoded rgba (bottom-up)", cfg.clone(), &tga, Some(false));
+    check_file_with_streaming(
+        "encoded rgba (bottom-up, default)",
+        default_cfg.clone(),
+        &tga,
+        Some(false),
+    );
+    check_file_with_streaming(
+        "encoded rgba (bottom-up, no-ext)",
+        fast_cfg.clone(),
+        &tga,
+        Some(false),
+    );
 
     // Synthetic TGA matrix: top-down/bottom-up, LTR/RTL, raw/RLE (with cross-row runs).
-    for (name, data, streams) in [
+    // With default extension_color = true, incremental decoding waits for EOF to
+    // inspect any TGA 2.0 footer (`streams_before_eof == Some(false)`). Opting out
+    // with `with_extension_color(false)` preserves pre-EOF streaming on top-down files.
+    for (name, data, fast_streams) in [
         (
             "topdown raw rgb24",
             make_tga(19, 11, 24, true, false, false, 201),
@@ -751,7 +772,18 @@ fn tga_files() {
             false,
         ),
     ] {
-        check_file_with_streaming(name, cfg.clone(), &data, Some(streams));
+        check_file_with_streaming(
+            &format!("{name} (default)"),
+            default_cfg.clone(),
+            &data,
+            Some(false),
+        );
+        check_file_with_streaming(
+            &format!("{name} (no-ext)"),
+            fast_cfg.clone(),
+            &data,
+            Some(fast_streams),
+        );
     }
 }
 
@@ -878,23 +910,26 @@ fn still_stream_pump_transcodes_match_one_shot() {
         assert_eq!(round, want_px, "top-down BMP -> PPM via StillStreamPump");
     }
 
-    // 3. Top-down RLE TGA -> QOI
+    // 3. Top-down RLE TGA -> QOI (default waits for TGA 2.0 footer; opting out streams before EOF)
     #[cfg(all(feature = "tga", feature = "qoi"))]
     {
         let tga = make_tga(64, 48, 32, true, false, true, 303);
         let want_px = one_shot(&zenbitmaps::TgaDecoderConfig::new(), &tga).unwrap();
-        let dec = zenbitmaps::TgaDecoderConfig::new()
-            .job()
-            .dyn_incremental_decoder(&[])
-            .unwrap();
-        let sink = EncoderSink::new(zenbitmaps::QoiEncoderConfig::new().job());
-        let (got_qoi, _, streams) = run_still_pump(dec, sink, &tga, 512);
-        assert_eq!(streams, Some(true));
-        let round = one_shot(&zenbitmaps::QoiDecoderConfig::new(), &got_qoi).unwrap();
-        assert_eq!(
-            round, want_px,
-            "top-down RLE TGA -> QOI via StillStreamPump"
-        );
+        for (ext_color, expect_streams) in [(true, false), (false, true)] {
+            let dec = zenbitmaps::TgaDecoderConfig::new()
+                .with_extension_color(ext_color)
+                .job()
+                .dyn_incremental_decoder(&[])
+                .unwrap();
+            let sink = EncoderSink::new(zenbitmaps::QoiEncoderConfig::new().job());
+            let (got_qoi, _, streams) = run_still_pump(dec, sink, &tga, 512);
+            assert_eq!(streams, Some(expect_streams));
+            let round = one_shot(&zenbitmaps::QoiDecoderConfig::new(), &got_qoi).unwrap();
+            assert_eq!(
+                round, want_px,
+                "top-down RLE TGA -> QOI via StillStreamPump (extension_color={ext_color})"
+            );
+        }
     }
 
     // 4. HDR -> PNM (PFM/RGBF32) round-trip
@@ -1237,9 +1272,21 @@ fn bmp_rows_match_one_shot_and_hold_to_the_declaration() {
     short.push_rows(rows(2)).unwrap();
     assert!(short.finish().is_err(), "fewer rows than declared");
     assert!(
-        row_enc(w, h, PixelFormat::GRAY8_SRGB).is_err(),
-        "BMP stores no gray"
+        row_enc(w, h, PixelFormat::RGBA16_SRGB).is_err(),
+        "BMP stores no 16-bit RGBA"
     );
+    // Gray8 is supported uniformly across direct, one-shot, and row encoders.
+    let gray_data = noise((w * h) as usize, 24);
+    let gray_view = PixelView::new(&gray_data, w, h, w as usize, &formats::GRAY8_SRGB).unwrap();
+    let gray_direct = zenbitmaps::encode_bmp(
+        gray_view.clone(),
+        &zenbitmaps::BmpEncoderConfig::new(),
+        Unstoppable,
+    )
+    .unwrap();
+    let mut gray_rows = row_enc(w, h, PixelFormat::GRAY8_SRGB).unwrap();
+    gray_rows.push_rows(gray_view).unwrap();
+    assert_eq!(gray_rows.finish().unwrap().data(), gray_direct.as_slice());
     assert!(
         row_enc(w, h, desc.clone()).unwrap().finish().is_err(),
         "finish without rows"

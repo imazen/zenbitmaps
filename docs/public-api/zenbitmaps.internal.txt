@@ -9,26 +9,29 @@
 
 ## summary
 #
-#   inherent methods                            5
+#   inherent methods                            6
 #   re-exports                                  4
-#   trait roster entries (type × trait)        29
+#   trait roster entries (type × trait)        31
 #
 # per-module pub lines:
-#   (root)                            9
+#   (root)                            8
+#   ico                               1
+#   pnm                               1
 
-## items (9 lines)
+## items (10 lines)
 
 pub fn BmpCalibration::assert_fields_are_eq(&self)
 pub fn BmpColorReference<'a>::assert_fields_are_eq(&self)
 pub fn BmpRasterOptions::assert_fields_are_eq(&self)
-pub fn PamInfo::assert_fields_are_eq(&self)
 pub fn PnmIntegerOptions::assert_fields_are_eq(&self)
+pub fn ico::IcoEntrySelection::assert_fields_are_eq(&self)
+pub fn pnm::PamInfo::assert_fields_are_eq(&self)
 pub use Bgr
 pub use Bgra
 pub use Rgb
 pub use Rgba
 
-## trait impls (29 types)
+## trait impls (31 types)
 
 BmpCalibration: TrivialClone
 BmpColorReference<'a>: TrivialClone
@@ -59,3 +62,5 @@ TgaOrigin: TrivialClone
 TgaWriteOptions<'a>: TrivialClone
 UnsupportedKind: TrivialClone
 dib::Compression: TrivialClone
+ico::IcoEntryFormat: TrivialClone
+ico::IcoEntrySelection: TrivialClone

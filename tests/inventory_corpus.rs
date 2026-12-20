@@ -218,7 +218,8 @@ fn bmp_corpus() {
 
 /// These corpus files contain tightly packed B/G/A/R bytes in bottom-up order.
 fn check_short_dib_pixels(file: &[u8], start: usize, has_alpha: bool) {
-    let actual = zenbitmaps::decode_bmp(file, enough::Unstoppable).unwrap();
+    let actual =
+        zenbitmaps::decode_bmp(file, &BmpDecoderConfig::new(), enough::Unstoppable).unwrap();
     assert_eq!((actual.width(), actual.height()), (127, 64));
     assert_eq!(actual.format().layout(), zenpixels::SampleLayout::RGBA8);
     let stride = 127 * 4;

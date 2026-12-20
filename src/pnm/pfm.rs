@@ -80,9 +80,10 @@ impl PfmOptions {
     }
 }
 
-pub(crate) fn encode_view(
+pub(crate) fn encode_view_with_limits(
     pixels: PixelView<'_>,
     options: PfmOptions,
+    limits: Option<&crate::Limits>,
     stop: &dyn Stop,
 ) -> Result<Vec<u8>> {
     let format = pixels.format();
@@ -96,24 +97,41 @@ pub(crate) fn encode_view(
             "PFM requires linear RGB or grayscale f32 pixels".into(),
         )));
     };
-    write(
+    write_with_limits(
         pixels.width(),
         pixels.height(),
         layout,
         options,
+        limits,
         |row| pixels.row(row),
         stop,
     )
 }
 
-pub(crate) fn write<'a>(
+pub(crate) fn write_with_limits<'a>(
     width: u32,
     height: u32,
     layout: PixelLayout,
     options: PfmOptions,
+    limits: Option<&crate::Limits>,
     row: impl Fn(u32) -> &'a [u8],
     stop: &dyn Stop,
 ) -> Result<Vec<u8>> {
+    struct ByteCounter(usize);
+    impl core::fmt::Write for ByteCounter {
+        fn write_str(&mut self, s: &str) -> core::fmt::Result {
+            self.0 += s.len();
+            Ok(())
+        }
+    }
+    struct VecWriter<'b>(&'b mut Vec<u8>);
+    impl core::fmt::Write for VecWriter<'_> {
+        fn write_str(&mut self, s: &str) -> core::fmt::Result {
+            self.0.extend_from_slice(s.as_bytes());
+            Ok(())
+        }
+    }
+
     let magic = match layout {
         PixelLayout::GrayF32 => "Pf",
         PixelLayout::RgbF32 => "PF",
@@ -127,21 +145,30 @@ pub(crate) fn write<'a>(
     let little = options.byte_order == PfmByteOrder::LittleEndian;
     let scale = options.scale;
     let signed_scale = if little { -scale } else { scale };
-    let header = alloc::format!("{magic}\n{width} {height}\n{signed_scale:?}\n");
+    let write_hdr = |dst: &mut dyn core::fmt::Write| {
+        let _ = core::fmt::write(
+            dst,
+            format_args!("{magic}\n{width} {height}\n{signed_scale:?}\n"),
+        );
+    };
+    let mut counter = ByteCounter(0);
+    write_hdr(&mut counter);
+    let hdr_len = counter.0;
     let bad_size = || at!(BitmapError::DimensionsTooLarge { width, height });
     let row_bytes = (width as usize)
         .checked_mul(layout.bytes_per_pixel())
         .ok_or_else(bad_size)?;
     let total_bytes = row_bytes
         .checked_mul(height as usize)
-        .and_then(|bytes| bytes.checked_add(header.len()))
+        .and_then(|bytes| bytes.checked_add(hdr_len))
         .ok_or_else(bad_size)?;
+    crate::limits::check_encode_memory(total_bytes, limits)?;
     stop.check()
         .map_err(|reason| at!(BitmapError::from(reason)))?;
     let mut out = Vec::new();
     out.try_reserve_exact(total_bytes)
         .map_err(|_| at!(BitmapError::OutOfMemory("PFM output".into())))?;
-    out.extend_from_slice(header.as_bytes());
+    write_hdr(&mut VecWriter(&mut out));
     for y in (0..height).rev() {
         let data = &row(y)[..row_bytes];
         for block in data.chunks(64 * 1024) {

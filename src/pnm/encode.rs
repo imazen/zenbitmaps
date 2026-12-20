@@ -9,75 +9,56 @@ use alloc::format;
 use alloc::vec::Vec;
 use enough::Stop;
 
-/// Encode pixels to PNM format.
-pub(crate) fn encode_pnm(
-    pixels: &[u8],
-    width: u32,
-    height: u32,
-    layout: PixelLayout,
-    fmt: PnmFormat,
-    stop: &dyn Stop,
-) -> crate::Result<Vec<u8>> {
-    let w = width as usize;
-    let h = height as usize;
-    let expected = w
-        .checked_mul(h)
-        .and_then(|wh| wh.checked_mul(layout.bytes_per_pixel()))
-        .ok_or_else(|| whereat::at!(BitmapError::DimensionsTooLarge { width, height }))?;
-    if pixels.len() < expected {
-        return Err(whereat::at!(BitmapError::BufferTooSmall {
-            needed: expected,
-            actual: pixels.len(),
-        }));
-    }
-
-    stop.check()
-        .map_err(|r| whereat::at!(BitmapError::from(r)))?;
-
-    match fmt {
-        PnmFormat::Pbm => Err(whereat::at!(BitmapError::UnsupportedVariant(
-            UnsupportedKind::Type,
-            "PBM encode not supported, use PGM (encode_pgm)".into(),
-        ))),
-        PnmFormat::Pgm => encode_pgm(pixels, width, height, w, h, layout, stop),
-        PnmFormat::Ppm => encode_ppm(pixels, width, height, w, h, layout, stop),
-        PnmFormat::Pam => encode_pam(pixels, width, height, w, h, layout, stop),
-        PnmFormat::Pfm => encode_pfm(pixels, width, height, w, layout, stop),
+struct ByteCounter(usize);
+impl core::fmt::Write for ByteCounter {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        self.0 += s.len();
+        Ok(())
     }
 }
 
-#[cfg(feature = "zencodec")]
-/// Encode `rows` rows of `pixels` under a header that names `height`. With
-/// `rows == 0` the result is the header alone; with `rows == height` it is
-/// [`encode_pnm`]. The streaming encoder writes the final header once and
-/// each strip's rows without one, so a streamed file is byte-identical to a
-/// one-shot encode of the same pixels. PFM stores rows bottom-up and is not
-/// split this way.
-pub(crate) fn encode_parts(
-    pixels: &[u8],
+struct VecWriter<'a>(&'a mut Vec<u8>);
+impl core::fmt::Write for VecWriter<'_> {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        self.0.extend_from_slice(s.as_bytes());
+        Ok(())
+    }
+}
+
+fn write_pnm_header(
+    out: &mut impl core::fmt::Write,
     width: u32,
     height: u32,
-    rows: u32,
     layout: PixelLayout,
     fmt: PnmFormat,
-    stop: &dyn Stop,
-) -> crate::Result<Vec<u8>> {
-    let w = width as usize;
-    let h = rows as usize;
-    let expected = w
-        .checked_mul(h)
-        .and_then(|wh| wh.checked_mul(layout.bytes_per_pixel()))
-        .ok_or_else(|| whereat::at!(BitmapError::DimensionsTooLarge { width, height }))?;
-    if pixels.len() < expected {
-        return Err(whereat::at!(BitmapError::BufferTooSmall {
-            needed: expected,
-            actual: pixels.len(),
-        }));
-    }
+) -> crate::Result<()> {
     match fmt {
-        PnmFormat::Pgm => encode_pgm(pixels, width, height, w, h, layout, stop),
-        PnmFormat::Ppm => encode_ppm(pixels, width, height, w, h, layout, stop),
-        PnmFormat::Pam => encode_pam(pixels, width, height, w, h, layout, stop),
+        PnmFormat::Pgm => {
+            let maxval = if layout == PixelLayout::Gray16 {
+                65535
+            } else {
+                255
+            };
+            let _ = write!(out, "P5\n{width} {height}\n{maxval}\n");
+            Ok(())
+        }
+        PnmFormat::Ppm => {
+            let maxval = if layout == PixelLayout::Rgb16 {
+                65535
+            } else {
+                255
+            };
+            let _ = write!(out, "P6\n{width} {height}\n{maxval}\n");
+            Ok(())
+        }
+        PnmFormat::Pam => {
+            let (depth, tupltype, maxval) = pam_params(layout)?;
+            let _ = write!(
+                out,
+                "P7\nWIDTH {width}\nHEIGHT {height}\nDEPTH {depth}\nMAXVAL {maxval}\nTUPLTYPE {tupltype}\nENDHDR\n"
+            );
+            Ok(())
+        }
         PnmFormat::Pbm | PnmFormat::Pfm => Err(whereat::at!(BitmapError::UnsupportedVariant(
             UnsupportedKind::Type,
             "PBM and PFM are not split into header and rows".into(),
@@ -85,7 +66,98 @@ pub(crate) fn encode_parts(
     }
 }
 
-#[cfg(feature = "zencodec")]
+/// Encode a (possibly strided) native PNM view directly into ONE exact-capacity
+/// output buffer with zero contiguous gather copy, enforcing `limits` before
+/// allocating a single heap byte.
+pub(crate) fn encode_native_view_bounded(
+    pixels: zenpixels::PixelView<'_>,
+    layout: PixelLayout,
+    fmt: PnmFormat,
+    limits: Option<&crate::Limits>,
+    stop: &dyn Stop,
+) -> crate::Result<Vec<u8>> {
+    let (width, height) = (pixels.width(), pixels.height());
+    let w = width as usize;
+    let h = height as usize;
+    let out_bpp = match fmt {
+        PnmFormat::Pgm => {
+            if layout == PixelLayout::Gray16 {
+                2usize
+            } else {
+                1usize
+            }
+        }
+        PnmFormat::Ppm => {
+            if layout == PixelLayout::Rgb16 {
+                6usize
+            } else {
+                3usize
+            }
+        }
+        PnmFormat::Pam => layout.bytes_per_pixel(),
+        PnmFormat::Pbm | PnmFormat::Pfm => {
+            return Err(whereat::at!(BitmapError::UnsupportedVariant(
+                UnsupportedKind::Type,
+                "PBM and PFM are not split into header and rows".into(),
+            )));
+        }
+    };
+    let mut counter = ByteCounter(0);
+    write_pnm_header(&mut counter, width, height, layout, fmt)?;
+    let hdr_len = counter.0;
+    let total = w
+        .checked_mul(h)
+        .and_then(|px| px.checked_mul(out_bpp))
+        .and_then(|body| body.checked_add(hdr_len))
+        .ok_or_else(|| whereat::at!(BitmapError::DimensionsTooLarge { width, height }))?;
+    crate::limits::check_encode_memory(total, limits)?;
+    stop.check()
+        .map_err(|r| whereat::at!(BitmapError::from(r)))?;
+    let mut out = Vec::new();
+    out.try_reserve_exact(total)
+        .map_err(|_| whereat::at!(BitmapError::OutOfMemory("PNM output".into())))?;
+    write_pnm_header(&mut VecWriter(&mut out), width, height, layout, fmt)?;
+    if let Some(bytes) = pixels.as_contiguous_bytes() {
+        append_rows(bytes, width, height, layout, fmt, &mut out, stop)?;
+    } else {
+        let row_bytes = w
+            .checked_mul(layout.bytes_per_pixel())
+            .ok_or_else(|| whereat::at!(BitmapError::DimensionsTooLarge { width, height }))?;
+        for y in 0..height {
+            append_rows(
+                &pixels.row(y)[..row_bytes],
+                width,
+                1,
+                layout,
+                fmt,
+                &mut out,
+                stop,
+            )?;
+        }
+    }
+    Ok(out)
+}
+
+/// Measure and allocate a PNM header in one exact-capacity buffer without any
+/// transient `String` allocation, enforcing `limits` before allocating.
+pub(crate) fn allocate_header_bounded(
+    width: u32,
+    height: u32,
+    layout: PixelLayout,
+    fmt: PnmFormat,
+    limits: Option<&crate::Limits>,
+) -> crate::Result<Vec<u8>> {
+    let mut counter = ByteCounter(0);
+    write_pnm_header(&mut counter, width, height, layout, fmt)?;
+    let hdr_len = counter.0;
+    crate::limits::check_encode_memory(hdr_len, limits)?;
+    let mut out = Vec::new();
+    out.try_reserve_exact(hdr_len)
+        .map_err(|_| whereat::at!(BitmapError::OutOfMemory("PNM header".into())))?;
+    write_pnm_header(&mut VecWriter(&mut out), width, height, layout, fmt)?;
+    Ok(out)
+}
+
 /// Append `rows` packed rows of `pixels` (`width` wide) to `out` without a
 /// header: the bytes [`encode_pnm`] writes after its header for those rows.
 /// The streaming encoder writes each strip this way, straight into its output
@@ -145,25 +217,6 @@ fn extend_copy_polled(
         out.extend_from_slice(chunk);
     }
     Ok(())
-}
-
-fn encode_pgm(
-    pixels: &[u8],
-    width: u32,
-    height: u32,
-    w: usize,
-    h: usize,
-    layout: PixelLayout,
-    stop: &dyn Stop,
-) -> crate::Result<Vec<u8>> {
-    let deep = layout == PixelLayout::Gray16;
-    let maxval = if deep { 65535 } else { 255 };
-    let header = format!("P5\n{width} {height}\n{maxval}\n");
-    let mut out = Vec::with_capacity(header.len() + w * h * if deep { 2 } else { 1 });
-    out.extend_from_slice(header.as_bytes());
-
-    write_pgm_rows(pixels, w, h, layout, &mut out, stop)?;
-    Ok(out)
 }
 
 /// The P5 rows of `pixels` (`h` packed rows of `w` pixels), appended to `out`.
@@ -247,25 +300,6 @@ fn write_pgm_rows(
     Ok(())
 }
 
-fn encode_ppm(
-    pixels: &[u8],
-    width: u32,
-    height: u32,
-    w: usize,
-    h: usize,
-    layout: PixelLayout,
-    stop: &dyn Stop,
-) -> crate::Result<Vec<u8>> {
-    let deep = layout == PixelLayout::Rgb16;
-    let maxval = if deep { 65535 } else { 255 };
-    let header = format!("P6\n{width} {height}\n{maxval}\n");
-    let mut out = Vec::with_capacity(header.len() + w * h * if deep { 6 } else { 3 });
-    out.extend_from_slice(header.as_bytes());
-
-    write_ppm_rows(pixels, w, h, layout, &mut out, stop)?;
-    Ok(out)
-}
-
 /// The P6 rows of `pixels` (`h` packed rows of `w` pixels), appended to `out`.
 fn write_ppm_rows(
     pixels: &[u8],
@@ -346,32 +380,6 @@ fn write_ppm_rows(
     }
 
     Ok(())
-}
-
-fn encode_pam(
-    pixels: &[u8],
-    width: u32,
-    height: u32,
-    w: usize,
-    h: usize,
-    layout: PixelLayout,
-    stop: &dyn Stop,
-) -> crate::Result<Vec<u8>> {
-    let (depth, tupltype, maxval) = pam_params(layout)?;
-
-    let header = format!(
-        "P7\nWIDTH {width}\nHEIGHT {height}\nDEPTH {depth}\nMAXVAL {maxval}\nTUPLTYPE {tupltype}\nENDHDR\n"
-    );
-
-    let pixel_count = w * h;
-    // Capacity by byte width, not channel count: `Gray16` has DEPTH 1 but two
-    // bytes per pixel, so `pixel_count * depth` would under-allocate by half.
-    let out_bytes = pixel_count * layout.bytes_per_pixel();
-    let mut out = Vec::with_capacity(header.len() + out_bytes);
-    out.extend_from_slice(header.as_bytes());
-
-    write_pam_rows(pixels, w, h, layout, &mut out, stop)?;
-    Ok(out)
 }
 
 /// The P7 rows of `pixels` (`h` packed rows of `w` pixels), appended to `out`.
@@ -504,30 +512,6 @@ fn pam_params(layout: PixelLayout) -> crate::Result<(u32, &'static str, u32)> {
             )));
         }
     })
-}
-
-fn encode_pfm(
-    pixels: &[u8],
-    width: u32,
-    height: u32,
-    w: usize,
-    layout: PixelLayout,
-    stop: &dyn Stop,
-) -> crate::Result<Vec<u8>> {
-    let stride = w
-        .checked_mul(layout.bytes_per_pixel())
-        .ok_or_else(|| whereat::at!(BitmapError::DimensionsTooLarge { width, height }))?;
-    super::pfm::write(
-        width,
-        height,
-        layout,
-        super::pfm::PfmOptions::new(),
-        |row| {
-            let start = row as usize * stride;
-            &pixels[start..start + stride]
-        },
-        stop,
-    )
 }
 
 #[cfg(test)]

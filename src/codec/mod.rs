@@ -16,10 +16,11 @@ use zencodec::{ImageFormat, ImageInfo, Metadata, ResourceLimits};
     feature = "pnm",
     feature = "farbfeld",
     feature = "bmp",
-    feature = "qoi"
+    feature = "qoi",
+    feature = "ico"
 ))]
 use zenpixels::ChannelOrder;
-#[cfg(test)]
+#[cfg(all(test, feature = "rgb", feature = "imgref"))]
 use zenpixels::ColorSpace;
 #[cfg(any(
     feature = "pnm",
@@ -42,15 +43,16 @@ use zenpixels::{PixelFormat, PixelView};
 use crate::error::BitmapError;
 use crate::limits::Limits;
 
-/// Source encoding details shared by all bitmap formats (PNM, BMP, Farbfeld).
+/// Source encoding details shared by all lossless bitmap formats.
 ///
-/// All three are lossless and have no meaningful quality metric.
+/// Lossless bitmap formats have no meaningful quality metric.
 #[cfg(any(
     feature = "pnm",
     feature = "farbfeld",
     feature = "bmp",
     feature = "qoi",
-    feature = "tga"
+    feature = "tga",
+    feature = "ico"
 ))]
 #[derive(Debug, Clone, Copy)]
 pub struct BitmapSourceEncoding;
@@ -60,7 +62,8 @@ pub struct BitmapSourceEncoding;
     feature = "farbfeld",
     feature = "bmp",
     feature = "qoi",
-    feature = "tga"
+    feature = "tga",
+    feature = "ico"
 ))]
 impl zencodec::decode::SourceEncodingDetails for BitmapSourceEncoding {
     fn source_generic_quality(&self) -> Option<f32> {
@@ -160,7 +163,8 @@ mod row_stream;
         feature = "farbfeld",
         feature = "bmp",
         feature = "tga",
-        feature = "hdr"
+        feature = "hdr",
+        feature = "ico"
     )),
     allow(dead_code)
 )]
@@ -190,6 +194,11 @@ pub use qoi_codec::*;
 mod hdr_codec;
 #[cfg(feature = "hdr")]
 pub use hdr_codec::*;
+
+#[cfg(feature = "ico")]
+mod ico_codec;
+#[cfg(feature = "ico")]
+pub use ico_codec::*;
 
 #[cfg(feature = "tga")]
 mod tga_codec;
@@ -225,6 +234,76 @@ pub(crate) fn reduce_for_raw_encode(
         None
     }
 }
+
+/// Compacted single-slab pixel buffer whose `Arc<ColorOrigin>` and
+/// `Arc<HdrMetadata>` heap wrappers have been unwrapped onto the stack via
+/// [`PixelBuf::try_into_parts`], leaving only `parts.storage` on the heap.
+#[cfg(any(feature = "pnm", feature = "bmp", feature = "qoi", feature = "tga"))]
+pub(crate) struct CompactedPixels {
+    parts: zenpixels::PixelBufParts,
+    claims: zenpixels::SampleClaims,
+}
+
+#[cfg(any(feature = "pnm", feature = "bmp", feature = "qoi", feature = "tga"))]
+impl CompactedPixels {
+    /// Exact live heap capacity held by this compacted raster buffer.
+    pub(crate) fn held_bytes(&self) -> usize {
+        self.parts.storage.byte_capacity()
+    }
+
+    /// Borrow as a [`PixelView`] with zero heap allocation.
+    pub(crate) fn as_view(&self) -> PixelView<'_> {
+        let slice = &self.parts.storage.as_bytes()[self.parts.byte_offset..];
+        PixelView::new(
+            slice,
+            self.parts.width,
+            self.parts.height,
+            self.parts.stride_bytes,
+            &self.parts.format,
+        )
+        .expect("PixelBufParts geometry is already validated")
+        .with_origin(&self.parts.origin)
+        .with_hdr_ref(&self.parts.hdr)
+        .with_orientation(self.parts.orientation)
+        .with_assumed_claims(self.claims)
+    }
+}
+
+/// Attempt optional lossless dead-lane compaction only when the active
+/// `max_memory_bytes` cap (if any) leaves enough headroom for the temporary
+/// compacted buffer plus its encoded output (`min_output_bytes`).
+///
+/// Unwraps `PixelBuf` into [`CompactedPixels`] immediately so the converter's
+/// `Arc<ColorOrigin>` and `Arc<HdrMetadata>` heap allocations are freed before
+/// any encoded output buffer is allocated. When `max_memory_bytes` is tight,
+/// skips optional compaction rather than allocating a second raster buffer
+/// alongside the output.
+#[cfg(any(feature = "pnm", feature = "bmp", feature = "qoi", feature = "tga"))]
+pub(crate) fn reduce_for_raw_encode_bounded(
+    pixels: &PixelView<'_>,
+    limits: Option<&Limits>,
+    min_output_bytes: usize,
+    can_encode: impl Fn(&PixelFormat) -> bool,
+) -> Option<CompactedPixels> {
+    if let Some(max) = limits.and_then(|l| l.max_memory_bytes) {
+        let frame = (pixels.width() as u64)
+            .saturating_mul(pixels.height() as u64)
+            .saturating_mul(pixels.format().layout().bytes_per_pixel() as u64);
+        // Reserve headroom for alignment rounding (up to 63 B) plus the
+        // temporary `Arc<ColorOrigin>` / `Arc<HdrMetadata>` allocated by
+        // `compact_to_buf` before `try_into_parts` frees them.
+        let needed = frame
+            .saturating_add(min_output_bytes as u64)
+            .saturating_add(256);
+        if needed > max {
+            return None;
+        }
+    }
+    let buf = reduce_for_raw_encode(pixels, can_encode)?;
+    let claims = buf.attached_claims();
+    let parts = buf.try_into_parts().ok()?;
+    Some(CompactedPixels { parts, claims })
+}
 #[cfg(feature = "tga")]
 pub use tga_codec::*;
 
@@ -232,6 +311,7 @@ pub use tga_codec::*;
 // Shared helpers
 // ══════════════════════════════════════════════════════════════════════
 
+#[cfg(feature = "qoi")]
 pub(crate) fn contiguous_bytes<'a>(
     pixels: &PixelView<'a>,
 ) -> Result<Cow<'a, [u8]>, whereat::At<zencodec::CodecError>> {
@@ -239,6 +319,48 @@ pub(crate) fn contiguous_bytes<'a>(
         zenpixels::BufferError::AllocationFailed => BitmapError::OutOfMemory(e.to_string()).into(),
         _ => BitmapError::InvalidData(e.to_string()).into(),
     })
+}
+
+/// Deduct `held` live heap bytes from the effective `max_memory_bytes` budget
+/// stored in `(limits, config_limits)` so a buffered row encoder's nested
+/// whole-image encode cannot exceed the caller's peak memory limit while the
+/// retained frame buffer is still alive.
+#[cfg(any(
+    feature = "pnm",
+    feature = "bmp",
+    feature = "tga",
+    feature = "hdr",
+    feature = "ico"
+))]
+pub(crate) fn deduct_encode_memory(
+    mut limits: Option<ResourceLimits>,
+    mut config_limits: Option<Limits>,
+    held: usize,
+) -> Result<(Option<ResourceLimits>, Option<Limits>), whereat::At<zencodec::CodecError>> {
+    if let Some(lim) = limits.as_mut() {
+        if let Some(max) = lim.max_memory_bytes {
+            let Some(rem) = max.checked_sub(held as u64) else {
+                return Err(whereat::At::<zencodec::CodecError>::from(
+                    BitmapError::LimitExceeded(alloc::format!(
+                        "retained encode buffer {held} bytes exceeds memory limit {max}"
+                    )),
+                ));
+            };
+            lim.max_memory_bytes = Some(rem);
+        }
+    } else if let Some(lim) = config_limits.as_mut()
+        && let Some(max) = lim.max_memory_bytes
+    {
+        let Some(rem) = max.checked_sub(held as u64) else {
+            return Err(whereat::At::<zencodec::CodecError>::from(
+                BitmapError::LimitExceeded(alloc::format!(
+                    "retained encode buffer {held} bytes exceeds memory limit {max}"
+                )),
+            ));
+        };
+        lim.max_memory_bytes = Some(rem);
+    }
+    Ok((limits, config_limits))
 }
 
 /// The job's `max_output_bytes` against `total`: the whole file, bytes already
@@ -262,6 +384,15 @@ pub(crate) fn convert_limits(limits: &ResourceLimits) -> Limits {
         max_pixels: limits.max_pixels,
         max_memory_bytes: limits.max_memory_bytes,
     }
+}
+
+pub(crate) fn limits_to_resource_limits(limits: &Limits) -> ResourceLimits {
+    let mut rl = ResourceLimits::none();
+    rl.max_width = limits.max_width.map(|w| w.min(u64::from(u32::MAX)) as u32);
+    rl.max_height = limits.max_height.map(|h| h.min(u64::from(u32::MAX)) as u32);
+    rl.max_pixels = limits.max_pixels;
+    rl.max_memory_bytes = limits.max_memory_bytes;
+    rl
 }
 
 #[cfg(feature = "pnm")]
@@ -540,30 +671,72 @@ fn validate_encode_format(
     }
 }
 
+/// Populate `ImageInfo`'s source color metadata accurately from a decoded
+/// `zenpixels::ColorSpace` without falsely stamping sRGB onto non-sRGB CICP,
+/// custom-gamma, or custom-chromaticity inputs.
+#[cfg(any(feature = "bmp", feature = "ico"))]
+pub(crate) fn apply_color_space_to_image_info(
+    mut info: ImageInfo,
+    color: &zenpixels::ColorSpace,
+) -> ImageInfo {
+    match color {
+        zenpixels::ColorSpace::Icc { profile, .. } => {
+            info = info
+                .with_icc_profile(profile.clone())
+                .with_color_authority(zencodec::color::ColorAuthority::Icc);
+        }
+        zenpixels::ColorSpace::Untagged { .. } => {}
+        zenpixels::ColorSpace::Gray {
+            transfer,
+            range,
+            diffuse_white: None,
+            ..
+        } => {
+            if let Some(tc) = transfer.to_cicp() {
+                info = info
+                    .with_cicp(zencodec::Cicp::new(
+                        1,
+                        tc,
+                        0,
+                        *range == zenpixels::SignalRange::Full,
+                    ))
+                    .with_color_authority(zencodec::color::ColorAuthority::Cicp);
+            }
+        }
+        other => {
+            if let Ok(cicp) = other.project_cicp() {
+                info = info
+                    .with_cicp(cicp)
+                    .with_color_authority(zencodec::color::ColorAuthority::Cicp);
+            }
+        }
+    }
+    info
+}
+
 /// A logically opaque view may still contain arbitrary stored alpha. The
 /// raw writers accept it only when the stored lane already encodes opacity.
+#[cfg(any(
+    feature = "pnm",
+    feature = "farbfeld",
+    feature = "bmp",
+    feature = "qoi",
+    feature = "tga",
+    feature = "hdr",
+    feature = "ico"
+))]
 fn validate_encode_opacity(
     pixels: &PixelView<'_>,
     stop: &dyn Stop,
 ) -> Result<(), whereat::At<zencodec::CodecError>> {
-    crate::require_display_order(pixels).map_err(zencodec::CodecError::of)?;
-    let format = pixels.format();
-    if format.alpha() != zenpixels::AlphaMode::Opaque || pixels.attached_claims().all_opaque {
-        return Ok(());
-    }
-    let bpp = format.layout().bytes_per_pixel();
-    let alpha_bytes = format.sample().byte_size();
-    for y in 0..pixels.height() {
-        stop.check().map_err(BitmapError::from)?;
-        let active = &pixels.row(y)[..pixels.width() as usize * bpp];
-        if active
-            .chunks_exact(bpp)
-            .any(|pixel| pixel[bpp - alpha_bytes..].iter().any(|&v| v != 255))
+    crate::pixel::validate_opaque_alpha(pixels, stop).map_err(|err| match err.error() {
+        BitmapError::Unrepresentable(_)
+            if pixels.orientation() == zenpixels::Orientation::Identity =>
         {
-            return Err(BitmapError::from(zencodec::UnsupportedOperation::PixelFormat).into());
+            BitmapError::from(zencodec::UnsupportedOperation::PixelFormat).into()
         }
-    }
-    Ok(())
+        _ => zencodec::CodecError::of(err),
+    })
 }
 
 fn check_row_encoder(failed: bool) -> Result<(), whereat::At<zencodec::CodecError>> {
@@ -605,7 +778,6 @@ pub(crate) fn validate_encode_declaration(
 /// Admits [`EncodePolicy::none`](zencodec::encode::EncodePolicy::none) and any
 /// [`ColorEmitPolicy`](zencodec::ColorEmitPolicy), rejecting `strict` and any
 /// future `#[non_exhaustive]` field atomically.
-#[cfg(any(feature = "bmp", feature = "qoi"))]
 pub(crate) fn admit_color_encode_policy(
     policy: zencodec::encode::EncodePolicy,
 ) -> Result<Option<zencodec::encode::EncodePolicy>, zencodec::UnsupportedOperation> {
@@ -628,7 +800,7 @@ pub(crate) fn admit_color_encode_policy(
 /// Unchecked encodes (`policy == None`) are left untouched; checked encodes
 /// delegate to [`zencodec::color::resolve_color_emit`] so non-sRGB pixel
 /// formats fail loudly before output.
-#[cfg(feature = "bmp")]
+#[cfg(any(feature = "bmp", feature = "farbfeld", feature = "ico"))]
 pub(crate) fn validate_carrier_free_encode_color(
     format: &PixelFormat,
     policy: Option<zencodec::encode::EncodePolicy>,
@@ -652,17 +824,32 @@ pub(crate) fn validate_carrier_free_encode_color(
         })
 }
 
-/// Checked metadata-retention admission for carrier-free bitmap encoders
-/// (no EXIF, XMP, ICC, CICP, or HDR metadata writers).
+/// Checked metadata-retention admission for carrier-free sRGB bitmap encoders.
+#[cfg(any(
+    feature = "bmp",
+    feature = "qoi",
+    feature = "farbfeld",
+    feature = "tga",
+    feature = "ico"
+))]
+pub(crate) fn admit_carrier_free_metadata_policy(
+    meta: Metadata,
+    policy: zencodec::MetadataPolicy,
+) -> Result<(), zencodec::encode::BoxedError> {
+    admit_carrier_free_metadata_policy_with_cicp(meta, policy, &[zencodec::Cicp::SRGB])
+}
+
+/// Checked metadata-retention admission for carrier-free bitmap encoders with
+/// explicit natively-signaled CICP values.
 ///
 /// Admits empty metadata under any policy and non-empty records whose every
 /// populated field is discarded by `policy`. Refuses any retained field (or any
 /// unrecognised future `#[non_exhaustive]` field) with
 /// [`UnsupportedOperation::MetadataRetention`](zencodec::UnsupportedOperation::MetadataRetention).
-#[cfg(any(feature = "bmp", feature = "qoi"))]
-pub(crate) fn admit_carrier_free_metadata_policy(
+pub(crate) fn admit_carrier_free_metadata_policy_with_cicp(
     meta: Metadata,
     policy: zencodec::MetadataPolicy,
+    native_cicp: &[zencodec::Cicp],
 ) -> Result<(), zencodec::encode::BoxedError> {
     use zencodec::Orientation;
     let refuse = || {
@@ -692,9 +879,7 @@ pub(crate) fn admit_carrier_free_metadata_policy(
     let keeps_icc = retains_icc(meta.icc_profile.as_deref(), policy);
     let keeps_orientation =
         fields.exif.orientation.keeps() && meta.orientation != Orientation::Identity;
-    // QOI (colorspace=0) and BMP always signal sRGB on readback, so Cicp::SRGB
-    // is faithfully retained; any other CICP cannot be represented.
-    let keeps_cicp = fields.cicp.keeps() && meta.cicp.is_some_and(|c| c != zencodec::Cicp::SRGB);
+    let keeps_cicp = fields.cicp.keeps() && meta.cicp.is_some_and(|c| !native_cicp.contains(&c));
     let keeps_hdr = fields.hdr.keeps()
         && (meta.content_light_level.is_some()
             || meta.mastering_display.is_some()
@@ -710,7 +895,6 @@ pub(crate) fn admit_carrier_free_metadata_policy(
     Ok(())
 }
 
-#[cfg(any(feature = "bmp", feature = "qoi"))]
 fn retains_icc(profile: Option<&[u8]>, policy: zencodec::MetadataPolicy) -> bool {
     use zencodec::IccRetention;
     profile.is_some_and(|icc| match policy.fields().icc {
@@ -721,7 +905,7 @@ fn retains_icc(profile: Option<&[u8]>, policy: zencodec::MetadataPolicy) -> bool
 }
 
 #[cfg(test)]
-mod tests {
+mod raw_narrowing_tests {
     #[cfg(feature = "pnm")]
     #[test]
     fn raw_encode_drops_dead_alpha_and_keeps_live_alpha() {
@@ -755,6 +939,10 @@ mod tests {
             .unwrap();
         assert_eq!(&out.data()[..2], b"P7", "live alpha must stay PAM");
     }
+}
+
+#[cfg(all(test, feature = "rgb", feature = "imgref"))]
+mod tests {
 
     use alloc::vec;
 

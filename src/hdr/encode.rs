@@ -8,12 +8,53 @@ use zenpixels::CustomPrimaries;
 use crate::error::{BitmapError, UnsupportedKind};
 use crate::pixel::PixelLayout;
 
+/// Pre-computed C0-continuous sRGB u8 -> linear f32 lookup table (256 entries,
+/// matching `linear-srgb` bit-for-bit without pulling SIMD/math crates).
+const SRGB_U8_TO_LINEAR_BITS: [u32; 256] = [
+    0x00000000, 0x399f22b4, 0x3a1f22b4, 0x3a6eb40e, 0x3a9f22b4, 0x3ac6eb61, 0x3aeeb40e, 0x3b0b3e5d,
+    0x3b1f22b4, 0x3b33070a, 0x3b46eb61, 0x3b5b5ee7, 0x3b70ff9a, 0x3b83e925, 0x3b8fedd0, 0x3b9c9012,
+    0x3ba9d226, 0x3bb7b63b, 0x3bc63e72, 0x3bd56ce5, 0x3be543a3, 0x3bf5c4b0, 0x3c037905, 0x3c0c66d1,
+    0x3c15acb2, 0x3c1f4b9a, 0x3c294476, 0x3c339832, 0x3c3e47b4, 0x3c4953de, 0x3c54bd92, 0x3c6085ac,
+    0x3c6cad07, 0x3c79347a, 0x3c830e6c, 0x3c89b37b, 0x3c9089cf, 0x3c9791d1, 0x3c9ecbe4, 0x3ca6386d,
+    0x3cadd7cf, 0x3cb5aa6b, 0x3cbdb0a1, 0x3cc5ead2, 0x3cce595b, 0x3cd6fc9b, 0x3cdfd4ed, 0x3ce8e2ae,
+    0x3cf22638, 0x3cfb9fe5, 0x3d02a807, 0x3d079b85, 0x3d0caa99, 0x3d11d56e, 0x3d171c2e, 0x3d1c7f04,
+    0x3d21fe1b, 0x3d27999c, 0x3d2d51b0, 0x3d332681, 0x3d391837, 0x3d3f26fa, 0x3d4552f2, 0x3d4b9c48,
+    0x3d520322, 0x3d5887a8, 0x3d5f2a00, 0x3d65ea51, 0x3d6cc8c2, 0x3d73c577, 0x3d7ae097, 0x3d810d24,
+    0x3d84b956, 0x3d8874f6, 0x3d8c4015, 0x3d901ac6, 0x3d94051a, 0x3d97ff24, 0x3d9c08f4, 0x3da0229e,
+    0x3da44c33, 0x3da885c3, 0x3daccf61, 0x3db1291d, 0x3db5930a, 0x3dba0d36, 0x3dbe97b5, 0x3dc33296,
+    0x3dc7ddeb, 0x3dcc99c3, 0x3dd16630, 0x3dd64341, 0x3ddb3108, 0x3de02f94, 0x3de53ef6, 0x3dea5f3e,
+    0x3def907a, 0x3df4d2bd, 0x3dfa2615, 0x3dff8a91, 0x3e028021, 0x3e05439c, 0x3e080fc1, 0x3e0ae497,
+    0x3e0dc226, 0x3e10a876, 0x3e13978f, 0x3e168f77, 0x3e199037, 0x3e1c99d5, 0x3e1fac5a, 0x3e22c7cd,
+    0x3e25ec34, 0x3e291998, 0x3e2c5000, 0x3e2f8f72, 0x3e32d7f6, 0x3e362994, 0x3e398452, 0x3e3ce838,
+    0x3e40554c, 0x3e43cb96, 0x3e474b1d, 0x3e4ad3e7, 0x3e4e65fc, 0x3e520163, 0x3e55a622, 0x3e595440,
+    0x3e5d0bc5, 0x3e60ccb6, 0x3e64971c, 0x3e686afb, 0x3e6c485d, 0x3e702f46, 0x3e741fbd, 0x3e7819ca,
+    0x3e7c1d73, 0x3e80155f, 0x3e8220d9, 0x3e84312b, 0x3e864658, 0x3e886063, 0x3e8a7f50, 0x3e8ca321,
+    0x3e8ecbdb, 0x3e90f97f, 0x3e932c12, 0x3e956397, 0x3e97a00f, 0x3e99e180, 0x3e9c27ec, 0x3e9e7355,
+    0x3ea0c3c0, 0x3ea3192f, 0x3ea573a6, 0x3ea7d327, 0x3eaa37b5, 0x3eaca154, 0x3eaf1006, 0x3eb183cf,
+    0x3eb3fcb2, 0x3eb67ab1, 0x3eb8fdd0, 0x3ebb8612, 0x3ebe1379, 0x3ec0a609, 0x3ec33dc4, 0x3ec5daae,
+    0x3ec87cc9, 0x3ecb2419, 0x3ecdd0a0, 0x3ed08261, 0x3ed33960, 0x3ed5f59e, 0x3ed8b71f, 0x3edb7de7,
+    0x3ede49f6, 0x3ee11b52, 0x3ee3f1fb, 0x3ee6cdf6, 0x3ee9af45, 0x3eec95eb, 0x3eef81ea, 0x3ef27346,
+    0x3ef56a01, 0x3ef8661e, 0x3efb67a0, 0x3efe6e8a, 0x3f00bd6f, 0x3f024650, 0x3f03d1e8, 0x3f05603a,
+    0x3f06f146, 0x3f08850f, 0x3f0a1b95, 0x3f0bb4d9, 0x3f0d50de, 0x3f0eefa4, 0x3f10912d, 0x3f12357a,
+    0x3f13dc8d, 0x3f158666, 0x3f173307, 0x3f18e272, 0x3f1a94a7, 0x3f1c49a9, 0x3f1e0178, 0x3f1fbc16,
+    0x3f217983, 0x3f2339c2, 0x3f24fcd4, 0x3f26c2b9, 0x3f288b74, 0x3f2a5705, 0x3f2c256e, 0x3f2df6af,
+    0x3f2fcacb, 0x3f31a1c3, 0x3f337b98, 0x3f35584a, 0x3f3737dc, 0x3f391a4f, 0x3f3affa3, 0x3f3ce7db,
+    0x3f3ed2f7, 0x3f40c0f9, 0x3f42b1e1, 0x3f44a5b2, 0x3f469c6c, 0x3f489611, 0x3f4a92a2, 0x3f4c921f,
+    0x3f4e948b, 0x3f5099e7, 0x3f52a233, 0x3f54ad71, 0x3f56bba2, 0x3f58ccc8, 0x3f5ae0e3, 0x3f5cf7f5,
+    0x3f5f11ff, 0x3f612f03, 0x3f634f00, 0x3f6571fa, 0x3f6797f0, 0x3f69c0e4, 0x3f6becd7, 0x3f6e1bca,
+    0x3f704dbf, 0x3f7282b7, 0x3f74bab3, 0x3f76f5b4, 0x3f7933ba, 0x3f7b74c9, 0x3f7db8df, 0x3f800000,
+];
+
+#[inline]
+fn srgb_u8_to_linear(v: u8) -> f32 {
+    f32::from_bits(SRGB_U8_TO_LINEAR_BITS[v as usize])
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum HdrSamples {
     LinearF32,
     XyzF32,
     LinearU8,
-    #[cfg(feature = "zencodec")]
     SrgbU8,
 }
 
@@ -27,11 +68,92 @@ impl HdrSamples {
     }
 }
 
+struct ByteCounter(usize);
+impl core::fmt::Write for ByteCounter {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        self.0 += s.len();
+        Ok(())
+    }
+}
+
+struct VecWriter<'a>(&'a mut Vec<u8>);
+impl core::fmt::Write for VecWriter<'_> {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        self.0.extend_from_slice(s.as_bytes());
+        Ok(())
+    }
+}
+
+struct StackText<const N: usize> {
+    buf: [u8; N],
+    len: usize,
+}
+impl<const N: usize> StackText<N> {
+    const fn new() -> Self {
+        Self {
+            buf: [0; N],
+            len: 0,
+        }
+    }
+    fn as_str(&self) -> &str {
+        core::str::from_utf8(&self.buf[..self.len]).unwrap_or("")
+    }
+}
+impl<const N: usize> core::fmt::Write for StackText<N> {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        let bytes = s.as_bytes();
+        let end = self.len.checked_add(bytes.len()).ok_or(core::fmt::Error)?;
+        if end > N {
+            return Err(core::fmt::Error);
+        }
+        self.buf[self.len..end].copy_from_slice(bytes);
+        self.len = end;
+        Ok(())
+    }
+}
+
+fn write_color_header_to(
+    out: &mut impl core::fmt::Write,
+    samples: HdrSamples,
+    primaries: Option<&CustomPrimaries>,
+) {
+    let _ = out.write_str("#?RADIANCE\n");
+    if samples == HdrSamples::XyzF32 {
+        let _ = out.write_str("FORMAT=32-bit_rle_xyze\n");
+    } else {
+        let _ = out.write_str("FORMAT=32-bit_rle_rgbe\n");
+    }
+    if let Some(primaries) = primaries {
+        let (rx, ry) = primaries.red().xy();
+        let (gx, gy) = primaries.green().xy();
+        let (bx, by) = primaries.blue().xy();
+        let (wx, wy) = primaries.white_point().xy();
+        let _ = core::fmt::write(
+            out,
+            format_args!("PRIMARIES={rx} {ry} {gx} {gy} {bx} {by} {wx} {wy}\n"),
+        );
+    } else if samples != HdrSamples::XyzF32 {
+        let _ = out.write_str("PRIMARIES=0.64 0.33 0.30 0.60 0.15 0.06 0.3127 0.3290\n");
+    }
+}
+
+#[cfg(feature = "zencodec")]
+fn write_header_to(
+    out: &mut impl core::fmt::Write,
+    width: u32,
+    height: u32,
+    samples: HdrSamples,
+    primaries: Option<&CustomPrimaries>,
+) {
+    write_color_header_to(out, samples, primaries);
+    let _ = core::fmt::write(out, format_args!("\n-Y {height} +X {width}\n"));
+}
+
 /// Encode pixel data as Radiance HDR (RGBE with new-style RLE).
 ///
 /// Accepts `RgbF32` (12 bytes/pixel, 3×f32) or `Rgb8` (converted via /255.0).
 /// The header and resolution line [`encode_hdr`] writes; scanlines follow.
-#[cfg(feature = "zencodec")]
+#[cfg(all(test, feature = "zencodec"))]
 pub(crate) fn write_header(
     out: &mut Vec<u8>,
     width: u32,
@@ -39,37 +161,41 @@ pub(crate) fn write_header(
     samples: HdrSamples,
     primaries: Option<&CustomPrimaries>,
 ) {
-    write_color_header(out, samples, primaries);
-    let res_line = alloc::format!("\n-Y {height} +X {width}\n");
-    out.extend_from_slice(res_line.as_bytes());
+    write_header_to(&mut VecWriter(out), width, height, samples, primaries);
 }
 
-fn write_color_header(out: &mut Vec<u8>, samples: HdrSamples, primaries: Option<&CustomPrimaries>) {
-    out.extend_from_slice(b"#?RADIANCE\n");
-    if samples == HdrSamples::XyzF32 {
-        out.extend_from_slice(b"FORMAT=32-bit_rle_xyze\n");
-    } else {
-        out.extend_from_slice(b"FORMAT=32-bit_rle_rgbe\n");
-    }
-    if let Some(primaries) = primaries {
-        let (rx, ry) = primaries.red().xy();
-        let (gx, gy) = primaries.green().xy();
-        let (bx, by) = primaries.blue().xy();
-        let (wx, wy) = primaries.white_point().xy();
-        let line = alloc::format!("PRIMARIES={rx} {ry} {gx} {gy} {bx} {by} {wx} {wy}\n");
-        out.extend_from_slice(line.as_bytes());
-    } else if samples != HdrSamples::XyzF32 {
-        out.extend_from_slice(b"PRIMARIES=0.64 0.33 0.30 0.60 0.15 0.06 0.3127 0.3290\n");
-    }
+/// Measure and allocate a Radiance header in a single exact-capacity `Vec`,
+/// checking `hdr_len + scratch_est <= max_memory_bytes` before allocating.
+#[cfg(feature = "zencodec")]
+pub(crate) fn allocate_header_bounded(
+    width: u32,
+    height: u32,
+    samples: HdrSamples,
+    primaries: Option<&CustomPrimaries>,
+    scratch_est: usize,
+    limits: Option<&crate::Limits>,
+) -> crate::Result<Vec<u8>> {
+    let mut counter = ByteCounter(0);
+    write_header_to(&mut counter, width, height, samples, primaries);
+    let hdr_len = counter.0;
+    crate::limits::check_encode_memory(hdr_len.saturating_add(scratch_est), limits)?;
+    let mut out = Vec::new();
+    out.try_reserve_exact(hdr_len)
+        .map_err(|_| at!(BitmapError::OutOfMemory("HDR header".into())))?;
+    write_header_to(&mut VecWriter(&mut out), width, height, samples, primaries);
+    Ok(out)
 }
 
 #[cfg(feature = "zencodec")]
-pub(crate) fn encode_hdr(
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn encode_hdr_with_limits(
     pixels: &[u8],
     width: u32,
     height: u32,
     samples: HdrSamples,
     primaries: Option<&CustomPrimaries>,
+    live_bytes: usize,
+    limits: Option<&crate::Limits>,
     stop: &dyn Stop,
 ) -> crate::Result<Vec<u8>> {
     let w = width as usize;
@@ -88,20 +214,67 @@ pub(crate) fn encode_hdr(
 
     stop.check().map_err(|r| at!(BitmapError::from(r)))?;
 
-    // Compressed data is roughly four bytes per pixel.
-    let est_size = w
-        .checked_mul(h)
-        .and_then(|pixels| pixels.checked_mul(4))
-        .and_then(|bytes| bytes.checked_add(64))
-        .ok_or_else(|| at!(BitmapError::DimensionsTooLarge { width, height }))?;
-    let mut out = Vec::new();
-    out.try_reserve_exact(est_size)
-        .map_err(|_| at!(BitmapError::OutOfMemory("HDR output allocation".into())))?;
-    write_header(&mut out, width, height, samples, primaries);
+    let mut counter = ByteCounter(0);
+    write_header_to(&mut counter, width, height, samples, primaries);
+    let hdr_len = counter.0;
+    let scratch_est = EncodeScratch::estimated_heap_bytes(w, h, samples);
 
-    let mut scratch = EncodeScratch::new(w, h, samples)?;
-    write_hdr_rows_with_scratch(pixels, w, h, samples, &mut scratch, &mut out, stop)?;
+    let (mut out, mut scratch, max_out) = if let Some(max) = limits.and_then(|l| l.max_memory_bytes)
+    {
+        crate::limits::check_encode_memory(
+            live_bytes
+                .saturating_add(scratch_est)
+                .saturating_add(hdr_len),
+            limits,
+        )?;
+        let scratch = EncodeScratch::new(w, h, samples)?;
+        let used = live_bytes.saturating_add(scratch.heap_bytes()) as u64;
+        let Some(avail_u64) = max.checked_sub(used) else {
+            return Err(at!(BitmapError::LimitExceeded(alloc::format!(
+                "HDR encode memory {used} bytes exceeds memory limit {max}"
+            ))));
+        };
+        let avail = usize::try_from(avail_u64).unwrap_or(usize::MAX);
+        if hdr_len > avail {
+            return Err(at!(BitmapError::LimitExceeded(alloc::format!(
+                "HDR encode memory {} bytes exceeds memory limit {max}",
+                used.saturating_add(hdr_len as u64)
+            ))));
+        }
+        let mut out = Vec::new();
+        out.try_reserve_exact(hdr_len)
+            .map_err(|_| at!(BitmapError::OutOfMemory("HDR output allocation".into())))?;
+        write_header_to(&mut VecWriter(&mut out), width, height, samples, primaries);
+        (out, scratch, Some(avail))
+    } else {
+        // Compressed data is roughly four bytes per pixel.
+        let est_size = w
+            .checked_mul(h)
+            .and_then(|pixels| pixels.checked_mul(4))
+            .and_then(|bytes| bytes.checked_add(hdr_len))
+            .ok_or_else(|| at!(BitmapError::DimensionsTooLarge { width, height }))?;
+        let mut out = Vec::new();
+        out.try_reserve_exact(est_size)
+            .map_err(|_| at!(BitmapError::OutOfMemory("HDR output allocation".into())))?;
+        write_header_to(&mut VecWriter(&mut out), width, height, samples, primaries);
+        let scratch = EncodeScratch::new(w, h, samples)?;
+        (out, scratch, None)
+    };
+
+    write_hdr_rows_with_scratch(pixels, w, h, samples, &mut scratch, &mut out, max_out, stop)?;
     Ok(out)
+}
+
+#[cfg(all(test, feature = "zencodec"))]
+pub(crate) fn encode_hdr(
+    pixels: &[u8],
+    width: u32,
+    height: u32,
+    samples: HdrSamples,
+    primaries: Option<&CustomPrimaries>,
+    stop: &dyn Stop,
+) -> crate::Result<Vec<u8>> {
+    encode_hdr_with_limits(pixels, width, height, samples, primaries, 0, None, stop)
 }
 
 pub(crate) fn custom_primaries(format: &zenpixels::PixelFormat) -> Option<&CustomPrimaries> {
@@ -119,6 +292,27 @@ pub(crate) struct EncodeScratch {
 }
 
 impl EncodeScratch {
+    pub(crate) fn estimated_heap_bytes(width: usize, height: usize, samples: HdrSamples) -> usize {
+        let scanline = width.saturating_mul(4);
+        let table = if width.saturating_mul(height) >= 128
+            && matches!(samples, HdrSamples::LinearU8 | HdrSamples::SrgbU8)
+        {
+            core::mem::size_of::<[u32; 256]>()
+        } else {
+            0
+        };
+        scanline.saturating_add(table)
+    }
+
+    pub(crate) fn heap_bytes(&self) -> usize {
+        let table = if self.rgb8.is_some() {
+            core::mem::size_of::<[u32; 256]>()
+        } else {
+            0
+        };
+        self.scanline.capacity().saturating_add(table)
+    }
+
     pub(crate) fn new(width: usize, height: usize, samples: HdrSamples) -> crate::Result<Self> {
         let stride = width
             .checked_mul(4)
@@ -133,8 +327,7 @@ impl EncodeScratch {
             match samples {
                 HdrSamples::LinearF32 | HdrSamples::XyzF32 => None,
                 HdrSamples::LinearU8 => Some(rgb8_table(|v| f32::from(v) / 255.0)),
-                #[cfg(feature = "zencodec")]
-                HdrSamples::SrgbU8 => Some(rgb8_table(linear_srgb::default::srgb_u8_to_linear)),
+                HdrSamples::SrgbU8 => Some(rgb8_table(srgb_u8_to_linear)),
             }
         } else {
             None
@@ -175,6 +368,9 @@ fn rgb8_to_rgbe(pixel: [u8; 3], table: &[u32; 256]) -> [u8; 4] {
 }
 
 /// Append rows to `out`, reusing the scanline and conversion table across strips.
+/// When `max_out` is `Some(max)`, checks the exact byte length of each row
+/// before reserving and uses exact reservation so `out.capacity()` never exceeds `max`.
+#[allow(clippy::too_many_arguments)]
 fn write_hdr_rows_with_scratch(
     pixels: &[u8],
     w: usize,
@@ -182,8 +378,28 @@ fn write_hdr_rows_with_scratch(
     samples: HdrSamples,
     scratch: &mut EncodeScratch,
     out: &mut Vec<u8>,
+    max_out: Option<usize>,
     stop: &dyn Stop,
 ) -> crate::Result<()> {
+    let reserve_bounded = |out: &mut Vec<u8>, add: usize| -> crate::Result<()> {
+        if let Some(max) = max_out {
+            let new_len = out.len().checked_add(add).ok_or_else(|| {
+                at!(BitmapError::LimitExceeded(alloc::format!(
+                    "HDR output exceeds memory limit {max}"
+                )))
+            })?;
+            if new_len > max {
+                return Err(at!(BitmapError::LimitExceeded(alloc::format!(
+                    "HDR encode memory {new_len} bytes exceeds memory limit {max}"
+                ))));
+            }
+            if out.capacity() < new_len {
+                out.try_reserve_exact(add)
+                    .map_err(|_| at!(BitmapError::OutOfMemory("HDR output".into())))?;
+            }
+        }
+        Ok(())
+    };
     let use_rle = scratch.use_rle;
     let rgbe_scanline = &mut scratch.scanline;
     let mut previous_encoded = 0..0;
@@ -197,6 +413,7 @@ fn write_hdr_rows_with_scratch(
         let row = &pixels[row_start..row_start + stride];
         // Equal source rows have the same RGBE bytes and packet boundaries.
         if row_start != 0 && row == &pixels[row_start - stride..row_start] {
+            reserve_bounded(out, previous_encoded.len())?;
             out.extend_from_within(previous_encoded.clone());
             continue;
         }
@@ -215,10 +432,9 @@ fn write_hdr_rows_with_scratch(
                     f32_to_rgbe(r, g, b)
                 });
             }
-            #[cfg(feature = "zencodec")]
             (HdrSamples::SrgbU8, None) => {
                 row_to_rgbe(row.as_chunks::<3>().0, rgbe_scanline, use_rle, |pixel| {
-                    let [r, g, b] = pixel.map(linear_srgb::default::srgb_u8_to_linear);
+                    let [r, g, b] = pixel.map(srgb_u8_to_linear);
                     f32_to_rgbe(r, g, b)
                 });
             }
@@ -226,6 +442,13 @@ fn write_hdr_rows_with_scratch(
 
         // Write new-style RLE if width is in the valid range
         if use_rle {
+            if max_out.is_some() {
+                let mut rle_len = 4usize;
+                for channel in rgbe_scanline.chunks_exact(w) {
+                    rle_len = rle_len.saturating_add(rle_encoded_channel_len(channel));
+                }
+                reserve_bounded(out, rle_len)?;
+            }
             // Marker: [2, 2, width_hi, width_lo]
             out.push(2);
             out.push(2);
@@ -238,6 +461,7 @@ fn write_hdr_rows_with_scratch(
             }
         } else {
             // Flat RGBE (width < 8 or > 32767)
+            reserve_bounded(out, rgbe_scanline.len())?;
             out.extend_from_slice(rgbe_scanline);
         }
         previous_encoded = output_start..out.len();
@@ -283,6 +507,7 @@ fn row_to_rgbe<P: Copy>(
 /// header, reusing scratch across strips so steady-state streaming
 /// makes zero heap allocations.
 #[cfg(feature = "zencodec")]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn append_rows_with_scratch(
     pixels: &[u8],
     width: u32,
@@ -290,6 +515,7 @@ pub(crate) fn append_rows_with_scratch(
     samples: HdrSamples,
     scratch: &mut EncodeScratch,
     out: &mut Vec<u8>,
+    max_out: Option<usize>,
     stop: &dyn Stop,
 ) -> crate::Result<()> {
     let (w, h) = (width as usize, rows as usize);
@@ -308,7 +534,7 @@ pub(crate) fn append_rows_with_scratch(
             actual: pixels.len(),
         }));
     }
-    write_hdr_rows_with_scratch(pixels, w, h, samples, scratch, out, stop)
+    write_hdr_rows_with_scratch(pixels, w, h, samples, scratch, out, max_out, stop)
 }
 
 /// Convert 3×f32 linear RGB to RGBE (4 bytes).
@@ -356,6 +582,28 @@ fn f32_to_rgbe(r: f32, g: f32, b: f32) -> [u8; 4] {
 /// Uses the new-style Radiance RLE:
 /// - Runs of identical values: [128 + count, value] (count in 3..=127)
 /// - Literal sequences: [count, val1, val2, ...] (count in 1..=127)
+fn rle_encoded_channel_len(mut channel: &[u8]) -> usize {
+    let mut len = 0usize;
+    while let Some(&value) = channel.first() {
+        let limit = channel.len().min(127);
+        let encoded = if channel
+            .first_chunk::<3>()
+            .is_some_and(|&[a, b, c]| (a == b) & (b == c))
+        {
+            let run_len = 3 + equal_prefix(&channel[3..limit], value);
+            len += 2;
+            run_len
+        } else {
+            let probe_end = channel.len().min(limit + 2);
+            let literal_len = first_run(&channel[1..probe_end]).map_or(limit, |offset| 1 + offset);
+            len += 1 + literal_len;
+            literal_len
+        };
+        channel = &channel[encoded..];
+    }
+    len
+}
+
 fn rle_encode_channel(mut channel: &[u8], out: &mut Vec<u8>) {
     while let Some(&value) = channel.first() {
         let limit = channel.len().min(127);
@@ -524,9 +772,10 @@ impl<'a> HdrWriteOptions<'a> {
     }
 }
 
-pub(crate) fn encode_view(
+pub(crate) fn encode_view_with_limits(
     pixels: zenpixels::PixelView<'_>,
     options: HdrWriteOptions<'_>,
+    limits: Option<&crate::Limits>,
     stop: &dyn Stop,
 ) -> crate::Result<Vec<u8>> {
     use zenpixels::{AlphaMode, ColorSpace, PixelFormat, SampleLayout, SignalRange, Transfer};
@@ -550,17 +799,15 @@ pub(crate) fn encode_view(
         HdrSamples::LinearF32
     } else if format.layout() == SampleLayout::RGB8 && format.color() == &ColorSpace::LINEAR_SRGB {
         HdrSamples::LinearU8
+    } else if format == &PixelFormat::RGB8_SRGB {
+        HdrSamples::SrgbU8
     } else {
-        #[cfg(feature = "zencodec")]
-        if format == &PixelFormat::RGB8_SRGB {
-            return encode_view_samples(pixels, HdrSamples::SrgbU8, options, stop);
-        }
         return Err(at!(BitmapError::UnsupportedVariant(
             UnsupportedKind::Feature,
             "unsupported Radiance color or sample layout".into()
         )));
     };
-    encode_view_samples(pixels, samples, options, stop)
+    encode_view_samples(pixels, samples, options, limits, stop)
 }
 
 /// The exponent field is one byte. Values at or above 2^127 would overflow it.
@@ -602,10 +849,7 @@ fn unpack_rgb(pixel: &[u8], samples: HdrSamples) -> [f32; 3] {
             core::array::from_fn(|i| f32::from_ne_bytes(words[i]))
         }
         HdrSamples::LinearU8 => core::array::from_fn(|i| f32::from(pixel[i]) / 255.0),
-        #[cfg(feature = "zencodec")]
-        HdrSamples::SrgbU8 => {
-            core::array::from_fn(|i| linear_srgb::default::srgb_u8_to_linear(pixel[i]))
-        }
+        HdrSamples::SrgbU8 => core::array::from_fn(|i| srgb_u8_to_linear(pixel[i])),
     }
 }
 
@@ -634,10 +878,63 @@ pub(crate) fn validate_packed_samples(
     Ok(())
 }
 
+#[cfg(feature = "zencodec")]
+pub(crate) fn validate_write_options(
+    width: u32,
+    height: u32,
+    samples: HdrSamples,
+    options: HdrWriteOptions<'_>,
+) -> crate::Result<()> {
+    if width == 0 || height == 0 {
+        return Err(at!(BitmapError::DimensionsTooLarge { width, height }));
+    }
+    let invalid = |message: &'static str| at!(BitmapError::InvalidHeader(message.into()));
+    let corrections = options
+        .color_correction
+        .map(|factor| factor * options.exposure);
+    if corrections
+        .iter()
+        .any(|&factor| !factor.is_finite() || factor <= 0.0)
+        || options.exposure <= 0.0
+        || options.color_correction.iter().any(|&factor| factor <= 0.0)
+        || options
+            .aspect
+            .is_some_and(|value| !value.is_finite() || value <= 0.0)
+        || options
+            .view
+            .is_some_and(|view| view.bytes().any(|byte| matches!(byte, b'\r' | b'\n' | 0)))
+    {
+        return Err(invalid("invalid Radiance header record"));
+    }
+    let adjusted = options.exposure != 1.0 || options.color_correction != [1.0; 3];
+    if adjusted && samples.bytes_per_pixel() != 12 {
+        return Err(invalid(
+            "Radiance exposure and color correction require float samples",
+        ));
+    }
+    if samples == HdrSamples::XyzF32 && options.color_correction != [1.0; 3] {
+        let primaries = options
+            .xyze_rgb_primaries
+            .ok_or_else(|| invalid("XYZE COLORCORR requires the original RGB primaries"))?;
+        let factors = options
+            .color_correction
+            .map(|factor| f64::from(factor) * f64::from(options.exposure));
+        let _ = super::decode::xyz_correction(primaries, factors)?;
+    }
+    let line_len = if options.column_major { height } else { width };
+    if options.compression == HdrCompression::RunLength && !(8..=0x7fff).contains(&line_len) {
+        return Err(invalid(
+            "Radiance scanline RLE requires lengths 8 through 32767",
+        ));
+    }
+    Ok(())
+}
+
 fn encode_view_samples(
     pixels: zenpixels::PixelView<'_>,
     samples: HdrSamples,
     options: HdrWriteOptions<'_>,
+    limits: Option<&crate::Limits>,
     stop: &dyn Stop,
 ) -> crate::Result<Vec<u8>> {
     let (width, height) = (pixels.width(), pixels.height());
@@ -668,17 +965,30 @@ fn encode_view_samples(
             "Radiance exposure and color correction require float samples",
         ));
     }
-    let exposure_header = (options.exposure != 1.0).then(|| alloc::format!("{}", options.exposure));
-    let color_corr_header = (options.color_correction != [1.0; 3]).then(|| {
+    let format_f32_stack = |val: f32| -> crate::Result<StackText<64>> {
+        use core::fmt::Write as _;
+        let mut s = StackText::<64>::new();
+        write!(&mut s, "{val}").map_err(|_| invalid("invalid Radiance header record"))?;
+        Ok(s)
+    };
+    let exposure_header = if options.exposure != 1.0 {
+        Some(format_f32_stack(options.exposure)?)
+    } else {
+        None
+    };
+    let color_corr_header = if options.color_correction != [1.0; 3] {
         let [r, g, b] = options.color_correction;
-        [
-            alloc::format!("{r}"),
-            alloc::format!("{g}"),
-            alloc::format!("{b}"),
-        ]
-    });
-    let decoded_exposure = match exposure_header.as_deref() {
+        Some([
+            format_f32_stack(r)?,
+            format_f32_stack(g)?,
+            format_f32_stack(b)?,
+        ])
+    } else {
+        None
+    };
+    let decoded_exposure = match exposure_header.as_ref() {
         Some(text) => text
+            .as_str()
             .parse::<f64>()
             .ok()
             .filter(|&v| v.is_finite() && v > 0.0)
@@ -690,6 +1000,7 @@ fn encode_view_samples(
             let mut parsed = [1.0_f64; 3];
             for (dst, text) in parsed.iter_mut().zip(texts.iter()) {
                 *dst = text
+                    .as_str()
                     .parse::<f64>()
                     .ok()
                     .filter(|&v| v.is_finite() && v > 0.0)
@@ -746,41 +1057,80 @@ fn encode_view_samples(
     let line_bytes = (line_len as usize)
         .checked_mul(bpp)
         .ok_or_else(|| at!(BitmapError::DimensionsTooLarge { width, height }))?;
-    let mut out = Vec::new();
     let primaries = if samples == HdrSamples::XyzF32 {
         options.xyze_rgb_primaries.as_ref()
     } else {
         custom_primaries(pixels.format())
     };
-    write_color_header(&mut out, samples, primaries);
-    if let Some(view) = options.view {
-        out.extend_from_slice(alloc::format!("VIEW={view}\n").as_bytes());
-    }
-    if let Some(ratio) = options.aspect {
-        out.extend_from_slice(alloc::format!("PIXASPECT={ratio}\n").as_bytes());
-    }
-    if let Some(exposure) = &exposure_header {
-        out.extend_from_slice(alloc::format!("EXPOSURE={exposure}\n").as_bytes());
-    }
-    if let Some([r, g, b]) = &color_corr_header {
-        out.extend_from_slice(alloc::format!("COLORCORR={r} {g} {b}\n").as_bytes());
-    }
-    let x = if options.reverse_x { '-' } else { '+' };
-    let y = if options.reverse_y { '+' } else { '-' };
-    let resolution = if options.column_major {
-        alloc::format!("\n{x}X {width} {y}Y {height}\n")
-    } else {
-        alloc::format!("\n{y}Y {height} {x}X {width}\n")
+    let write_full_header = |dst: &mut dyn core::fmt::Write| {
+        write_color_header_to(&mut &mut *dst, samples, primaries);
+        if let Some(view) = options.view {
+            let _ = core::fmt::write(dst, format_args!("VIEW={view}\n"));
+        }
+        if let Some(ratio) = options.aspect {
+            let _ = core::fmt::write(dst, format_args!("PIXASPECT={ratio}\n"));
+        }
+        if let Some(exposure) = &exposure_header {
+            let _ = core::fmt::write(dst, format_args!("EXPOSURE={}\n", exposure.as_str()));
+        }
+        if let Some([r, g, b]) = &color_corr_header {
+            let _ = core::fmt::write(
+                dst,
+                format_args!("COLORCORR={} {} {}\n", r.as_str(), g.as_str(), b.as_str()),
+            );
+        }
+        let x = if options.reverse_x { '-' } else { '+' };
+        let y = if options.reverse_y { '+' } else { '-' };
+        if options.column_major {
+            let _ = core::fmt::write(dst, format_args!("\n{x}X {width} {y}Y {height}\n"));
+        } else {
+            let _ = core::fmt::write(dst, format_args!("\n{y}Y {height} {x}X {width}\n"));
+        }
     };
-    out.extend_from_slice(resolution.as_bytes());
+    let mut counter = ByteCounter(0);
+    write_full_header(&mut counter);
+    let hdr_len = counter.0;
+    let needs_line_buf = adjusted || options.column_major || options.reverse_x;
+    let line_est = if needs_line_buf { line_bytes } else { 0 };
+    let scratch_est =
+        EncodeScratch::estimated_heap_bytes(line_len as usize, line_count as usize, samples);
+    crate::limits::check_encode_memory(
+        hdr_len.saturating_add(scratch_est).saturating_add(line_est),
+        limits,
+    )?;
+
     let mut scratch = EncodeScratch::new(line_len as usize, line_count as usize, samples)?;
     scratch.use_rle = rle;
     let mut line = Vec::new();
-    line.try_reserve_exact(line_bytes).map_err(|_| {
-        at!(BitmapError::OutOfMemory(
-            "Radiance file-order scanline".into()
-        ))
-    })?;
+    if needs_line_buf {
+        line.try_reserve_exact(line_bytes).map_err(|_| {
+            at!(BitmapError::OutOfMemory(
+                "Radiance file-order scanline".into()
+            ))
+        })?;
+    }
+    let max_out = if let Some(max) = limits.and_then(|l| l.max_memory_bytes) {
+        let used = scratch.heap_bytes().saturating_add(line.capacity()) as u64;
+        let Some(avail_u64) = max.checked_sub(used) else {
+            return Err(at!(BitmapError::LimitExceeded(alloc::format!(
+                "HDR encode memory {used} bytes exceeds memory limit {max}"
+            ))));
+        };
+        let avail = usize::try_from(avail_u64).unwrap_or(usize::MAX);
+        if hdr_len > avail {
+            return Err(at!(BitmapError::LimitExceeded(alloc::format!(
+                "HDR encode memory {} bytes exceeds memory limit {max}",
+                used.saturating_add(hdr_len as u64)
+            ))));
+        }
+        Some(avail)
+    } else {
+        None
+    };
+    let mut out = Vec::new();
+    out.try_reserve_exact(hdr_len)
+        .map_err(|_| at!(BitmapError::OutOfMemory("Radiance header".into())))?;
+    write_full_header(&mut VecWriter(&mut out));
     let orient = |index, size, reverse| if reverse { size - 1 - index } else { index };
     let source = |major, minor| {
         let (x, y) = if options.column_major {
@@ -858,12 +1208,14 @@ fn encode_view_samples(
                 }
             }
         }
-        let wire_capacity = (line_len as usize)
-            .checked_mul(8)
-            .and_then(|n| n.checked_add(4))
-            .ok_or_else(|| at!(BitmapError::DimensionsTooLarge { width, height }))?;
-        out.try_reserve(wire_capacity)
-            .map_err(|_| at!(BitmapError::OutOfMemory("Radiance output".into())))?;
+        if max_out.is_none() {
+            let wire_capacity = (line_len as usize)
+                .checked_mul(8)
+                .and_then(|n| n.checked_add(4))
+                .ok_or_else(|| at!(BitmapError::DimensionsTooLarge { width, height }))?;
+            out.try_reserve(wire_capacity)
+                .map_err(|_| at!(BitmapError::OutOfMemory("Radiance output".into())))?;
+        }
         write_hdr_rows_with_scratch(
             row_data,
             line_len as usize,
@@ -871,6 +1223,7 @@ fn encode_view_samples(
             samples,
             &mut scratch,
             &mut out,
+            max_out,
             stop,
         )?;
     }
@@ -914,8 +1267,7 @@ mod tests {
             }
         };
         check(|v| f32::from(v) / 255.0);
-        #[cfg(feature = "zencodec")]
-        check(linear_srgb::default::srgb_u8_to_linear);
+        check(srgb_u8_to_linear);
     }
 
     #[test]
@@ -984,6 +1336,7 @@ mod tests {
                     samples,
                     &mut scratch,
                     &mut rows,
+                    None,
                     &Unstoppable,
                 )
                 .unwrap();

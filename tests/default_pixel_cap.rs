@@ -17,7 +17,7 @@
 #![cfg(feature = "bmp")]
 
 use enough::Unstoppable;
-use zenbitmaps::{BitmapError, Limits, decode_bmp, decode_bmp_with_limits};
+use zenbitmaps::{BitmapError, BmpDecoderConfig, Limits, decode_bmp};
 
 /// Build a minimal uncompressed 24-bit BMP header declaring `width`x`height`.
 ///
@@ -72,7 +72,7 @@ fn is_pixel_count_limit_err<T>(r: &Result<T, zenbitmaps::At<BitmapError>>) -> bo
 #[test]
 fn default_path_rejects_over_120mp() {
     let bmp = make_24bit_bmp_header(OVER_W, OVER_H);
-    let r = decode_bmp(&bmp, Unstoppable);
+    let r = decode_bmp(&bmp, &BmpDecoderConfig::new(), Unstoppable);
     assert!(
         is_pixel_count_limit_err(&r),
         "decode_bmp with NO explicit limits must reject a {OVER_W}x{OVER_H} \
@@ -87,7 +87,7 @@ fn default_path_does_not_apply_pixel_cap_under_120mp() {
     // on the truncated pixel region, but it must NOT be a pixel-count cap
     // rejection — proving the default ceiling does not over-reject valid sizes.
     let bmp = make_24bit_bmp_header(UNDER_W, UNDER_H);
-    let r = decode_bmp(&bmp, Unstoppable);
+    let r = decode_bmp(&bmp, &BmpDecoderConfig::new(), Unstoppable);
     assert!(
         !is_pixel_count_limit_err(&r),
         "a {UNDER_W}x{UNDER_H} (100 MP) header must pass the 120 MP default \
@@ -105,7 +105,11 @@ fn explicit_unlimited_opts_out_of_default_cap() {
         max_pixels: Some(u64::MAX),
         ..Limits::default()
     };
-    let r = decode_bmp_with_limits(&bmp, &unlimited, Unstoppable);
+    let r = decode_bmp(
+        &bmp,
+        &BmpDecoderConfig::new().with_limits(unlimited),
+        Unstoppable,
+    );
     assert!(
         !is_pixel_count_limit_err(&r),
         "max_pixels: Some(u64::MAX) must opt out of the default 120 MP pixel \
@@ -122,7 +126,11 @@ fn explicit_lower_cap_overrides_default() {
         max_pixels: Some(1_000_000),
         ..Limits::default()
     };
-    let r = decode_bmp_with_limits(&bmp, &tight, Unstoppable);
+    let r = decode_bmp(
+        &bmp,
+        &BmpDecoderConfig::new().with_limits(tight),
+        Unstoppable,
+    );
     assert!(
         is_pixel_count_limit_err(&r),
         "an explicit 1 MP cap must reject a 100 MP header; got {r:?}"
@@ -181,7 +189,11 @@ fn farbfeld_over_cap_header_rejected_without_huge_alloc() {
     data.extend_from_slice(&20_000u32.to_be_bytes());
     data.extend_from_slice(&20_000u32.to_be_bytes());
     // no pixel bytes
-    let r = zenbitmaps::decode_farbfeld(&data, Unstoppable);
+    let r = zenbitmaps::decode_farbfeld(
+        &data,
+        &zenbitmaps::FarbfeldDecoderConfig::new(),
+        Unstoppable,
+    );
     assert!(
         is_pixel_count_limit_err(&r),
         "over-cap farbfeld must hit the pixel-count cap before allocating, got {r:?}"

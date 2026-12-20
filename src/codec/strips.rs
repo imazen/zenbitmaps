@@ -68,7 +68,13 @@ pub(crate) enum Body {
     },
     /// Decoded by the one-shot path from the complete file.
     #[cfg_attr(
-        not(any(feature = "pnm", feature = "bmp", feature = "tga", feature = "hdr")),
+        not(any(
+            feature = "pnm",
+            feature = "bmp",
+            feature = "tga",
+            feature = "hdr",
+            feature = "ico"
+        )),
         allow(dead_code)
     )]
     Whole,
@@ -130,6 +136,13 @@ pub(crate) trait StripFormat: Send + 'static {
     ) -> Result<zencodec::decode::DecodeOutput, At<CodecError>> {
         let _ = (file, stop);
         Err(BitmapError::InvalidData("format has no whole-file decode".into()).into())
+    }
+
+    /// True when the decoder conceptually requires EOF before emitting rows
+    /// (for example TGA 2.0 footer inspection), even if it streams rows directly
+    /// when the full buffer is already available at the first step.
+    fn requires_eof_before_rows(&self) -> bool {
+        false
     }
 }
 
@@ -601,15 +614,20 @@ impl<F: StripFormat> IncrementalDecode for StripDecoder<F> {
     }
 
     fn streams_before_eof(&self) -> Option<bool> {
-        self.geometry.as_ref().map(|g| match g.body {
-            Body::Rows {
-                bottom_up: false, ..
+        self.geometry.as_ref().map(|g| {
+            if self.format.requires_eof_before_rows() {
+                return false;
             }
-            | Body::VarRows { .. } => true,
-            Body::Rows {
-                bottom_up: true, ..
+            match g.body {
+                Body::Rows {
+                    bottom_up: false, ..
+                }
+                | Body::VarRows { .. } => true,
+                Body::Rows {
+                    bottom_up: true, ..
+                }
+                | Body::Whole => false,
             }
-            | Body::Whole => false,
         })
     }
 }
