@@ -10,7 +10,6 @@ use crate::alloc_util::AllocPref;
 use crate::decode::DecodeOutput;
 use crate::error::BitmapError;
 use crate::limits::{self, Limits};
-use crate::pixel::PixelLayout;
 use alloc::vec::Vec;
 use enough::Stop;
 use whereat::at;
@@ -66,22 +65,4 @@ pub(crate) fn decode_with_header(
     limits::check_output_size(out_bytes, limits)?;
     stop.check().map_err(|r| at!(BitmapError::from(r)))?;
     decode::decode_pixels(data, header, alloc_pref, stop)
-}
-
-/// Encode pixels as Radiance RGBE or XYZE with new-style RLE.
-pub(crate) fn encode(
-    pixels: &[u8],
-    width: u32,
-    height: u32,
-    layout: PixelLayout,
-    stop: &dyn Stop,
-) -> crate::Result<Vec<u8>> {
-    encode::encode_hdr(
-        pixels,
-        width,
-        height,
-        encode::HdrSamples::from_raw_layout(layout)?,
-        None,
-        stop,
-    )
 }

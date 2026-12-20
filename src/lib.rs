@@ -50,44 +50,12 @@
 //! slice into the input buffer — no allocation or copy needed. Formats that
 //! require transformation (BMP row flip, farbfeld endian swap, etc.) allocate.
 //!
-//! Use `DecodeOutput::as_pixels()` for a zero-copy typed pixel view,
-//! or `DecodeOutput::as_imgref()` for a zero-copy 2D view (with `imgref` feature):
+//! `decode` returns a zenpixels `PixelCow`. Call `as_view()` to borrow its
+//! pixels or `into_owned()` to retain them beyond the input file's lifetime.
 //!
-//! ```
-//! # #[cfg(feature = "pnm")]
-//! # {
-//! # use zenbitmaps::*;
-//! # use enough::Unstoppable;
-//! # let data = encode_ppm(&[0u8; 12], 2, 2, PixelLayout::Rgb8, Unstoppable).unwrap();
-//! let decoded = decode(&data, Unstoppable)?;
-//! // Zero-copy reinterpret as typed pixels
-//! # #[cfg(feature = "rgb")]
-//! let pixels: &[RGB8] = decoded.as_pixels()?;
-//! // Zero-copy 2D view (no allocation)
-//! # #[cfg(feature = "imgref")]
-//! let img: imgref::ImgRef<'_, RGB8> = decoded.as_imgref()?;
-//! # }
-//! # Ok::<(), zenbitmaps::At<zenbitmaps::BitmapError>>(())
-//! ```
-//!
-//! ## BGRA Pipeline
-//!
-//! BMP files store pixels in BGR/BGRA order. Use `decode_bmp_native()` to
-//! skip the BGR→RGB swizzle and work in native byte order:
-//!
-//! ```ignore
-//! // Requires the `bmp` and `pnm` features.
-//! use zenbitmaps::*;
-//! use enough::Unstoppable;
-//! let decoded = decode_bmp_native(bmp_data, Unstoppable)?;
-//! // decoded.layout is Bgr8, Bgra8, or Gray8
-//! // Encode to PAM or farbfeld — swizzle happens automatically
-//! let pam = encode_pam(decoded.pixels(), decoded.width, decoded.height,
-//!                      decoded.layout, Unstoppable)?;
-//! ```
-//!
-//! All encoders accept BGR/BGRA input and swizzle to the target format's
-//! channel order automatically.
+//! The raster writers take a `PixelView` with the sample layout and color
+//! interpretation together. Lossy sample precision changes require an explicit
+//! `PnmSamplePolicy` or `HdrSamplePolicy` where the format supports them.
 //!
 //! ## Supported Formats
 //!
@@ -145,7 +113,9 @@
 //!     max_memory_bytes: Some(64 * 1024 * 1024),
 //!     ..Default::default()
 //! };
-//! # let data = encode_ppm(&[0u8; 3], 1, 1, PixelLayout::Rgb8, Unstoppable).unwrap();
+//! # use zenpixels::PixelView;
+//! # let view = PixelView::from_bytes(&[0u8; 3], 1, 1, zenpixels::formats::RGB8_SRGB.clone()).unwrap();
+//! # let data = encode_pnm_variant(view, PnmVariant::BinaryPpm, Unstoppable).unwrap();
 //! let decoded = decode_with_limits(&data, &limits, Unstoppable)?;
 //! # }
 //! # Ok::<(), zenbitmaps::At<zenbitmaps::BitmapError>>(())
@@ -169,10 +139,6 @@ extern crate alloc;
 // GitHub source link (repository + commit) alongside the file:line location.
 whereat::define_at_crate_info!();
 
-#[cfg(feature = "rgb")]
-use rgb::AsPixels as _;
-#[cfg(all(feature = "rgb", any(feature = "pnm", feature = "bmp")))]
-use rgb::ComponentBytes as _;
 use whereat::at;
 
 #[cfg(any(
@@ -227,9 +193,6 @@ pub mod ico;
 #[cfg(any(feature = "dib-png", feature = "dib-jpeg"))]
 pub mod dib;
 
-#[cfg(feature = "rgb")]
-mod pixel_traits;
-
 #[cfg(all(
     feature = "zencodec",
     any(
@@ -259,11 +222,20 @@ mod inventory;
 // #[cfg(feature = "zennode")]
 // pub mod zennode_defs;
 
-pub use decode::DecodeOutput;
+use decode::DecodeOutput;
 pub use enough::{Stop, Unstoppable};
 pub use error::{BitmapError, Result, UnsupportedKind};
 pub use limits::Limits;
-pub use pixel::{ImageFormat, PixelLayout};
+pub use pixel::ImageFormat;
+#[cfg(any(
+    feature = "pnm",
+    all(feature = "farbfeld", feature = "zencodec"),
+    feature = "bmp",
+    feature = "qoi",
+    feature = "tga",
+    feature = "hdr",
+))]
+use pixel::PixelLayout;
 /// Re-export of [`whereat::At`] so callers can name the public error type
 /// `At<BitmapError>` without depending on `whereat` directly.
 pub use whereat::At;
@@ -273,9 +245,6 @@ pub use bmp::{BmpMetadata, BmpPermissiveness};
 
 #[cfg(feature = "bmp")]
 pub use bmp::array::{BmpArray, BmpArrayEntry, encode_bmp_array};
-
-#[cfg(feature = "rgb")]
-pub use pixel_traits::{DecodePixel, EncodePixel};
 
 #[cfg(all(feature = "zencodec", feature = "pnm"))]
 pub use codec::{
@@ -446,21 +415,34 @@ pub fn detect_format(data: &[u8]) -> Option<ImageFormat> {
 
 // ── Auto-detect decode (PNM, BMP, farbfeld from magic bytes) ─────────
 
-/// Decode any supported format (auto-detected from magic bytes).
-///
-/// The corresponding Cargo feature must be enabled to decode a recognized format.
-/// Zero-copy when possible — PNM with maxval=255 returns a borrowed slice.
-pub fn decode(data: &[u8], stop: impl Stop) -> Result<DecodeOutput<'_>> {
-    decode_dispatch(data, None, &stop)
+/// Decode an enabled bitmap format, borrowing pixels where the file stores
+/// native samples directly. The returned format carries the decoded color.
+pub fn decode(data: &[u8], stop: impl Stop) -> Result<zenpixels::PixelCow<'_>> {
+    decode_raster_auto(data, None, &stop)
 }
 
-/// Decode any supported format with resource limits.
+/// Decode an enabled bitmap format with resource limits.
 pub fn decode_with_limits<'a>(
     data: &'a [u8],
-    limits: &'a Limits,
+    limits: &Limits,
     stop: impl Stop,
-) -> Result<DecodeOutput<'a>> {
-    decode_dispatch(data, Some(limits), &stop)
+) -> Result<zenpixels::PixelCow<'a>> {
+    decode_raster_auto(data, Some(limits), &stop)
+}
+
+fn decode_raster_auto<'a>(
+    data: &'a [u8],
+    limits: Option<&Limits>,
+    stop: &dyn Stop,
+) -> Result<zenpixels::PixelCow<'a>> {
+    #[cfg(any(feature = "dib-png", feature = "dib-jpeg"))]
+    if data.starts_with(b"BM") {
+        embedded::stop_check(stop)?;
+        if let Some(pixels) = dib::decode_embedded_bmp(data, limits, stop)? {
+            return Ok(zenpixels::PixelCow::Owned(pixels));
+        }
+    }
+    decode_dispatch(data, limits, stop)?.into_pixel_cow()
 }
 
 fn decode_dispatch<'a>(
@@ -526,7 +508,12 @@ fn decode_dispatch<'a>(
         }
         Some(ImageFormat::Tga) => {
             #[cfg(feature = "tga")]
-            return tga::decode(data, limits, stop);
+            return tga::decode_with_extension(
+                data,
+                limits,
+                alloc_util::AllocPref::CodecDefault,
+                stop,
+            );
             #[cfg(not(feature = "tga"))]
             return Err(at!(BitmapError::UnsupportedVariant(
                 UnsupportedKind::Type,
@@ -551,6 +538,7 @@ pub fn encode_pfm_view(
     options: PfmOptions,
     stop: impl Stop,
 ) -> Result<alloc::vec::Vec<u8>> {
+    require_display_order(&pixels)?;
     pnm::pfm::encode_view(pixels, options, &stop)
 }
 
@@ -579,7 +567,9 @@ pub fn decode_pfm_raster(
 }
 
 #[cfg(feature = "pnm")]
-pub use pnm::variants::{PnmIntegerOptions, PnmTransfer, PnmVariant};
+pub use pnm::variants::{
+    PnmAlphaPolicy, PnmGrayPolicy, PnmIntegerOptions, PnmSamplePolicy, PnmTransfer, PnmVariant,
+};
 
 /// Decode Netpbm with an explicit transfer interpretation for integer samples.
 /// PFM remains linear.
@@ -704,14 +694,8 @@ pub fn encode_pnm_variant_with_options(
     options: PnmIntegerOptions,
     stop: impl Stop,
 ) -> Result<alloc::vec::Vec<u8>> {
-    let writer = pnm::variants::VariantWriter::with_options(variant, pixels.format(), options)
-        .ok_or_else(|| {
-            at!(BitmapError::UnsupportedVariant(
-                UnsupportedKind::Feature,
-                "pixel format or MAXVAL does not match the selected Netpbm variant".into()
-            ))
-        })?;
-    writer.encode(pixels, &stop)
+    require_display_order(&pixels)?;
+    pnm::variants::encode(pixels, variant, options, &stop)
 }
 
 /// Read a PAM header, including tuple types with no predefined color semantics.
@@ -763,6 +747,7 @@ pub fn encode_pam_codes(
     tuple_type: &str,
     stop: impl Stop,
 ) -> Result<alloc::vec::Vec<u8>> {
+    require_display_order(&pixels)?;
     pnm::encode_pam_codes(pixels, None, maxval, tuple_type, &stop)
 }
 
@@ -778,6 +763,7 @@ pub fn encode_pam_code_rows(
     tuple_type: &str,
     stop: impl Stop,
 ) -> Result<alloc::vec::Vec<u8>> {
+    require_display_order(&codes)?;
     pnm::encode_pam_codes(codes, Some(depth), maxval, tuple_type, &stop)
 }
 
@@ -791,91 +777,51 @@ pub fn encode_pnm_variant(
     variant: PnmVariant,
     stop: impl Stop,
 ) -> Result<alloc::vec::Vec<u8>> {
-    pnm::variants::encode(pixels, variant, &stop)
-}
-
-/// Encode pixels as PPM (P6, binary RGB).
-#[cfg(feature = "pnm")]
-pub fn encode_ppm(
-    pixels: &[u8],
-    width: u32,
-    height: u32,
-    layout: PixelLayout,
-    stop: impl Stop,
-) -> Result<alloc::vec::Vec<u8>> {
-    pnm::encode(pixels, width, height, layout, pnm::PnmFormat::Ppm, &stop)
-}
-
-/// Encode pixels as PGM (P5, binary grayscale).
-#[cfg(feature = "pnm")]
-pub fn encode_pgm(
-    pixels: &[u8],
-    width: u32,
-    height: u32,
-    layout: PixelLayout,
-    stop: impl Stop,
-) -> Result<alloc::vec::Vec<u8>> {
-    pnm::encode(pixels, width, height, layout, pnm::PnmFormat::Pgm, &stop)
-}
-
-/// Encode pixels as PAM (P7, arbitrary channels).
-#[cfg(feature = "pnm")]
-pub fn encode_pam(
-    pixels: &[u8],
-    width: u32,
-    height: u32,
-    layout: PixelLayout,
-    stop: impl Stop,
-) -> Result<alloc::vec::Vec<u8>> {
-    pnm::encode(pixels, width, height, layout, pnm::PnmFormat::Pam, &stop)
-}
-
-/// Encode pixels as PFM (floating-point).
-#[cfg(feature = "pnm")]
-pub fn encode_pfm(
-    pixels: &[u8],
-    width: u32,
-    height: u32,
-    layout: PixelLayout,
-    stop: impl Stop,
-) -> Result<alloc::vec::Vec<u8>> {
-    pnm::encode(pixels, width, height, layout, pnm::PnmFormat::Pfm, &stop)
+    require_display_order(&pixels)?;
+    pnm::variants::encode(pixels, variant, PnmIntegerOptions::new(), &stop)
 }
 
 // ── Farbfeld encode/decode ────────────────────────────────────────────
 
+/// Decode farbfeld to native-endian sRGB RGBA16 pixels.
+#[cfg(feature = "farbfeld")]
+pub fn decode_farbfeld_raster(
+    data: &[u8],
+    limits: Option<&Limits>,
+    stop: impl Stop,
+) -> Result<zenpixels::PixelBuf> {
+    farbfeld::decode(data, limits, &stop)?
+        .into_pixel_buf()
+        .map_err(decode::buffer_error)
+}
+
+/// Write farbfeld from a zenpixels view. Eight-bit samples widen exactly to U16.
+#[cfg(feature = "farbfeld")]
+pub fn encode_farbfeld_view(
+    pixels: zenpixels::PixelView<'_>,
+    stop: impl Stop,
+) -> Result<alloc::vec::Vec<u8>> {
+    require_display_order(&pixels)?;
+    farbfeld::encode_view(pixels, &stop)
+}
+
 /// Decode farbfeld data to pixels.
 ///
 /// Also auto-detected by [`decode()`] via the `"farbfeld"` magic bytes.
-/// Output layout is always [`PixelLayout::Rgba16`].
+/// Output layout is always `SampleLayout::RGBA16`.
 #[cfg(feature = "farbfeld")]
-pub fn decode_farbfeld(data: &[u8], stop: impl Stop) -> Result<DecodeOutput<'_>> {
-    farbfeld::decode(data, None, &stop)
+pub fn decode_farbfeld(data: &[u8], stop: impl Stop) -> Result<zenpixels::PixelBuf> {
+    decode_farbfeld_raster(data, None, stop)
 }
 
 /// Decode farbfeld with resource limits.
 #[cfg(feature = "farbfeld")]
-pub fn decode_farbfeld_with_limits<'a>(
-    data: &'a [u8],
-    limits: &'a Limits,
+pub fn decode_farbfeld_with_limits(
+    data: &[u8],
+    limits: &Limits,
     stop: impl Stop,
-) -> Result<DecodeOutput<'a>> {
-    farbfeld::decode(data, Some(limits), &stop)
-}
-
-/// Encode pixels as farbfeld.
-///
-/// Accepts `Rgba16` (direct), `Rgba8` (expand via val*257),
-/// `Rgb8` (expand + alpha=65535), or `Gray8` (expand to RGBA).
-#[cfg(feature = "farbfeld")]
-pub fn encode_farbfeld(
-    pixels: &[u8],
-    width: u32,
-    height: u32,
-    layout: PixelLayout,
-    stop: impl Stop,
-) -> Result<alloc::vec::Vec<u8>> {
-    farbfeld::encode(pixels, width, height, layout, &stop)
+) -> Result<zenpixels::PixelBuf> {
+    decode_farbfeld_raster(data, Some(limits), stop)
 }
 
 // ── TGA encode/decode ────────────────────────────────────────────────
@@ -885,18 +831,18 @@ pub fn encode_farbfeld(
 /// Also auto-detected by [`decode()`] via header heuristics (TGA has no magic bytes).
 /// Output is RGB8, RGBA8, Gray8, or GrayAlpha8.
 #[cfg(feature = "tga")]
-pub fn decode_tga(data: &[u8], stop: impl Stop) -> Result<DecodeOutput<'_>> {
-    tga::decode(data, None, &stop)
+pub fn decode_tga(data: &[u8], stop: impl Stop) -> Result<zenpixels::PixelBuf> {
+    decode_tga_raster(data, None, stop)
 }
 
 /// Decode TGA with resource limits.
 #[cfg(feature = "tga")]
-pub fn decode_tga_with_limits<'a>(
-    data: &'a [u8],
-    limits: &'a Limits,
+pub fn decode_tga_with_limits(
+    data: &[u8],
+    limits: &Limits,
     stop: impl Stop,
-) -> Result<DecodeOutput<'a>> {
-    tga::decode(data, Some(limits), &stop)
+) -> Result<zenpixels::PixelBuf> {
+    decode_tga_raster(data, Some(limits), stop)
 }
 
 #[cfg(feature = "tga")]
@@ -942,6 +888,7 @@ pub fn encode_tga_with_options(
     options: TgaWriteOptions<'_>,
     stop: impl Stop,
 ) -> Result<alloc::vec::Vec<u8>> {
+    require_display_order(&pixels)?;
     tga::variants::encode(pixels, None, options, &stop)
 }
 
@@ -955,6 +902,8 @@ pub fn encode_tga_indexed(
     options: TgaWriteOptions<'_>,
     stop: impl Stop,
 ) -> Result<alloc::vec::Vec<u8>> {
+    require_display_order(&indices)?;
+    require_display_order(&palette)?;
     tga::variants::encode(indices, Some((palette, palette_start)), options, &stop)
 }
 
@@ -968,6 +917,7 @@ pub fn encode_tga_view(
     compression: TgaCompression,
     stop: impl Stop,
 ) -> Result<alloc::vec::Vec<u8>> {
+    require_display_order(&pixels)?;
     let format = pixels.format();
     let layout = tga::native_layout(format)
         .filter(|layout| &layout.default_format() == format)
@@ -996,47 +946,29 @@ pub fn encode_tga_view(
     )
 }
 
-/// Encode pixels as TGA.
-///
-/// Accepts `Gray8`, `Rgb8`, `Rgba8`, `Bgr8`, `Bgra8` input layouts.
-/// Writes uncompressed TGA with bottom-left origin.
-#[cfg(feature = "tga")]
-pub fn encode_tga(
-    pixels: &[u8],
-    width: u32,
-    height: u32,
-    layout: PixelLayout,
-    stop: impl Stop,
-) -> Result<alloc::vec::Vec<u8>> {
-    tga::encode(
-        pixels,
-        width,
-        height,
-        layout,
-        TgaCompression::Uncompressed,
-        &stop,
-    )
-}
-
 // ── HDR encode/decode ────────────────────────────────────────────────
 
 /// Decode Radiance HDR data to pixels.
 ///
 /// Also auto-detected by [`decode()`] via `#?RADIANCE` / `#?RGBE` magic.
-/// Output layout is always [`PixelLayout::RgbF32`].
+/// Output layout is always `SampleLayout::RGBF32`.
 #[cfg(feature = "hdr")]
-pub fn decode_hdr(data: &[u8], stop: impl Stop) -> Result<DecodeOutput<'_>> {
-    hdr::decode(data, None, &stop)
+pub fn decode_hdr(data: &[u8], stop: impl Stop) -> Result<zenpixels::PixelBuf> {
+    hdr::decode(data, None, &stop)?
+        .into_pixel_buf()
+        .map_err(decode::buffer_error)
 }
 
 /// Decode Radiance HDR with resource limits.
 #[cfg(feature = "hdr")]
-pub fn decode_hdr_with_limits<'a>(
-    data: &'a [u8],
-    limits: &'a Limits,
+pub fn decode_hdr_with_limits(
+    data: &[u8],
+    limits: &Limits,
     stop: impl Stop,
-) -> Result<DecodeOutput<'a>> {
-    hdr::decode(data, Some(limits), &stop)
+) -> Result<zenpixels::PixelBuf> {
+    hdr::decode(data, Some(limits), &stop)?
+        .into_pixel_buf()
+        .map_err(decode::buffer_error)
 }
 
 #[cfg(feature = "hdr")]
@@ -1062,22 +994,8 @@ pub fn decode_hdr_raster(
         .map_err(crate::decode::buffer_error)
 }
 
-/// Encode pixels as Radiance HDR (RGBE with new-style RLE).
-///
-/// Accepts `RgbF32` (3×f32) or `Rgb8` (converted via /255.0).
 #[cfg(feature = "hdr")]
-pub fn encode_hdr(
-    pixels: &[u8],
-    width: u32,
-    height: u32,
-    layout: PixelLayout,
-    stop: impl Stop,
-) -> Result<alloc::vec::Vec<u8>> {
-    hdr::encode(pixels, width, height, layout, &stop)
-}
-
-#[cfg(feature = "hdr")]
-pub use hdr::encode::{HdrCompression, HdrWriteOptions};
+pub use hdr::encode::{HdrCompression, HdrSamplePolicy, HdrWriteOptions};
 
 /// Write an explicitly configured Radiance image from a zenpixels view.
 #[cfg(feature = "hdr")]
@@ -1086,59 +1004,60 @@ pub fn encode_hdr_view(
     options: HdrWriteOptions<'_>,
     stop: impl Stop,
 ) -> Result<alloc::vec::Vec<u8>> {
+    require_display_order(&pixels)?;
     hdr::encode::encode_view(pixels, options, &stop)
 }
 
 // ── QOI encode/decode ────────────────────────────────────────────────
 
-/// Decode QOI data to pixels.
-///
-/// Also auto-detected by [`decode()`] via the `"qoif"` magic bytes.
-/// Output layout is [`PixelLayout::Rgb8`] or [`PixelLayout::Rgba8`].
+/// Decode a complete QOI file, preserving the transfer flag and alpha.
 #[cfg(feature = "qoi")]
-pub fn decode_qoi(data: &[u8], stop: impl Stop) -> Result<DecodeOutput<'_>> {
-    qoi::decode(data, None, &stop)
-}
-
-/// Decode QOI with resource limits.
-#[cfg(feature = "qoi")]
-pub fn decode_qoi_with_limits<'a>(
-    data: &'a [u8],
-    limits: &'a Limits,
-    stop: impl Stop,
-) -> Result<DecodeOutput<'a>> {
-    qoi::decode(data, Some(limits), &stop)
-}
-
-/// Encode sRGB pixels as QOI.
-///
-/// Accepts `Rgb8`, `Rgba8`, `Bgr8`, `Bgra8` input layouts.
-#[cfg(feature = "qoi")]
-pub fn encode_qoi(
-    pixels: &[u8],
-    width: u32,
-    height: u32,
-    layout: PixelLayout,
-    stop: impl Stop,
-) -> Result<alloc::vec::Vec<u8>> {
-    qoi::encode(pixels, width, height, layout, false, &stop)
-}
-
-/// Decode a complete QOI file, requiring a valid end marker and exact pixel count.
-#[cfg(feature = "qoi")]
-pub fn decode_qoi_strict<'a>(
-    data: &'a [u8],
+pub fn decode_qoi_raster(
+    data: &[u8],
     limits: Option<&Limits>,
     stop: impl Stop,
-) -> Result<DecodeOutput<'a>> {
-    Ok(qoi::decode_with_header_and_alloc_pref(
+) -> Result<zenpixels::PixelBuf> {
+    let (pixels, _) = qoi::decode_with_header_and_alloc_pref(
         data,
         limits,
         alloc_util::AllocPref::CodecDefault,
         true,
         &stop,
-    )?
-    .0)
+    )?;
+    pixels.into_pixel_buf().map_err(decode::buffer_error)
+}
+
+/// Decode QOI data to pixels.
+///
+/// Also auto-detected by [`decode()`] via the `"qoif"` magic bytes.
+/// Output layout is `SampleLayout::RGB8` or `SampleLayout::RGBA8`.
+#[cfg(feature = "qoi")]
+pub fn decode_qoi(data: &[u8], stop: impl Stop) -> Result<zenpixels::PixelBuf> {
+    qoi::decode(data, None, &stop)?
+        .into_pixel_buf()
+        .map_err(decode::buffer_error)
+}
+
+/// Decode QOI with resource limits.
+#[cfg(feature = "qoi")]
+pub fn decode_qoi_with_limits(
+    data: &[u8],
+    limits: &Limits,
+    stop: impl Stop,
+) -> Result<zenpixels::PixelBuf> {
+    qoi::decode(data, Some(limits), &stop)?
+        .into_pixel_buf()
+        .map_err(decode::buffer_error)
+}
+
+/// Decode a complete QOI file, requiring a valid end marker and exact pixel count.
+#[cfg(feature = "qoi")]
+pub fn decode_qoi_strict(
+    data: &[u8],
+    limits: Option<&Limits>,
+    stop: impl Stop,
+) -> Result<zenpixels::PixelBuf> {
+    decode_qoi_raster(data, limits, stop)
 }
 
 /// Encode a zenpixels view as QOI with its sRGB or linear-sRGB transfer flag.
@@ -1148,6 +1067,7 @@ pub fn encode_qoi_view(
     view: zenpixels::PixelView<'_>,
     stop: impl Stop,
 ) -> Result<alloc::vec::Vec<u8>> {
+    require_display_order(&view)?;
     use zenpixels::{AlphaMode, ChannelOrder, ColorSpace, SampleType};
     let unsupported = || {
         whereat::at!(BitmapError::UnsupportedVariant(
@@ -1159,6 +1079,11 @@ pub fn encode_qoi_view(
     let layout = match (format.sample(), format.order(), format.alpha()) {
         (SampleType::U8, ChannelOrder::Rgb, AlphaMode::None) => PixelLayout::Rgb8,
         (SampleType::U8, ChannelOrder::Bgr, AlphaMode::None) => PixelLayout::Bgr8,
+        (SampleType::U8, ChannelOrder::Bgrx, _)
+            if format == &zenpixels::PixelFormat::BGRX8_SRGB =>
+        {
+            PixelLayout::Bgrx8
+        }
         (SampleType::U8, ChannelOrder::Rgba, AlphaMode::Straight) => PixelLayout::Rgba8,
         (SampleType::U8, ChannelOrder::Bgra, AlphaMode::Straight) => PixelLayout::Bgra8,
         _ => return Err(unsupported()),
@@ -1272,11 +1197,12 @@ pub fn encode_bmp_color_reference(
     reference: BmpColorReference<'_>,
     stop: impl Stop,
 ) -> Result<alloc::vec::Vec<u8>> {
+    require_display_order(&pixels)?;
     bmp::encode::encode_color_reference(pixels, reference, &stop)
 }
 
 #[cfg(feature = "bmp")]
-pub use bmp::variants::{BmpIndexEncoding, BmpRasterOptions};
+pub use bmp::variants::{BmpGrayEncoding, BmpIndexEncoding, BmpRasterOptions};
 
 /// Encode a zenpixels RGB, RGBA or grayscale view with BMP raster options.
 #[cfg(feature = "bmp")]
@@ -1285,6 +1211,7 @@ pub fn encode_bmp_view(
     options: BmpRasterOptions,
     stop: impl Stop,
 ) -> Result<alloc::vec::Vec<u8>> {
+    require_display_order(&pixels)?;
     bmp::encode::encode_view(pixels, options, &stop)
 }
 
@@ -1297,6 +1224,8 @@ pub fn encode_bmp_indexed(
     options: BmpRasterOptions,
     stop: impl Stop,
 ) -> Result<alloc::vec::Vec<u8>> {
+    require_display_order(&indices)?;
+    require_display_order(&palette)?;
     bmp::variants::encode_indexed(indices, palette, encoding, options, &stop)
 }
 
@@ -1307,6 +1236,7 @@ pub fn encode_bmp_bitfields(
     options: BmpRasterOptions,
     stop: impl Stop,
 ) -> Result<alloc::vec::Vec<u8>> {
+    require_display_order(&pixels)?;
     bmp::variants::encode_bitfields(pixels, options, &stop)
 }
 
@@ -1316,6 +1246,7 @@ pub fn encode_bmp_os2_rle24(
     pixels: zenpixels::PixelView<'_>,
     stop: impl Stop,
 ) -> Result<alloc::vec::Vec<u8>> {
+    require_display_order(&pixels)?;
     bmp::rle24::encode(pixels, &stop)
 }
 
@@ -1325,6 +1256,7 @@ pub fn encode_bmp_os2_huffman(
     pixels: zenpixels::PixelView<'_>,
     stop: impl Stop,
 ) -> Result<alloc::vec::Vec<u8>> {
+    require_display_order(&pixels)?;
     bmp::huffman::encode(pixels, &stop)
 }
 
@@ -1362,38 +1294,42 @@ pub fn decode_bmp_raster(
 /// Also auto-detected by [`decode()`] via the `"BM"` magic bytes.
 /// BMP always allocates (BGR→RGB conversion + row flip).
 #[cfg(feature = "bmp")]
-pub fn decode_bmp(data: &[u8], stop: impl Stop) -> Result<DecodeOutput<'_>> {
-    bmp::decode(data, None, &stop)
+pub fn decode_bmp(data: &[u8], stop: impl Stop) -> Result<zenpixels::PixelBuf> {
+    decode_bmp_raster(data, None, stop)
 }
 
 /// Decode BMP with resource limits.
 #[cfg(feature = "bmp")]
-pub fn decode_bmp_with_limits<'a>(
-    data: &'a [u8],
-    limits: &'a Limits,
+pub fn decode_bmp_with_limits(
+    data: &[u8],
+    limits: &Limits,
     stop: impl Stop,
-) -> Result<DecodeOutput<'a>> {
-    bmp::decode(data, Some(limits), &stop)
+) -> Result<zenpixels::PixelBuf> {
+    decode_bmp_raster(data, Some(limits), stop)
 }
 
 /// Decode BMP data in native byte order (BGR for 24-bit, BGRA for 32-bit).
 ///
 /// Unlike [`decode_bmp`], this skips the BGR→RGB channel swizzle,
 /// returning pixels in the BMP-native byte order. The output layout will be
-/// [`PixelLayout::Bgr8`], [`PixelLayout::Bgra8`], or [`PixelLayout::Gray8`].
+/// `SampleLayout::BGR8`, `SampleLayout::BGRA8`, or `SampleLayout::GRAY8`.
 #[cfg(feature = "bmp")]
-pub fn decode_bmp_native(data: &[u8], stop: impl Stop) -> Result<DecodeOutput<'_>> {
-    bmp::decode_native(data, None, &stop)
+pub fn decode_bmp_native(data: &[u8], stop: impl Stop) -> Result<zenpixels::PixelBuf> {
+    bmp::decode_native(data, None, &stop)?
+        .into_pixel_buf()
+        .map_err(decode::buffer_error)
 }
 
 /// Decode BMP in native byte order with resource limits.
 #[cfg(feature = "bmp")]
-pub fn decode_bmp_native_with_limits<'a>(
-    data: &'a [u8],
-    limits: &'a Limits,
+pub fn decode_bmp_native_with_limits(
+    data: &[u8],
+    limits: &Limits,
     stop: impl Stop,
-) -> Result<DecodeOutput<'a>> {
-    bmp::decode_native(data, Some(limits), &stop)
+) -> Result<zenpixels::PixelBuf> {
+    bmp::decode_native(data, Some(limits), &stop)?
+        .into_pixel_buf()
+        .map_err(decode::buffer_error)
 }
 
 /// Decode BMP with a specific permissiveness level.
@@ -1408,424 +1344,62 @@ pub fn decode_bmp_permissive(
     data: &[u8],
     permissiveness: BmpPermissiveness,
     stop: impl Stop,
-) -> Result<DecodeOutput<'_>> {
-    bmp::decode_with_permissiveness(data, None, permissiveness, &stop)
+) -> Result<zenpixels::PixelBuf> {
+    bmp::decode_with_permissiveness(data, None, permissiveness, &stop)?
+        .into_pixel_buf()
+        .map_err(decode::buffer_error)
 }
 
 /// Decode BMP with a specific permissiveness level and resource limits.
 #[cfg(feature = "bmp")]
-pub fn decode_bmp_permissive_with_limits<'a>(
-    data: &'a [u8],
+pub fn decode_bmp_permissive_with_limits(
+    data: &[u8],
     permissiveness: BmpPermissiveness,
-    limits: &'a Limits,
-    stop: impl Stop,
-) -> Result<DecodeOutput<'a>> {
-    bmp::decode_with_permissiveness(data, Some(limits), permissiveness, &stop)
-}
-
-/// Encode pixels as 24-bit BMP (RGB, no alpha).
-#[cfg(feature = "bmp")]
-pub fn encode_bmp(
-    pixels: &[u8],
-    width: u32,
-    height: u32,
-    layout: PixelLayout,
-    stop: impl Stop,
-) -> Result<alloc::vec::Vec<u8>> {
-    bmp::encode(pixels, width, height, layout, false, &stop)
-}
-
-/// Encode pixels as 32-bit BMP (RGBA with alpha).
-#[cfg(feature = "bmp")]
-pub fn encode_bmp_rgba(
-    pixels: &[u8],
-    width: u32,
-    height: u32,
-    layout: PixelLayout,
-    stop: impl Stop,
-) -> Result<alloc::vec::Vec<u8>> {
-    bmp::encode(pixels, width, height, layout, true, &stop)
-}
-
-// ── Typed pixel API (rgb feature) ────────────────────────────────────
-
-/// Auto-detect and decode a supported format to typed pixels.
-#[cfg(feature = "rgb")]
-pub fn decode_pixels<P: DecodePixel>(
-    data: &[u8],
-    stop: impl Stop,
-) -> Result<(alloc::vec::Vec<P>, u32, u32)>
-where
-    [u8]: rgb::AsPixels<P>,
-{
-    let decoded = decode(data, stop)?;
-    decoded_to_pixels(decoded)
-}
-
-/// Auto-detect and decode a supported format to typed pixels with resource limits.
-#[cfg(feature = "rgb")]
-pub fn decode_pixels_with_limits<P: DecodePixel>(
-    data: &[u8],
     limits: &Limits,
     stop: impl Stop,
-) -> Result<(alloc::vec::Vec<P>, u32, u32)>
-where
-    [u8]: rgb::AsPixels<P>,
-{
-    let decoded = decode_with_limits(data, limits, stop)?;
-    decoded_to_pixels(decoded)
+) -> Result<zenpixels::PixelBuf> {
+    bmp::decode_with_permissiveness(data, Some(limits), permissiveness, &stop)?
+        .into_pixel_buf()
+        .map_err(decode::buffer_error)
 }
 
-/// Decode BMP to typed pixels.
-#[cfg(all(feature = "bmp", feature = "rgb"))]
-pub fn decode_bmp_pixels<P: DecodePixel>(
-    data: &[u8],
-    stop: impl Stop,
-) -> Result<(alloc::vec::Vec<P>, u32, u32)>
-where
-    [u8]: rgb::AsPixels<P>,
-{
-    let decoded = decode_bmp(data, stop)?;
-    decoded_to_pixels(decoded)
-}
-
-/// Decode BMP to typed pixels with resource limits.
-#[cfg(all(feature = "bmp", feature = "rgb"))]
-pub fn decode_bmp_pixels_with_limits<P: DecodePixel>(
-    data: &[u8],
-    limits: &Limits,
-    stop: impl Stop,
-) -> Result<(alloc::vec::Vec<P>, u32, u32)>
-where
-    [u8]: rgb::AsPixels<P>,
-{
-    let decoded = decode_bmp_with_limits(data, limits, stop)?;
-    decoded_to_pixels(decoded)
-}
-
-#[cfg(feature = "rgb")]
-fn decoded_to_pixels<P: DecodePixel>(
-    decoded: DecodeOutput<'_>,
-) -> Result<(alloc::vec::Vec<P>, u32, u32)>
-where
-    [u8]: rgb::AsPixels<P>,
-{
-    if !decoded.layout.is_memory_compatible(P::layout()) {
-        return Err(at!(BitmapError::LayoutMismatch {
-            expected: P::layout(),
-            actual: decoded.layout,
-        }));
-    }
-    let pixels: &[P] = decoded.pixels().as_pixels();
-    Ok((pixels.to_vec(), decoded.width, decoded.height))
-}
-
-// ── Typed pixel encode (rgb feature) ─────────────────────────────────
-
-/// Encode typed pixels as PPM (P6).
-#[cfg(feature = "rgb")]
-#[cfg(feature = "pnm")]
-pub fn encode_ppm_pixels<P: EncodePixel>(
-    pixels: &[P],
-    width: u32,
-    height: u32,
-    stop: impl Stop,
-) -> Result<alloc::vec::Vec<u8>>
-where
-    [P]: rgb::ComponentBytes<u8>,
-{
-    encode_ppm(pixels.as_bytes(), width, height, P::layout(), stop)
-}
-
-/// Encode typed pixels as PGM (P5).
-#[cfg(feature = "rgb")]
-#[cfg(feature = "pnm")]
-pub fn encode_pgm_pixels<P: EncodePixel>(
-    pixels: &[P],
-    width: u32,
-    height: u32,
-    stop: impl Stop,
-) -> Result<alloc::vec::Vec<u8>>
-where
-    [P]: rgb::ComponentBytes<u8>,
-{
-    encode_pgm(pixels.as_bytes(), width, height, P::layout(), stop)
-}
-
-/// Encode typed pixels as PAM (P7).
-#[cfg(feature = "rgb")]
-#[cfg(feature = "pnm")]
-pub fn encode_pam_pixels<P: EncodePixel>(
-    pixels: &[P],
-    width: u32,
-    height: u32,
-    stop: impl Stop,
-) -> Result<alloc::vec::Vec<u8>>
-where
-    [P]: rgb::ComponentBytes<u8>,
-{
-    encode_pam(pixels.as_bytes(), width, height, P::layout(), stop)
-}
-
-/// Encode typed pixels as PFM (floating-point).
-#[cfg(feature = "rgb")]
-#[cfg(feature = "pnm")]
-pub fn encode_pfm_pixels<P: EncodePixel>(
-    pixels: &[P],
-    width: u32,
-    height: u32,
-    stop: impl Stop,
-) -> Result<alloc::vec::Vec<u8>>
-where
-    [P]: rgb::ComponentBytes<u8>,
-{
-    encode_pfm(pixels.as_bytes(), width, height, P::layout(), stop)
-}
-
-/// Encode typed pixels as 24-bit BMP.
-#[cfg(all(feature = "bmp", feature = "rgb"))]
-pub fn encode_bmp_pixels<P: EncodePixel>(
-    pixels: &[P],
-    width: u32,
-    height: u32,
-    stop: impl Stop,
-) -> Result<alloc::vec::Vec<u8>>
-where
-    [P]: rgb::ComponentBytes<u8>,
-{
-    encode_bmp(pixels.as_bytes(), width, height, P::layout(), stop)
-}
-
-/// Encode typed pixels as 32-bit BMP (RGBA).
-#[cfg(all(feature = "bmp", feature = "rgb"))]
-pub fn encode_bmp_rgba_pixels<P: EncodePixel>(
-    pixels: &[P],
-    width: u32,
-    height: u32,
-    stop: impl Stop,
-) -> Result<alloc::vec::Vec<u8>>
-where
-    [P]: rgb::ComponentBytes<u8>,
-{
-    encode_bmp_rgba(pixels.as_bytes(), width, height, P::layout(), stop)
-}
-
-// ── ImgVec/ImgRef API (imgref feature) ───────────────────────────────
-
-/// Decode any PNM format to an [`imgref::ImgVec`].
-#[cfg(feature = "imgref")]
-pub fn decode_img<P: DecodePixel>(data: &[u8], stop: impl Stop) -> Result<imgref::ImgVec<P>>
-where
-    [u8]: rgb::AsPixels<P>,
-{
-    let (pixels, w, h) = decode_pixels::<P>(data, stop)?;
-    Ok(imgref::ImgVec::new(pixels, w as usize, h as usize))
-}
-
-/// Decode any PNM format to an [`imgref::ImgVec`] with resource limits.
-#[cfg(feature = "imgref")]
-pub fn decode_img_with_limits<P: DecodePixel>(
-    data: &[u8],
-    limits: &Limits,
-    stop: impl Stop,
-) -> Result<imgref::ImgVec<P>>
-where
-    [u8]: rgb::AsPixels<P>,
-{
-    let (pixels, w, h) = decode_pixels_with_limits::<P>(data, limits, stop)?;
-    Ok(imgref::ImgVec::new(pixels, w as usize, h as usize))
-}
-
-/// Decode BMP to an [`imgref::ImgVec`].
-#[cfg(all(feature = "bmp", feature = "imgref"))]
-pub fn decode_bmp_img<P: DecodePixel>(data: &[u8], stop: impl Stop) -> Result<imgref::ImgVec<P>>
-where
-    [u8]: rgb::AsPixels<P>,
-{
-    let (pixels, w, h) = decode_bmp_pixels::<P>(data, stop)?;
-    Ok(imgref::ImgVec::new(pixels, w as usize, h as usize))
-}
-
-/// Decode BMP to an [`imgref::ImgVec`] with resource limits.
-#[cfg(all(feature = "bmp", feature = "imgref"))]
-pub fn decode_bmp_img_with_limits<P: DecodePixel>(
-    data: &[u8],
-    limits: &Limits,
-    stop: impl Stop,
-) -> Result<imgref::ImgVec<P>>
-where
-    [u8]: rgb::AsPixels<P>,
-{
-    let (pixels, w, h) = decode_bmp_pixels_with_limits::<P>(data, limits, stop)?;
-    Ok(imgref::ImgVec::new(pixels, w as usize, h as usize))
-}
-
-/// Decode PNM into an existing [`imgref::ImgRefMut`] buffer.
-///
-/// The output buffer dimensions must match the decoded image exactly.
-/// Handles arbitrary stride (row-by-row copy).
-#[cfg(feature = "imgref")]
-pub fn decode_into<P: DecodePixel>(
-    data: &[u8],
-    output: imgref::ImgRefMut<'_, P>,
-    stop: impl Stop,
-) -> Result<()>
-where
-    [u8]: rgb::AsPixels<P>,
-{
-    let decoded = decode(data, stop)?;
-    copy_decoded_into(decoded, output)
-}
-
-/// Decode BMP into an existing [`imgref::ImgRefMut`] buffer.
-#[cfg(all(feature = "bmp", feature = "imgref"))]
-pub fn decode_bmp_into<P: DecodePixel>(
-    data: &[u8],
-    output: imgref::ImgRefMut<'_, P>,
-    stop: impl Stop,
-) -> Result<()>
-where
-    [u8]: rgb::AsPixels<P>,
-{
-    let decoded = decode_bmp(data, stop)?;
-    copy_decoded_into(decoded, output)
-}
-
-#[cfg(feature = "imgref")]
-fn copy_decoded_into<P: DecodePixel>(
-    decoded: DecodeOutput<'_>,
-    mut output: imgref::ImgRefMut<'_, P>,
-) -> Result<()>
-where
-    [u8]: rgb::AsPixels<P>,
-{
-    if !decoded.layout.is_memory_compatible(P::layout()) {
-        return Err(at!(BitmapError::LayoutMismatch {
-            expected: P::layout(),
-            actual: decoded.layout,
-        }));
-    }
-    let out_w = output.width();
-    let out_h = output.height();
-    if decoded.width as usize != out_w || decoded.height as usize != out_h {
-        return Err(at!(BitmapError::InvalidData(alloc::format!(
-            "dimension mismatch: decoded {}x{}, output buffer {}x{}",
-            decoded.width,
-            decoded.height,
-            out_w,
-            out_h
-        ))));
-    }
-    let src_pixels: &[P] = decoded.pixels().as_pixels();
-    for (src_row, dst_row) in src_pixels.chunks_exact(out_w).zip(output.rows_mut()) {
-        <[P]>::copy_from_slice(dst_row, src_row);
+#[cfg(any(
+    feature = "pnm",
+    feature = "farbfeld",
+    feature = "bmp",
+    feature = "qoi",
+    feature = "tga",
+    feature = "hdr",
+))]
+pub(crate) fn require_display_order(pixels: &zenpixels::PixelView<'_>) -> Result<()> {
+    if pixels.orientation() != zenpixels::Orientation::Identity {
+        return Err(at!(BitmapError::Unrepresentable(
+            "apply the pending orientation before encoding"
+        )));
     }
     Ok(())
 }
 
-/// Encode an [`imgref::ImgRef`] as PPM (P6).
+/// Decode into a caller-provided view with the same dimensions and pixel format.
 ///
-/// Handles arbitrary stride by copying row-by-row when needed.
-#[cfg(feature = "imgref")]
-#[cfg(feature = "pnm")]
-pub fn encode_ppm_img<P: EncodePixel>(
-    img: imgref::ImgRef<'_, P>,
+/// The destination may be strided. Cancellation and format checks take place
+/// before copying any pixels into it.
+pub fn decode_into(
+    data: &[u8],
+    mut destination: zenpixels::PixelViewMut<'_>,
     stop: impl Stop,
-) -> Result<alloc::vec::Vec<u8>>
-where
-    [P]: rgb::ComponentBytes<u8>,
-{
-    let (bytes, w, h) = collect_img_bytes(img);
-    encode_ppm(&bytes, w, h, P::layout(), stop)
-}
-
-/// Encode an [`imgref::ImgRef`] as PGM (P5).
-#[cfg(feature = "imgref")]
-#[cfg(feature = "pnm")]
-pub fn encode_pgm_img<P: EncodePixel>(
-    img: imgref::ImgRef<'_, P>,
-    stop: impl Stop,
-) -> Result<alloc::vec::Vec<u8>>
-where
-    [P]: rgb::ComponentBytes<u8>,
-{
-    let (bytes, w, h) = collect_img_bytes(img);
-    encode_pgm(&bytes, w, h, P::layout(), stop)
-}
-
-/// Encode an [`imgref::ImgRef`] as PAM (P7).
-#[cfg(feature = "imgref")]
-#[cfg(feature = "pnm")]
-pub fn encode_pam_img<P: EncodePixel>(
-    img: imgref::ImgRef<'_, P>,
-    stop: impl Stop,
-) -> Result<alloc::vec::Vec<u8>>
-where
-    [P]: rgb::ComponentBytes<u8>,
-{
-    let (bytes, w, h) = collect_img_bytes(img);
-    encode_pam(&bytes, w, h, P::layout(), stop)
-}
-
-/// Encode an [`imgref::ImgRef`] as PFM.
-#[cfg(feature = "imgref")]
-#[cfg(feature = "pnm")]
-pub fn encode_pfm_img<P: EncodePixel>(
-    img: imgref::ImgRef<'_, P>,
-    stop: impl Stop,
-) -> Result<alloc::vec::Vec<u8>>
-where
-    [P]: rgb::ComponentBytes<u8>,
-{
-    let (bytes, w, h) = collect_img_bytes(img);
-    encode_pfm(&bytes, w, h, P::layout(), stop)
-}
-
-/// Encode an [`imgref::ImgRef`] as 24-bit BMP.
-#[cfg(all(feature = "bmp", feature = "imgref"))]
-pub fn encode_bmp_img<P: EncodePixel>(
-    img: imgref::ImgRef<'_, P>,
-    stop: impl Stop,
-) -> Result<alloc::vec::Vec<u8>>
-where
-    [P]: rgb::ComponentBytes<u8>,
-{
-    let (bytes, w, h) = collect_img_bytes(img);
-    encode_bmp(&bytes, w, h, P::layout(), stop)
-}
-
-/// Encode an [`imgref::ImgRef`] as 32-bit BMP (RGBA).
-#[cfg(all(feature = "bmp", feature = "imgref"))]
-pub fn encode_bmp_rgba_img<P: EncodePixel>(
-    img: imgref::ImgRef<'_, P>,
-    stop: impl Stop,
-) -> Result<alloc::vec::Vec<u8>>
-where
-    [P]: rgb::ComponentBytes<u8>,
-{
-    let (bytes, w, h) = collect_img_bytes(img);
-    encode_bmp_rgba(&bytes, w, h, P::layout(), stop)
-}
-
-/// Collect image rows into contiguous bytes, handling arbitrary stride.
-#[cfg(all(feature = "imgref", any(feature = "pnm", feature = "bmp")))]
-fn collect_img_bytes<P: EncodePixel>(img: imgref::ImgRef<'_, P>) -> (alloc::vec::Vec<u8>, u32, u32)
-where
-    [P]: rgb::ComponentBytes<u8>,
-{
-    let w = img.width();
-    let h = img.height();
-    if img.stride() == w {
-        // Contiguous — single memcpy, no intermediate Vec<P>
-        let pixels = &img.buf()[..w * h];
-        (pixels.as_bytes().to_vec(), w as u32, h as u32)
-    } else {
-        // Strided — collect row-by-row directly into bytes
-        let bpp = core::mem::size_of::<P>();
-        let mut bytes = alloc::vec::Vec::with_capacity(w * h * bpp);
-        for row in img.rows() {
-            bytes.extend_from_slice(row.as_bytes());
-        }
-        (bytes, w as u32, h as u32)
+) -> Result<()> {
+    let decoded = decode_raster_auto(data, None, &stop)?;
+    if decoded.format() != destination.format()
+        || decoded.as_view().orientation() != destination.orientation()
+    {
+        return Err(at!(BitmapError::Unrepresentable(
+            "decoded pixel format does not match the destination view"
+        )));
     }
+    stop.check()
+        .map_err(|reason| at!(BitmapError::from(reason)))?;
+    destination
+        .copy_from(decoded.as_view())
+        .map_err(decode::buffer_error)
 }

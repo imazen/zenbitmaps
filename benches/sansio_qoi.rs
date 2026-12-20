@@ -13,9 +13,12 @@
 //! groups, up to 4096x4096) finishes in a few minutes. Narrow it with
 //! `-- --group=NAME`.
 
+#[path = "../tests/support/pixels.rs"]
+mod pixel_fixtures;
+
 use enough::Unstoppable;
 use zenbench::prelude::*;
-use zenbitmaps::{PixelLayout, QoiDecoderConfig, QoiEncoderConfig};
+use zenbitmaps::{QoiDecoderConfig, QoiEncoderConfig};
 use zencodec::decode::{DecodeJob, DecoderConfig};
 use zencodec::encode::{EncodeDeclaration, EncodeJob, Encoder, EncoderConfig, RowEncoder};
 use zencodec_io::{CollectSink, EncoderSink, drive_from_slice, pump_read_to_sink};
@@ -113,9 +116,15 @@ zenbench::main!(|suite| {
             let pixels: &'static [u8] = Box::leak(image(kind, side).into_boxed_slice());
             let count = side as u64 * side as u64;
             let encoded: &'static [u8] = Box::leak(
-                zenbitmaps::encode_qoi(pixels, side, side, PixelLayout::Rgba8, Unstoppable)
-                    .unwrap()
-                    .into_boxed_slice(),
+                crate::pixel_fixtures::encode_qoi(
+                    pixels,
+                    side,
+                    side,
+                    zenpixels::SampleLayout::RGBA8,
+                    Unstoppable,
+                )
+                .unwrap()
+                .into_boxed_slice(),
             );
             // Every path must agree before it is timed.
             assert_eq!(decode_incremental(encoded, 64 << 10).bytes(), pixels);
@@ -154,11 +163,11 @@ zenbench::main!(|suite| {
                 g.bench("one-shot encode_qoi", move |b| {
                     b.iter(|| {
                         black_box(
-                            zenbitmaps::encode_qoi(
+                            crate::pixel_fixtures::encode_qoi(
                                 pixels,
                                 side,
                                 side,
-                                PixelLayout::Rgba8,
+                                zenpixels::SampleLayout::RGBA8,
                                 Unstoppable,
                             )
                             .unwrap(),
@@ -196,11 +205,11 @@ zenbench::main!(|suite| {
                     b.iter(|| {
                         let out = zenbitmaps::decode_qoi(encoded, Unstoppable).unwrap();
                         black_box(
-                            zenbitmaps::encode_qoi(
-                                out.pixels(),
+                            crate::pixel_fixtures::encode_qoi(
+                                out.as_view().as_contiguous_bytes().unwrap(),
                                 side,
                                 side,
-                                PixelLayout::Rgba8,
+                                zenpixels::SampleLayout::RGBA8,
                                 Unstoppable,
                             )
                             .unwrap(),

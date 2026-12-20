@@ -13,12 +13,15 @@
 //!
 //! `just bench-qoi-photos`
 
+#[path = "../tests/support/pixels.rs"]
+mod pixel_fixtures;
+
 use std::path::PathBuf;
 use std::time::Duration;
 
 use enough::Unstoppable;
 use zenbench::prelude::*;
-use zenbitmaps::{PixelLayout, QoiDecoderConfig, QoiEncoderConfig};
+use zenbitmaps::{QoiDecoderConfig, QoiEncoderConfig};
 use zencodec::decode::{DecodeJob, DecoderConfig};
 use zencodec::encode::{EncodeDeclaration, EncodeJob, Encoder, EncoderConfig, RowEncoder};
 use zencodec_io::{CollectSink, EncoderSink, drive_from_slice, pump_read_to_sink};
@@ -36,11 +39,11 @@ struct Photo {
     qoi: Vec<u8>,
 }
 
-fn layout(channels: usize) -> PixelLayout {
+fn layout(channels: usize) -> zenpixels::SampleLayout {
     if channels == 4 {
-        PixelLayout::Rgba8
+        zenpixels::SampleLayout::RGBA8
     } else {
-        PixelLayout::Rgb8
+        zenpixels::SampleLayout::RGB8
     }
 }
 
@@ -97,7 +100,8 @@ fn photos_at(sources: &[(String, u32, u32, usize, Vec<u8>)], width: Option<u32>)
                 Some(t) if t < *w => resample(*w, *h, *ch, px, t),
                 _ => (*w, *h, px.clone()),
             };
-            let qoi = zenbitmaps::encode_qoi(&pixels, pw, ph, layout(*ch), Unstoppable).unwrap();
+            let qoi = crate::pixel_fixtures::encode_qoi(&pixels, pw, ph, layout(*ch), Unstoppable)
+                .unwrap();
             Photo {
                 name: name.clone(),
                 width: pw,
@@ -276,7 +280,7 @@ zenbench::main!(|suite| {
                 b.iter(|| {
                     for p in photos {
                         black_box(
-                            zenbitmaps::encode_qoi(
+                            crate::pixel_fixtures::encode_qoi(
                                 &p.pixels,
                                 p.width,
                                 p.height,
@@ -323,8 +327,8 @@ zenbench::main!(|suite| {
                     for p in photos {
                         let out = zenbitmaps::decode_qoi(&p.qoi, Unstoppable).unwrap();
                         black_box(
-                            zenbitmaps::encode_qoi(
-                                out.pixels(),
+                            crate::pixel_fixtures::encode_qoi(
+                                out.as_view().as_contiguous_bytes().unwrap(),
                                 p.width,
                                 p.height,
                                 layout(p.channels),

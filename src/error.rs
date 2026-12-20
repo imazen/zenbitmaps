@@ -63,6 +63,10 @@ pub enum BitmapError {
     #[error("invalid pixel data: {0}")]
     InvalidData(String),
 
+    /// A requested file representation would lose caller pixel information.
+    #[error("pixels cannot be represented: {0}")]
+    Unrepresentable(&'static str),
+
     #[error("dimensions too large: {width}x{height}")]
     DimensionsTooLarge { width: u32, height: u32 },
 
@@ -90,12 +94,6 @@ pub enum BitmapError {
 
     #[error("unexpected end of input")]
     UnexpectedEof,
-
-    #[error("pixel layout mismatch: expected {expected:?}, got {actual:?}")]
-    LayoutMismatch {
-        expected: crate::PixelLayout,
-        actual: crate::PixelLayout,
-    },
 
     #[error("buffer too small: need {needed} bytes, got {actual}")]
     BufferTooSmall { needed: usize, actual: usize },
@@ -212,7 +210,7 @@ impl zencodec::errors::CategorizedError for BitmapError {
             }
 
             // Caller-supplied pixel buffer has invalid geometry (size/stride).
-            BitmapError::LayoutMismatch { .. } | BitmapError::BufferTooSmall { .. } => {
+            BitmapError::BufferTooSmall { .. } | BitmapError::Unrepresentable(_) => {
                 RequestError::Invalid(InvalidKind::Buffer).into()
             }
 
@@ -308,11 +306,7 @@ mod tests {
             C::Resource(ResourceError::Limits(L::DecompressionRatio))
         );
         assert_eq!(
-            BitmapError::LayoutMismatch {
-                expected: crate::PixelLayout::Rgb8,
-                actual: crate::PixelLayout::Gray8,
-            }
-            .category(),
+            BitmapError::Unrepresentable("precision").category(),
             C::Request(RequestError::Invalid(InvalidKind::Buffer))
         );
         assert_eq!(

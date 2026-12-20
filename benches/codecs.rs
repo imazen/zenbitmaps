@@ -1,8 +1,11 @@
 //! Paired native/scalar runtime tiers for all six bitmap codec families.
 //! Timings include allocation; setup and exact encoded/pixel checks are untimed.
+#[path = "../tests/support/pixels.rs"]
+mod pixel_fixtures;
+
 use enough::Unstoppable;
 use zenbench::prelude::*;
-use zenbitmaps::{DecodeOutput, PixelLayout, Result};
+use zenbitmaps::Result;
 
 #[cfg(target_arch = "aarch64")]
 type TierToken = archmage::NeonToken;
@@ -15,28 +18,34 @@ fn set_simd(enabled: bool) {
     #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
     panic!("native tier benchmark requires ARM or x86_64: {enabled}");
 }
-fn encode(kind: usize, pixels: &[u8], side: u32, layout: PixelLayout) -> Vec<u8> {
+fn encode(kind: usize, pixels: &[u8], side: u32, layout: zenpixels::SampleLayout) -> Vec<u8> {
     match kind {
-        0 => zenbitmaps::encode_ppm(pixels, side, side, layout, Unstoppable),
-        1 => zenbitmaps::encode_farbfeld(pixels, side, side, layout, Unstoppable),
-        2 => zenbitmaps::encode_bmp(pixels, side, side, layout, Unstoppable),
-        3 => zenbitmaps::encode_qoi(pixels, side, side, layout, Unstoppable),
-        4 => zenbitmaps::encode_tga(pixels, side, side, layout, Unstoppable),
-        5 => zenbitmaps::encode_hdr(pixels, side, side, layout, Unstoppable),
+        0 => crate::pixel_fixtures::encode_ppm(pixels, side, side, layout, Unstoppable),
+        1 => crate::pixel_fixtures::encode_farbfeld(pixels, side, side, layout, Unstoppable),
+        2 => crate::pixel_fixtures::encode_bmp(pixels, side, side, layout, Unstoppable),
+        3 => crate::pixel_fixtures::encode_qoi(pixels, side, side, layout, Unstoppable),
+        4 => crate::pixel_fixtures::encode_tga(pixels, side, side, layout, Unstoppable),
+        5 => crate::pixel_fixtures::encode_hdr(pixels, side, side, layout, Unstoppable),
         _ => unreachable!(),
     }
     .unwrap()
 }
-fn decode(kind: usize, data: &[u8]) -> Result<DecodeOutput<'_>> {
-    match kind {
-        0 => zenbitmaps::decode(data, Unstoppable),
-        1 => zenbitmaps::decode_farbfeld(data, Unstoppable),
-        2 => zenbitmaps::decode_bmp(data, Unstoppable),
-        3 => zenbitmaps::decode_qoi(data, Unstoppable),
-        4 => zenbitmaps::decode_tga(data, Unstoppable),
-        5 => zenbitmaps::decode_hdr(data, Unstoppable),
+fn decode(kind: usize, data: &[u8]) -> Result<zenpixels::PixelCow<'_>> {
+    let pixels = match kind {
+        0 => return zenbitmaps::decode(data, Unstoppable),
+        1 => zenbitmaps::decode_farbfeld_raster(data, None, Unstoppable),
+        2 => zenbitmaps::decode_bmp_raster(data, None, Unstoppable),
+        3 => zenbitmaps::decode_qoi_raster(data, None, Unstoppable),
+        4 => zenbitmaps::decode_tga_raster(data, None, Unstoppable),
+        5 => zenbitmaps::decode_hdr_raster(
+            data,
+            zenbitmaps::HdrReadOptions::new(),
+            None,
+            Unstoppable,
+        ),
         _ => unreachable!(),
-    }
+    }?;
+    Ok(zenpixels::PixelCow::Owned(pixels))
 }
 zenbench::main!(|suite| {
     const { assert!(cfg!(feature = "simd"), "enable the simd feature") };
@@ -82,9 +91,9 @@ zenbench::main!(|suite| {
             .enumerate()
         {
             let (pixels, layout) = match kind {
-                1 => (rgba16, PixelLayout::Rgba16),
-                5 => (rgbf, PixelLayout::RgbF32),
-                _ => (rgb, PixelLayout::Rgb8),
+                1 => (rgba16, zenpixels::SampleLayout::RGBA16),
+                5 => (rgbf, zenpixels::SampleLayout::RGBF32),
+                _ => (rgb, zenpixels::SampleLayout::RGB8),
             };
             set_simd(false);
             let scalar = encode(kind, pixels, side, layout);
@@ -97,12 +106,16 @@ zenbench::main!(|suite| {
             set_simd(true);
             let native = decode(kind, encoded).unwrap();
             assert_eq!(
-                (scalar.width, scalar.height, scalar.layout),
-                (native.width, native.height, native.layout)
+                (scalar.width(), scalar.height(), scalar.format().layout()),
+                (native.width(), native.height(), native.format().layout())
             );
-            assert_eq!(native.width, side);
-            assert_eq!(native.height, side);
-            assert_eq!(scalar.pixels(), native.pixels(), "{name}/{side} pixels");
+            assert_eq!(native.width(), side);
+            assert_eq!(native.height(), side);
+            assert_eq!(
+                scalar.as_view().as_contiguous_bytes().unwrap(),
+                native.as_view().as_contiguous_bytes().unwrap(),
+                "{name}/{side} pixels"
+            );
             for decoding in [true, false] {
                 suite.compare(
                     format!(

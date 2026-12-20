@@ -36,6 +36,7 @@ TOOL = Path(__file__).resolve().parent
 TOOL_FILES = (
     "run.py",
     "Cargo.toml.in",
+    "../farbfeld-interface.rs",
     "README.md",
     "cli-check.sh",
     "driver-check.py",
@@ -129,7 +130,7 @@ def tool_commit(repo):
         commit = resolve(repo, "HEAD")
         meta = commit
     for rel in TOOL_FILES:
-        repo_rel = f"tools/ff-bench/{rel}"
+        repo_rel = (TOOL / rel).resolve().relative_to(repo)
         committed = subprocess.run(
             ["git", "-C", repo, "show", f"{commit}:{repo_rel}"],
             capture_output=True,
@@ -234,11 +235,24 @@ def main():
     (harness / "src" / "bin").mkdir(parents=True)
     (harness / "benches").mkdir()
     manifest = (TOOL / "Cargo.toml.in").read_text()
+    api = {}
     for side in ("old", "new"):
+        lib = (scratch / side / "src" / "lib.rs").read_text()
+        api[side] = "typed" if "pub fn encode_farbfeld(" not in lib else "raw"
         source = tomllib.loads((scratch / side / "Cargo.toml").read_text())
         if "farbfeld" in source.get("features", {}):
             path = f'path = "../{side}"'
             manifest = manifest.replace(path, path + ', features = ["farbfeld"]')
+    if "typed" in api.values():
+        manifest = manifest.replace(
+            "[dependencies]\n",
+            '[dependencies]\nzenpixels = { version = "0.6", default-features = false }\n'
+            'whereat = { version = "0.1.5", default-features = false }\n',
+        )
+    adapter = (TOOL.parent / "farbfeld-interface.rs").read_text()
+    for side, interface in api.items():
+        adapter += f"\nfarbfeld_interface!({side}_api, {side}, {interface});\n"
+    (harness / "src" / "farbfeld_interface.rs").write_text(adapter)
     (harness / "Cargo.toml").write_text(manifest)
     shutil.copyfile(TOOL / "harness" / "lib.rs", harness / "src" / "common.rs")
     shutil.copyfile(TOOL / "harness" / "verify.rs", harness / "src" / "bin" / "verify.rs")

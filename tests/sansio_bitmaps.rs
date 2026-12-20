@@ -8,12 +8,14 @@
 
 #![cfg(all(feature = "zencodec", feature = "std"))]
 
+#[path = "support/pixels.rs"]
+mod pixel_fixtures;
+
 use std::borrow::Cow;
 use std::io::Cursor;
 use std::num::NonZeroU32;
 
 use enough::Unstoppable;
-use zenbitmaps::PixelLayout;
 use zencodec::decode::{
     BatchMeta, Decode, DecodeJob, DecodeRowSink, DecoderConfig, RowStrip, SinkError, StepError,
 };
@@ -485,9 +487,30 @@ fn pnm_every_variant() {
         let gray = noise((w * h) as usize, w);
         let rgb = noise((w * h * 3) as usize, h);
         let rgba = noise((w * h * 4) as usize, w + h);
-        let pgm = zenbitmaps::encode_pgm(&gray, w, h, PixelLayout::Gray8, Unstoppable).unwrap();
-        let ppm = zenbitmaps::encode_ppm(&rgb, w, h, PixelLayout::Rgb8, Unstoppable).unwrap();
-        let pam = zenbitmaps::encode_pam(&rgba, w, h, PixelLayout::Rgba8, Unstoppable).unwrap();
+        let pgm = crate::pixel_fixtures::encode_pgm(
+            &gray,
+            w,
+            h,
+            zenpixels::SampleLayout::GRAY8,
+            Unstoppable,
+        )
+        .unwrap();
+        let ppm = crate::pixel_fixtures::encode_ppm(
+            &rgb,
+            w,
+            h,
+            zenpixels::SampleLayout::RGB8,
+            Unstoppable,
+        )
+        .unwrap();
+        let pam = crate::pixel_fixtures::encode_pam(
+            &rgba,
+            w,
+            h,
+            zenpixels::SampleLayout::RGBA8,
+            Unstoppable,
+        )
+        .unwrap();
         check_file_with_streaming(&format!("P5 {w}x{h}"), cfg.clone(), &pgm, Some(true));
         check_file_with_streaming(&format!("P6 {w}x{h}"), cfg.clone(), &ppm, Some(true));
         check_file_with_streaming(&format!("P7 {w}x{h}"), cfg.clone(), &pam, Some(true));
@@ -516,12 +539,15 @@ fn pnm_every_variant() {
     p4.extend(noise(2 * 9, 7));
     check_file_with_streaming("P4 13x9", cfg.clone(), &p4, Some(true));
     // PFM is stored bottom-up: decoded from the end with range requests.
-    for (layout, ch) in [(PixelLayout::RgbF32, 3usize), (PixelLayout::GrayF32, 1)] {
+    for (layout, ch) in [
+        (zenpixels::SampleLayout::RGBF32, 3usize),
+        (zenpixels::SampleLayout::GRAYF32, 1),
+    ] {
         let floats: Vec<u8> = noise(17 * 9 * ch, 8)
             .iter()
             .flat_map(|&v| (v as f32 / 255.0).to_ne_bytes())
             .collect();
-        let pfm = zenbitmaps::encode_pfm(&floats, 17, 9, layout, Unstoppable).unwrap();
+        let pfm = crate::pixel_fixtures::encode_pfm(&floats, 17, 9, layout, Unstoppable).unwrap();
         check_file_with_streaming(&format!("PFM {layout:?}"), cfg.clone(), &pfm, Some(false));
     }
     // ASCII variants: whole-file path (`streams_before_eof == Some(false)`).
@@ -564,7 +590,14 @@ fn hdr_flat_and_rle() {
                 (v as f32 / 64.0).to_ne_bytes()
             })
             .collect();
-        let hdr = zenbitmaps::encode_hdr(&floats, w, h, PixelLayout::RgbF32, Unstoppable).unwrap();
+        let hdr = crate::pixel_fixtures::encode_hdr(
+            &floats,
+            w,
+            h,
+            zenpixels::SampleLayout::RGBF32,
+            Unstoppable,
+        )
+        .unwrap();
         check_file_with_streaming(&format!("HDR {w}x{h}"), cfg.clone(), &hdr, Some(true));
     }
     check_file_with_streaming("float.hdr", cfg, &fixture("float.hdr"), Some(true));
@@ -599,7 +632,8 @@ fn hdr_color_and_exposure_agree_across_decode_paths() {
 #[cfg(feature = "hdr")]
 #[test]
 fn hdr_srgb_encoder_linearizes_one_shot_and_rows() {
-    let cfg = zenbitmaps::HdrEncoderConfig::new();
+    let cfg = zenbitmaps::HdrEncoderConfig::new()
+        .with_sample_policy(zenbitmaps::HdrSamplePolicy::Quantize);
     let decl = EncodeDeclaration::new(1, 1, PixelFormat::RGB8_SRGB);
     let pixels = || PixelView::new(&[128; 3], 1, 1, 3, &formats::RGB8_SRGB).unwrap();
     let whole = cfg.clone().encode(pixels()).unwrap();
@@ -607,7 +641,11 @@ fn hdr_srgb_encoder_linearizes_one_shot_and_rows() {
     rows.push_rows(pixels()).unwrap();
     assert_eq!(whole.data(), rows.finish().unwrap().data());
     let raw = zenbitmaps::decode_hdr(whole.data(), Unstoppable).unwrap();
-    let r = f32::from_ne_bytes(raw.pixels()[..4].try_into().unwrap());
+    let r = f32::from_ne_bytes(
+        raw.as_view().as_contiguous_bytes().unwrap()[..4]
+            .try_into()
+            .unwrap(),
+    );
     assert!(r > 0.215 && r < 0.217, "linear red = {r}");
 }
 
@@ -631,7 +669,9 @@ fn bmp_files() {
         check_file_with_streaming(f, cfg.clone(), &bmp_fixture(f), streams);
     }
     let rgb = noise(23 * 11 * 3, 9);
-    let bmp = zenbitmaps::encode_bmp(&rgb, 23, 11, PixelLayout::Rgb8, Unstoppable).unwrap();
+    let bmp =
+        crate::pixel_fixtures::encode_bmp(&rgb, 23, 11, zenpixels::SampleLayout::RGB8, Unstoppable)
+            .unwrap();
     check_file_with_streaming("encoded rgb24 (bottom-up)", cfg.clone(), &bmp, Some(false));
 
     // Synthetic top-down uncompressed BMPs: all stream before EOF!
@@ -653,7 +693,14 @@ fn tga_files() {
         check_file(f, cfg.clone(), &fixture(f));
     }
     let rgba = noise(19 * 7 * 4, 10);
-    let tga = zenbitmaps::encode_tga(&rgba, 19, 7, PixelLayout::Rgba8, Unstoppable).unwrap();
+    let tga = crate::pixel_fixtures::encode_tga(
+        &rgba,
+        19,
+        7,
+        zenpixels::SampleLayout::RGBA8,
+        Unstoppable,
+    )
+    .unwrap();
     check_file_with_streaming("encoded rgba (bottom-up)", cfg.clone(), &tga, Some(false));
 
     // Synthetic TGA matrix: top-down/bottom-up, LTR/RTL, raw/RLE (with cross-row runs).
@@ -711,7 +758,14 @@ fn tga_files() {
 #[test]
 fn input_limit_matches_one_shot() {
     let gray = noise(64 * 64, 11);
-    let pgm = zenbitmaps::encode_pgm(&gray, 64, 64, PixelLayout::Gray8, Unstoppable).unwrap();
+    let pgm = crate::pixel_fixtures::encode_pgm(
+        &gray,
+        64,
+        64,
+        zenpixels::SampleLayout::GRAY8,
+        Unstoppable,
+    )
+    .unwrap();
     let limits = zencodec::ResourceLimits::none().with_max_input_bytes(100);
     let cfg = zenbitmaps::PnmDecoderConfig::new();
     assert!(
@@ -782,9 +836,22 @@ fn still_stream_pump_transcodes_match_one_shot() {
     {
         let (w, h) = (96u32, 64u32);
         let rgb = noise((w * h * 3) as usize, 301);
-        let ppm = zenbitmaps::encode_ppm(&rgb, w, h, PixelLayout::Rgb8, Unstoppable).unwrap();
-        let expected_qoi =
-            zenbitmaps::encode_qoi(&rgb, w, h, PixelLayout::Rgb8, Unstoppable).unwrap();
+        let ppm = crate::pixel_fixtures::encode_ppm(
+            &rgb,
+            w,
+            h,
+            zenpixels::SampleLayout::RGB8,
+            Unstoppable,
+        )
+        .unwrap();
+        let expected_qoi = crate::pixel_fixtures::encode_qoi(
+            &rgb,
+            w,
+            h,
+            zenpixels::SampleLayout::RGB8,
+            Unstoppable,
+        )
+        .unwrap();
         let dec = zenbitmaps::PnmDecoderConfig::new()
             .job()
             .dyn_incremental_decoder(&[])
@@ -838,7 +905,14 @@ fn still_stream_pump_transcodes_match_one_shot() {
             .iter()
             .flat_map(|&v| (v as f32 / 64.0).to_ne_bytes())
             .collect();
-        let hdr = zenbitmaps::encode_hdr(&floats, w, h, PixelLayout::RgbF32, Unstoppable).unwrap();
+        let hdr = crate::pixel_fixtures::encode_hdr(
+            &floats,
+            w,
+            h,
+            zenpixels::SampleLayout::RGBF32,
+            Unstoppable,
+        )
+        .unwrap();
         let want_px = one_shot(&zenbitmaps::HdrDecoderConfig::new(), &hdr).unwrap();
         let dec = zenbitmaps::HdrDecoderConfig::new()
             .job()
@@ -972,13 +1046,19 @@ fn pnm_streams_byte_identical() {
     let (w, h) = (23u32, 9u32);
     let cfg = zenbitmaps::PnmEncoderConfig::new();
     let rgb = noise((w * h * 3) as usize, 1);
-    let ppm = zenbitmaps::encode_ppm(&rgb, w, h, PixelLayout::Rgb8, Unstoppable).unwrap();
+    let ppm =
+        crate::pixel_fixtures::encode_ppm(&rgb, w, h, zenpixels::SampleLayout::RGB8, Unstoppable)
+            .unwrap();
     check_stream("P6", cfg.clone(), &rgb, w, h, &formats::RGB8_SRGB, &ppm);
     let rgba = noise((w * h * 4) as usize, 2);
-    let pam = zenbitmaps::encode_pam(&rgba, w, h, PixelLayout::Rgba8, Unstoppable).unwrap();
+    let pam =
+        crate::pixel_fixtures::encode_pam(&rgba, w, h, zenpixels::SampleLayout::RGBA8, Unstoppable)
+            .unwrap();
     check_stream("P7", cfg.clone(), &rgba, w, h, &formats::RGBA8_SRGB, &pam);
     let gray = noise((w * h) as usize, 3);
-    let pgm = zenbitmaps::encode_pgm(&gray, w, h, PixelLayout::Gray8, Unstoppable).unwrap();
+    let pgm =
+        crate::pixel_fixtures::encode_pgm(&gray, w, h, zenpixels::SampleLayout::GRAY8, Unstoppable)
+            .unwrap();
     check_stream("P5", cfg.clone(), &gray, w, h, &formats::GRAY8_SRGB, &pgm);
     // PFM is bottom-up: rows wait for finish and match `encode`.
     let floats: Vec<u8> = noise((w * h * 3) as usize, 4)
@@ -1010,7 +1090,14 @@ fn farbfeld_streams_byte_identical() {
     let (w, h) = (17u32, 6u32);
     let cfg = zenbitmaps::FarbfeldEncoderConfig::new();
     let rgba = noise((w * h * 4) as usize, 5);
-    let ff = zenbitmaps::encode_farbfeld(&rgba, w, h, PixelLayout::Rgba8, Unstoppable).unwrap();
+    let ff = crate::pixel_fixtures::encode_farbfeld(
+        &rgba,
+        w,
+        h,
+        zenpixels::SampleLayout::RGBA8,
+        Unstoppable,
+    )
+    .unwrap();
     check_stream(
         "farbfeld",
         cfg.clone(),
@@ -1031,13 +1118,21 @@ fn farbfeld_streams_byte_identical() {
 #[cfg(feature = "hdr")]
 #[test]
 fn hdr_streams_byte_identical() {
-    let cfg = zenbitmaps::HdrEncoderConfig::new();
+    let cfg = zenbitmaps::HdrEncoderConfig::new()
+        .with_sample_policy(zenbitmaps::HdrSamplePolicy::Quantize);
     for (w, h) in [(5u32, 4u32), (37, 9)] {
         let floats: Vec<u8> = noise((w * h * 3) as usize, w)
             .iter()
             .flat_map(|&v| (v as f32 / 64.0).to_ne_bytes())
             .collect();
-        let hdr = zenbitmaps::encode_hdr(&floats, w, h, PixelLayout::RgbF32, Unstoppable).unwrap();
+        let hdr = crate::pixel_fixtures::encode_hdr(
+            &floats,
+            w,
+            h,
+            zenpixels::SampleLayout::RGBF32,
+            Unstoppable,
+        )
+        .unwrap();
         check_stream(
             &format!("HDR {w}x{h}"),
             cfg.clone(),
@@ -1158,9 +1253,10 @@ fn output_limit_enforced_on_both_paths() {
     let (w, h) = (64u32, 64u32);
     let rgb = noise((w * h * 3) as usize, 7);
     let cfg = zenbitmaps::PnmEncoderConfig::new();
-    let total = zenbitmaps::encode_ppm(&rgb, w, h, PixelLayout::Rgb8, Unstoppable)
-        .unwrap()
-        .len() as u64;
+    let total =
+        crate::pixel_fixtures::encode_ppm(&rgb, w, h, zenpixels::SampleLayout::RGB8, Unstoppable)
+            .unwrap()
+            .len() as u64;
     let decl = EncodeDeclaration::new(w, h, PixelFormat::RGB8_SRGB);
     let stream = |max: u64| -> Result<(), Box<dyn std::error::Error>> {
         let mut enc = cfg

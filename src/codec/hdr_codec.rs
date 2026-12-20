@@ -53,6 +53,7 @@ static HDR_DECODE_FORMATS: &[PixelFormat] = &[
 #[derive(Clone, Debug)]
 pub struct HdrEncoderConfig {
     limits: ResourceLimits,
+    sample_policy: crate::HdrSamplePolicy,
     decode_complexity: Option<zencodec::encode::DecodeComplexity>,
 }
 
@@ -67,8 +68,14 @@ impl HdrEncoderConfig {
     pub fn new() -> Self {
         Self {
             limits: ResourceLimits::none(),
+            sample_policy: crate::HdrSamplePolicy::Exact,
             decode_complexity: None,
         }
+    }
+    /// Select whether to allow shared-exponent quantization of the input samples.
+    pub fn with_sample_policy(mut self, sample_policy: crate::HdrSamplePolicy) -> Self {
+        self.sample_policy = sample_policy;
+        self
     }
 }
 
@@ -137,7 +144,7 @@ impl HdrEncodeJob {
     fn build_plan(&self, decl: &EncodeDeclaration) -> Result<EncodePlan, At<zencodec::CodecError>> {
         let limits = self.effective_limits();
         super::validate_encode_declaration(decl, limits.as_ref(), &self.pulse)?;
-        let _ = hdr_file(&decl.pixel_format)?;
+        let _ = hdr_file(&decl.pixel_format, self.config.sample_policy)?;
         let plan = EncodePlan::rows(OutputTiming::streaming(0))
             .with_retention(InputRetention::bounded_strip(0));
         plan.validate(decl).map_err(|e| {
@@ -189,7 +196,7 @@ impl zencodec::encode::EncodeJob for HdrEncodeJob {
 
     fn row_encoder(self, declaration: &EncodeDeclaration) -> Result<HdrRowEncoder, Self::Error> {
         let plan = self.build_plan(declaration)?;
-        let file = hdr_file(&declaration.pixel_format)?;
+        let file = hdr_file(&declaration.pixel_format, self.config.sample_policy)?;
         let limits = self.effective_limits();
         let stream = super::row_stream::RowStream::start(
             file,
@@ -255,6 +262,13 @@ impl HdrEncoder {
 
         let samples = hdr_samples(pixels.format())?;
         let bytes = super::contiguous_bytes(&pixels)?;
+        crate::hdr::encode::validate_packed_samples(
+            &bytes,
+            samples,
+            self.config.sample_policy,
+            stop,
+        )
+        .map_err(zencodec::CodecError::of)?;
         let primaries = crate::hdr::encode::custom_primaries(pixels.format());
         let encoded = crate::hdr::encode::encode_hdr(&bytes, w, h, samples, primaries, stop)
             .map_err(zencodec::CodecError::of)?;
@@ -262,8 +276,11 @@ impl HdrEncoder {
     }
 }
 
-fn hdr_file(desc: &PixelFormat) -> Result<super::row_stream::RowFile, At<zencodec::CodecError>> {
-    Ok(super::row_stream::RowFile::Hdr(hdr_samples(desc)?))
+fn hdr_file(
+    desc: &PixelFormat,
+    policy: crate::HdrSamplePolicy,
+) -> Result<super::row_stream::RowFile, At<zencodec::CodecError>> {
+    Ok(super::row_stream::RowFile::Hdr(hdr_samples(desc)?, policy))
 }
 
 fn hdr_samples(desc: &PixelFormat) -> Result<HdrSamples, At<zencodec::CodecError>> {
@@ -298,6 +315,7 @@ impl zencodec::encode::Encoder for HdrEncoder {
     }
 
     fn encode(self, pixels: PixelView<'_>) -> Result<EncodeOutput, Self::Error> {
+        crate::require_display_order(&pixels).map_err(zencodec::CodecError::of)?;
         let limits = self.limits;
         let out = self.encode_inner(pixels)?;
         super::check_output_total(limits.as_ref(), out.data().len() as u64)?;

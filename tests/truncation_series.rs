@@ -86,7 +86,10 @@ fn qoi_truncation_series_categorizes_as_incomplete_input() {
 #[cfg(feature = "hdr")]
 #[test]
 fn hdr_truncation_series_categorizes_as_incomplete_input() {
-    let valid = valid_bytes(zenbitmaps::HdrEncoderConfig::new());
+    let valid = valid_bytes(
+        zenbitmaps::HdrEncoderConfig::new()
+            .with_sample_policy(zenbitmaps::HdrSamplePolicy::Quantize),
+    );
     zencodec_testkit::check_decode_truncation_series(zenbitmaps::HdrDecoderConfig::new(), &valid)
         .expect("truncated HDR must categorize as incomplete input, never panic, OOM, or Internal");
 }

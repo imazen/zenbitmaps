@@ -45,19 +45,6 @@ use delivery::check_delivery;
 #[path = "support/pnm_reference.rs"]
 mod pnm_reference;
 
-#[test]
-fn published_pixel_layout_discriminants_are_stable() {
-    use zenbitmaps::PixelLayout::*;
-    for (discriminant, layout) in [
-        Gray8, Gray16, Rgb8, Rgb16, Rgba8, Bgr8, Bgra8, Bgrx8, GrayF32, RgbF32, Rgba16,
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        assert_eq!(layout as usize, discriminant, "{layout:?}");
-    }
-}
-
 #[cfg(feature = "farbfeld")]
 #[cfg(feature = "zencodec")]
 #[test]
@@ -97,14 +84,10 @@ fn qoi_reference_opcodes_and_transfer() {
         (fixture!("qoi-opcodes-1.qoi"), Transfer::Linear),
     ] {
         let image = decode_qoi_strict(file, None, Unstoppable).unwrap();
-        assert_eq!((image.width, image.height), (3, 3));
-        assert_eq!(image.pixel_format().transfer(), Some(transfer));
+        assert_eq!((image.width(), image.height()), (3, 3));
+        assert_eq!(image.format().transfer(), Some(transfer));
         assert_eq!(
-            image
-                .as_pixel_view()
-                .unwrap()
-                .as_contiguous_bytes()
-                .unwrap(),
+            image.as_view().as_contiguous_bytes().unwrap(),
             expected.as_flattened()
         );
         for end in 0..file.len() {
@@ -114,11 +97,7 @@ fn qoi_reference_opcodes_and_transfer() {
             );
         }
         #[cfg(feature = "zencodec")]
-        check_delivery(
-            zenbitmaps::QoiDecoderConfig::new(),
-            file,
-            image.as_pixel_view().unwrap(),
-        );
+        check_delivery(zenbitmaps::QoiDecoderConfig::new(), file, image.as_view());
     }
 }
 

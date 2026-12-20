@@ -6,17 +6,17 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zenpnm.txt 29 lines (supported surface) | zenpnm.features.txt 7 added (features: inventory,std,zencodec) | zenpnm.internal.txt 0 lines (0 hidden + 0 excluded-feature)
+# files: zenpnm.txt 32 lines (supported surface) | zenpnm.features.txt 7 added (features: inventory,std,zencodec) | zenpnm.internal.txt 0 lines (0 hidden + 0 excluded-feature)
 
 ## summary
 #
 #   pub modules                                 1
-#   re-exports                                 28
+#   re-exports                                 31
 #
 # per-module pub lines:
-#   (root)                           29
+#   (root)                           32
 
-## items (29 lines)
+## items (32 lines)
 
 pub mod zenpnm
 pub use At
@@ -26,7 +26,10 @@ pub use PamInfo
 pub use PfmByteOrder
 pub use PfmOptions
 pub use PfmScaleConvention
+pub use PnmAlphaPolicy
+pub use PnmGrayPolicy
 pub use PnmIntegerOptions
+pub use PnmSamplePolicy
 pub use PnmTransfer
 pub use PnmVariant
 pub use Result

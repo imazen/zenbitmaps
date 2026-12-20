@@ -12,6 +12,10 @@
 #[path = "revisions.rs"]
 pub(crate) mod revisions;
 
+#[path = "farbfeld_interface.rs"]
+mod farbfeld_interface;
+pub(crate) use farbfeld_interface::{new_api as new, old_api as old};
+
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::Write;
@@ -396,6 +400,25 @@ pub(crate) fn preflight(artifact_dir: Option<PathBuf>) -> Vec<String> {
 
     for c in CELLS {
         let px = fill(c.w, c.h, c.layout.bpp(), c.seed);
+        if c.h == 0 {
+            macro_rules! check_height {
+                ($api:ident, $layout:expr) => {
+                    match $api::encode_farbfeld(&px, c.w, c.h, $layout, $api::Unstoppable) {
+                        Ok(file) if !$api::TYPED => assert_eq!(file, spec_encode(c, &px)),
+                        Err(error) if $api::TYPED => assert!(matches!(
+                            error.error(),
+                            $api::BitmapError::DimensionsTooLarge { width, height }
+                                if *width == c.w && *height == 0
+                        )),
+                        result => panic!("{}: unexpected zero-height outcome: {result:?}", c.name),
+                    }
+                };
+            }
+            check_height!(old, c.layout.old_layout());
+            check_height!(new, c.layout.new_layout());
+            report.push(format!("PREFLIGHT {} PASS zero-height contract", c.name));
+            continue;
+        }
         // The decode cell's timed input is this encoded stream.
         let stream_old =
             old::encode_farbfeld(&px, c.w, c.h, c.layout.old_layout(), old::Unstoppable)

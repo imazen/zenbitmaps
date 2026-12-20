@@ -3,7 +3,7 @@
 use enough::Unstoppable;
 use std::io::Write;
 use std::process::{Command, Stdio};
-use zenbitmaps::{PixelLayout, decode};
+use zenbitmaps::decode;
 
 fn main() {
     let samples = [0_u16, 100, 512, 1023];
@@ -20,22 +20,22 @@ fn main() {
         (
             "P2",
             b"P2\n4 1\n1023\n0 100 512 1023\n".to_vec(),
-            PixelLayout::Gray16,
+            zenpixels::SampleLayout::GRAY16,
         ),
         (
             "P3",
             b"P3\n1 1\n1023\n100 512 1023\n".to_vec(),
-            PixelLayout::Rgb16,
+            zenpixels::SampleLayout::RGB16,
         ),
         (
             "P5",
             [b"P5\n4 1\n1023\n".as_slice(), &data].concat(),
-            PixelLayout::Gray16,
+            zenpixels::SampleLayout::GRAY16,
         ),
         (
             "P6",
             [b"P6\n1 1\n1023\n".as_slice(), &rgb].concat(),
-            PixelLayout::Rgb16,
+            zenpixels::SampleLayout::RGB16,
         ),
         (
             "P7 gray",
@@ -45,7 +45,7 @@ fn main() {
                 &data,
             ]
             .concat(),
-            PixelLayout::Gray16,
+            zenpixels::SampleLayout::GRAY16,
         ),
         (
             "P7 RGB",
@@ -54,7 +54,7 @@ fn main() {
                 &rgb,
             ]
             .concat(),
-            PixelLayout::Rgb16,
+            zenpixels::SampleLayout::RGB16,
         ),
         (
             "P7 RGBA",
@@ -64,15 +64,17 @@ fn main() {
                 &rgba,
             ]
             .concat(),
-            PixelLayout::Rgba16,
+            zenpixels::SampleLayout::RGBA16,
         ),
     ];
     let mut disagreements = 0;
     for (name, bytes, layout) in fixtures {
         let decoded = decode(&bytes, Unstoppable).expect("native decode");
-        assert_eq!(decoded.layout, layout);
+        assert_eq!(decoded.format().layout(), layout);
         let native: Vec<u16> = decoded
-            .pixels()
+            .as_view()
+            .as_contiguous_bytes()
+            .unwrap()
             .as_chunks::<2>()
             .0
             .iter()
@@ -95,7 +97,9 @@ fn main() {
         );
         let normalized = decode(&output.stdout, Unstoppable).expect("Netpbm output decode");
         let independent: Vec<u16> = normalized
-            .pixels()
+            .as_view()
+            .as_contiguous_bytes()
+            .unwrap()
             .as_chunks::<2>()
             .0
             .iter()

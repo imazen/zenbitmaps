@@ -24,7 +24,10 @@ fn pbm_polarity_and_row_padding_are_exact() {
         let file = encode_pnm_variant(pixels.clone(), variant, Unstoppable).unwrap();
         assert_eq!(file, expected);
         let decoded = decode(&file, Unstoppable).unwrap();
-        assert_eq!(decoded.pixels(), [&BW[..9], &BW[10..19]].concat());
+        assert_eq!(
+            decoded.as_view().as_contiguous_bytes().unwrap(),
+            [&BW[..9], &BW[10..19]].concat()
+        );
     }
 }
 
@@ -50,7 +53,14 @@ fn plain_gray_and_rgb_keep_integer_depth_and_wrap_lines() {
         let text = std::str::from_utf8(&file).unwrap();
         assert!(text.starts_with(&format!("P{magic}\n{w} 1\n{maxval}\n")));
         assert!(text.lines().all(|line| line.len() <= 70));
-        assert_eq!(decode(&file, Unstoppable).unwrap().pixels(), samples);
+        assert_eq!(
+            decode(&file, Unstoppable)
+                .unwrap()
+                .as_view()
+                .as_contiguous_bytes()
+                .unwrap(),
+            samples
+        );
     }
 }
 
@@ -60,7 +70,14 @@ fn pbm_accepts_full_scale_u16_and_rejects_non_bilevel_values() {
         let samples = [0, u16::MAX, 0].map(u16::to_ne_bytes);
         let view = PixelView::new(samples.as_flattened(), 3, 1, 6, &GRAY16).unwrap();
         let encoded = encode_pnm_variant(view, variant, Unstoppable).unwrap();
-        assert_eq!(decode(&encoded, Unstoppable).unwrap().pixels(), [0, 255, 0]);
+        assert_eq!(
+            decode(&encoded, Unstoppable)
+                .unwrap()
+                .as_view()
+                .as_contiguous_bytes()
+                .unwrap(),
+            [0, 255, 0]
+        );
 
         let gray = PixelView::new(&[0, 128, 0], 3, 1, 3, &GRAY8).unwrap();
         assert!(encode_pnm_variant(gray, variant, Unstoppable).is_err());
@@ -243,7 +260,7 @@ fn pfm_with_scale_matches_one_shot_and_buffered_rows() {
 #[test]
 fn netpbm_keeps_wire_codes_and_explicit_transfer() {
     use zenbitmaps::{
-        PnmIntegerOptions, PnmTransfer, decode_pnm_codes, decode_pnm_raster,
+        PnmIntegerOptions, PnmSamplePolicy, PnmTransfer, decode_pnm_codes, decode_pnm_raster,
         encode_pnm_variant_with_options,
     };
     use zenpixels::{PixelFormat, PixelView, Transfer};
@@ -254,6 +271,7 @@ fn netpbm_keeps_wire_codes_and_explicit_transfer() {
     let view = PixelView::from_bytes(src.as_flattened(), 2, 2, &format).unwrap();
     let options = PnmIntegerOptions::new()
         .with_maxval(core::num::NonZeroU16::new(1023).unwrap())
+        .with_sample_policy(PnmSamplePolicy::Round)
         .with_transfer(PnmTransfer::Bt709);
     for variant in [PnmVariant::PlainPgm, PnmVariant::BinaryPgm, PnmVariant::Pam] {
         let bytes =

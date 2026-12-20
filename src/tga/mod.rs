@@ -19,19 +19,6 @@ use crate::pixel::PixelLayout;
 use alloc::vec::Vec;
 use enough::Stop;
 
-/// Decode TGA data to RGB8, RGBA8, or Gray8 pixels.
-///
-/// Allocations use each site's default fallibility; for the zencodec path that
-/// honors [`AllocPreference`](zencodec::AllocPreference), call
-/// [`decode_with_alloc_pref`].
-pub(crate) fn decode<'a>(
-    data: &'a [u8],
-    limits: Option<&Limits>,
-    stop: &dyn Stop,
-) -> crate::Result<DecodeOutput<'a>> {
-    decode_with_alloc_pref(data, limits, AllocPref::CodecDefault, stop)
-}
-
 /// Decode TGA data, honoring an explicit [`AllocPref`] at the output-buffer
 /// allocation.
 pub(crate) fn decode_with_alloc_pref<'a>(

@@ -100,9 +100,14 @@ where
     <C::Job as EncodeJob>::Enc: Encoder<Error = C::Error>,
 {
     let (w, h) = (8u32, 8u32);
-    let bytes: Vec<u8> = (0..w as usize * h as usize * bpp)
+    let mut bytes: Vec<u8> = (0..w as usize * h as usize * bpp)
         .map(|i| (i * 7 % 251) as u8)
         .collect();
+    if desc.sample() == zenpixels::SampleType::F32 {
+        for word in bytes.as_chunks_mut::<4>().0 {
+            *word = (f32::from(word[0]) / 255.0).to_ne_bytes();
+        }
+    }
     let slice = PixelView::new(&bytes, w, h, w as usize * bpp, desc).expect("slice");
     cfg.job()
         .encoder()
@@ -229,7 +234,11 @@ fn encoder_output_passes_check_inventory() {
     #[cfg(feature = "hdr")]
     zencodec_testkit::check_inventory(
         HdrDecoderConfig::new(),
-        &encode(HdrEncoderConfig::new(), &formats::RGBF32_LINEAR, 12),
+        &encode(
+            HdrEncoderConfig::new().with_sample_policy(zenbitmaps::HdrSamplePolicy::Quantize),
+            &formats::RGBF32_LINEAR,
+            12,
+        ),
     )
     .unwrap();
 }

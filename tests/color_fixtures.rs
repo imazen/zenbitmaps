@@ -24,10 +24,10 @@ fn pam_normalizes_to_the_netpbm_full_range_rgba_words() {
         &include_bytes!("fixtures/p7-deep-rgba.pam")[..],
     ] {
         let decoded = decode(file, Unstoppable).unwrap();
-        let view = decoded.as_pixel_view().unwrap();
+        let view = decoded.as_view();
         assert_eq!((view.width(), view.height()), (3, 2));
         assert_eq!(view.format(), &PixelFormat::RGBA16_SRGB);
-        assert_eq!(decoded.pixels(), expected);
+        assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap(), expected);
     }
 }
 
@@ -70,11 +70,11 @@ fn pfm_reads_netpbm_float_words_in_display_order() {
         0x3f75f5f7, 0x3ec8c8ca, 0x3e48c8ca,
     ];
     let decoded = decode(include_bytes!("fixtures/pfm-asymmetric.pfm"), Unstoppable).unwrap();
-    let view = decoded.as_pixel_view().unwrap();
+    let view = decoded.as_view();
     assert_eq!((view.width(), view.height()), (3, 2));
     assert_eq!(view.format(), &PixelFormat::RGBF32_LINEAR);
     assert_eq!(
-        decoded.pixels(),
+        decoded.as_view().as_contiguous_bytes().unwrap(),
         expected.map(u32::to_ne_bytes).as_flattened()
     );
 }
@@ -87,11 +87,14 @@ fn farbfeld_keeps_all_imagemagick_words_including_transparent_rgb() {
         1, 127, 128, 129, 130,
     ];
     let decoded = decode(include_bytes!("fixtures/rgba16-odd.ff"), Unstoppable).unwrap();
-    assert_eq!((decoded.width, decoded.height), (3, 2));
-    assert_eq!(decoded.pixel_format(), PixelFormat::RGBA16_SRGB);
+    assert_eq!((decoded.width(), decoded.height()), (3, 2));
+    assert_eq!(decoded.format(), &PixelFormat::RGBA16_SRGB);
     let bytes = expected.map(u16::to_ne_bytes);
-    assert_eq!(decoded.pixels(), bytes.as_flattened());
-    let owned = decoded.into_pixel_buf().unwrap();
+    assert_eq!(
+        decoded.as_view().as_contiguous_bytes().unwrap(),
+        bytes.as_flattened()
+    );
+    let owned = decoded.into_owned().unwrap();
     assert_eq!(owned.format(), &PixelFormat::RGBA16_SRGB);
     assert_eq!(owned.as_view().row(1), &bytes.as_flattened()[24..]);
 }
@@ -103,9 +106,9 @@ fn assert_odd_rgba(file: &[u8]) {
         213, 131, 9, 1,
     ];
     let decoded = decode(file, Unstoppable).unwrap();
-    assert_eq!((decoded.width, decoded.height), (3, 2));
-    assert_eq!(decoded.pixel_format(), PixelFormat::RGBA8_SRGB);
-    assert_eq!(decoded.pixels(), expected);
+    assert_eq!((decoded.width(), decoded.height()), (3, 2));
+    assert_eq!(decoded.format(), &PixelFormat::RGBA8_SRGB);
+    assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap(), expected);
 }
 
 #[cfg(feature = "qoi")]
@@ -122,10 +125,14 @@ fn qoi_linear_header_changes_color_interpretation_without_changing_samples() {
     linear[13] = 1;
     let decoded = decode(&linear, Unstoppable).unwrap();
     assert_eq!(
-        decoded.pixels(),
-        decode(file, Unstoppable).unwrap().pixels()
+        decoded.as_view().as_contiguous_bytes().unwrap(),
+        decode(file, Unstoppable)
+            .unwrap()
+            .as_view()
+            .as_contiguous_bytes()
+            .unwrap()
     );
-    let view = decoded.as_pixel_view().unwrap();
+    let view = decoded.as_view();
     assert_eq!(view.format().transfer(), Some(zenpixels::Transfer::Linear));
 }
 
@@ -154,7 +161,7 @@ fn qoi_hash_state_keeps_alpha_and_indexes_run_and_index_pixels() {
         file.extend_from_slice(chunks);
         file.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 1]);
         let output = zenbitmaps::decode_qoi(&file, Unstoppable).unwrap();
-        assert_eq!(output.pixels(), expected);
+        assert_eq!(output.as_view().as_contiguous_bytes().unwrap(), expected);
 
         #[cfg(feature = "zencodec")]
         {
@@ -204,10 +211,10 @@ fn hdr_preserves_linear_midpoints_after_exposure_correction() {
         0.0,
     ];
     let decoded = decode(include_bytes!("fixtures/hdr-exponents.hdr"), Unstoppable).unwrap();
-    assert_eq!((decoded.width, decoded.height), (3, 1));
-    assert_eq!(decoded.pixel_format(), PixelFormat::RGBF32_LINEAR);
+    assert_eq!((decoded.width(), decoded.height()), (3, 1));
+    assert_eq!(decoded.format(), &PixelFormat::RGBF32_LINEAR);
     assert_eq!(
-        decoded.pixels(),
+        decoded.as_view().as_contiguous_bytes().unwrap(),
         expected.map(f32::to_ne_bytes).as_flattened()
     );
 }

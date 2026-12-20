@@ -48,11 +48,47 @@ impl PnmTransfer {
     }
 }
 
+/// What to do when the selected MAXVAL cannot preserve a normalized sample.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum PnmSamplePolicy {
+    /// Require the decoded normalized samples to equal the input.
+    #[default]
+    Exact,
+    /// Round to the nearest file code.
+    Round,
+}
+
+/// How to handle an alpha channel when writing a binary PGM or PPM.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum PnmAlphaPolicy {
+    /// Reject a view with an alpha channel.
+    #[default]
+    Preserve,
+    /// Write straight RGB values and discard the alpha channel.
+    Discard,
+}
+
+/// How to handle an RGB view when writing a full-range binary PGM.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum PnmGrayPolicy {
+    /// Require grayscale input.
+    #[default]
+    GrayOnly,
+    /// Apply the BT.601 luma weights to the stored RGB8 components.
+    WeightedLuma,
+}
+
 /// File encoding options for normalized integer Netpbm pixels.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct PnmIntegerOptions {
     maxval: Option<core::num::NonZeroU16>,
     transfer: PnmTransfer,
+    samples: PnmSamplePolicy,
+    alpha: PnmAlphaPolicy,
+    gray: PnmGrayPolicy,
 }
 
 impl PnmIntegerOptions {
@@ -61,9 +97,27 @@ impl PnmIntegerOptions {
         Self::default()
     }
 
-    /// Select the file code range. Samples are rounded to the nearest code.
+    /// Select the file code range. The sample policy still applies.
     pub fn with_maxval(mut self, maxval: core::num::NonZeroU16) -> Self {
         self.maxval = Some(maxval);
+        self
+    }
+
+    /// Select how to handle samples outside the file code grid.
+    pub fn with_sample_policy(mut self, samples: PnmSamplePolicy) -> Self {
+        self.samples = samples;
+        self
+    }
+
+    /// Select how full-range binary PGM or PPM handles straight alpha in an 8-bit view.
+    pub fn with_alpha_policy(mut self, alpha: PnmAlphaPolicy) -> Self {
+        self.alpha = alpha;
+        self
+    }
+
+    /// Select whether a full-range binary PGM may reduce RGB8 to luma.
+    pub fn with_gray_policy(mut self, gray: PnmGrayPolicy) -> Self {
+        self.gray = gray;
         self
     }
 
@@ -80,13 +134,10 @@ pub(crate) struct VariantWriter {
     channels: usize,
     sample_bytes: usize,
     maxval: u16,
+    samples: PnmSamplePolicy,
 }
 
 impl VariantWriter {
-    pub(crate) fn new(variant: PnmVariant, format: &PixelFormat) -> Option<Self> {
-        Self::with_options(variant, format, PnmIntegerOptions::new())
-    }
-
     pub(crate) fn with_options(
         variant: PnmVariant,
         format: &PixelFormat,
@@ -133,6 +184,7 @@ impl VariantWriter {
             channels: format.layout().channels(),
             sample_bytes,
             maxval,
+            samples: options.samples,
         })
     }
 
@@ -163,6 +215,12 @@ impl VariantWriter {
     }
 
     pub(crate) fn encode(self, pixels: PixelView<'_>, stop: &dyn Stop) -> crate::Result<Vec<u8>> {
+        if pixels.width() == 0 || pixels.height() == 0 {
+            return Err(at!(BitmapError::DimensionsTooLarge {
+                width: pixels.width(),
+                height: pixels.height(),
+            }));
+        }
         stop.check().map_err(|r| at!(BitmapError::from(r)))?;
         let mut out = self.header(pixels.width(), pixels.height());
         for y in 0..pixels.height() {
@@ -229,7 +287,7 @@ impl VariantWriter {
                 if self.variant == PnmVariant::PlainPbm {
                     out.push(b'0' + self.bitmap_bit(value)?);
                 } else {
-                    write_decimal(out, self.code(value));
+                    write_decimal(out, self.code(value)?);
                 }
             }
             out.push(b'\n');
@@ -253,9 +311,28 @@ impl VariantWriter {
         Ok(())
     }
 
-    fn code(self, sample: u16) -> u16 {
+    fn code(self, sample: u16) -> crate::Result<u16> {
         let source_max = if self.sample_bytes == 1 { 255 } else { 65535 };
-        ((u32::from(sample) * u32::from(self.maxval) + source_max / 2) / source_max) as u16
+        let maxval = u32::from(self.maxval);
+        let code = (u32::from(sample) * maxval + source_max / 2) / source_max;
+        if self.samples == PnmSamplePolicy::Exact && maxval != source_max {
+            let original = if self.sample_bytes == 1 {
+                sample * 257
+            } else {
+                sample
+            };
+            let decoded = if maxval <= 255 {
+                u16::from(super::decode::normalize_u8(code as u8, maxval)) * 257
+            } else {
+                super::decode::normalize_u16(code, maxval)
+            };
+            if original != decoded {
+                return Err(at!(BitmapError::Unrepresentable(
+                    "PNM sample falls between codes at this MAXVAL"
+                )));
+            }
+        }
+        Ok(code as u16)
     }
 
     fn binary_row(self, row: &[u8], out: &mut Vec<u8>, stop: &dyn Stop) -> crate::Result<()> {
@@ -269,7 +346,7 @@ impl VariantWriter {
                 continue;
             }
             for sample in band.chunks_exact(self.sample_bytes) {
-                let code = self.code(read_sample(sample));
+                let code = self.code(read_sample(sample))?;
                 if wide {
                     out.extend_from_slice(&code.to_be_bytes());
                 } else {
@@ -295,14 +372,99 @@ impl VariantWriter {
 pub(crate) fn encode(
     pixels: PixelView<'_>,
     variant: PnmVariant,
+    options: PnmIntegerOptions,
     stop: &dyn Stop,
 ) -> crate::Result<Vec<u8>> {
-    let writer = VariantWriter::new(variant, pixels.format()).ok_or_else(|| {
-        at!(BitmapError::UnsupportedVariant(
-            UnsupportedKind::Feature,
-            "PNM variant requires matching sRGB grayscale or RGB integer samples".into(),
-        ))
-    })?;
+    use super::PnmFormat;
+    use crate::PixelLayout as Layout;
+
+    if pixels.width() == 0 || pixels.height() == 0 {
+        return Err(at!(BitmapError::DimensionsTooLarge {
+            width: pixels.width(),
+            height: pixels.height(),
+        }));
+    }
+    let native_layouts: &[Layout] = match variant {
+        PnmVariant::BinaryPgm
+            if options.gray == PnmGrayPolicy::WeightedLuma
+                && options.alpha == PnmAlphaPolicy::Discard =>
+        {
+            &[
+                Layout::Gray8,
+                Layout::Gray16,
+                Layout::Rgb8,
+                Layout::Bgr8,
+                Layout::Bgrx8,
+                Layout::Rgba8,
+                Layout::Bgra8,
+            ]
+        }
+        PnmVariant::BinaryPgm if options.gray == PnmGrayPolicy::WeightedLuma => &[
+            Layout::Gray8,
+            Layout::Gray16,
+            Layout::Rgb8,
+            Layout::Bgr8,
+            Layout::Bgrx8,
+        ],
+        PnmVariant::BinaryPgm => &[Layout::Gray8, Layout::Gray16],
+        PnmVariant::BinaryPpm if options.alpha == PnmAlphaPolicy::Discard => &[
+            Layout::Gray8,
+            Layout::Rgb8,
+            Layout::Rgb16,
+            Layout::Bgr8,
+            Layout::Bgrx8,
+            Layout::Rgba8,
+            Layout::Bgra8,
+        ],
+        PnmVariant::BinaryPpm => &[
+            Layout::Gray8,
+            Layout::Rgb8,
+            Layout::Rgb16,
+            Layout::Bgr8,
+            Layout::Bgrx8,
+        ],
+        PnmVariant::Pam => &[
+            Layout::Gray8,
+            Layout::Gray16,
+            Layout::GrayAlpha8,
+            Layout::GrayAlpha16,
+            Layout::Rgb8,
+            Layout::Rgb16,
+            Layout::Rgba8,
+            Layout::Rgba16,
+            Layout::Bgr8,
+            Layout::Bgra8,
+            Layout::Bgrx8,
+        ],
+        _ => &[],
+    };
+    if options.maxval.is_none()
+        && let Some(layout) = native_layouts.iter().copied().find(|layout| {
+            layout
+                .default_format()
+                .with_transfer(options.transfer.transfer())
+                .is_ok_and(|format| &format == pixels.format())
+        })
+    {
+        let format = match variant {
+            PnmVariant::BinaryPgm => PnmFormat::Pgm,
+            PnmVariant::BinaryPpm => PnmFormat::Ppm,
+            PnmVariant::Pam => PnmFormat::Pam,
+            _ => unreachable!("only supported binary layouts select the native writer"),
+        };
+        stop.check().map_err(|r| at!(BitmapError::from(r)))?;
+        let data = pixels
+            .to_contiguous_bytes()
+            .map_err(crate::decode::buffer_error)?;
+        return super::encode(&data, pixels.width(), pixels.height(), layout, format, stop);
+    }
+    let writer =
+        VariantWriter::with_options(variant, pixels.format(), options).ok_or_else(|| {
+            at!(BitmapError::UnsupportedVariant(
+                UnsupportedKind::Feature,
+                "pixel format or MAXVAL does not match the selected Netpbm variant".into(),
+            ))
+        })?;
     writer.encode(pixels, stop)
 }
 

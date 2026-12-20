@@ -159,6 +159,10 @@ fn write_entries<'a>(
             IcoEntry::Indexed { indices, .. } => indices,
             IcoEntry::Bitfields { pixels, .. } | IcoEntry::Rgb24 { pixels, .. } => pixels,
         };
+        crate::require_display_order(view)?;
+        if let IcoEntry::Indexed { palette, .. } = &image {
+            crate::require_display_order(palette)?;
+        }
         let (width, height) = (view.width(), view.height());
         if !(1..=256).contains(&width) || !(1..=256).contains(&height) {
             return Err(bad_header("ICO dimensions must be 1 through 256"));

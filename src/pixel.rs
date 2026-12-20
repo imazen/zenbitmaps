@@ -16,10 +16,11 @@ pub enum ImageFormat {
     Hdr,
 }
 
-/// Pixel memory layout.
+/// Internal storage tags shared across independently enabled codecs.
+#[allow(dead_code)] // Single-codec builds use only the layouts that codec can carry.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum PixelLayout {
+pub(crate) enum PixelLayout {
     /// Single channel, 8-bit grayscale.
     Gray8,
     /// Single channel, 16-bit grayscale (native endian).
@@ -51,6 +52,7 @@ pub enum PixelLayout {
     XyzF32,
 }
 
+#[allow(dead_code)] // Single-codec builds also use a subset of these shared mappings.
 impl PixelLayout {
     pub(crate) const XYZF32_RADIANCE: zenpixels::PixelFormat = zenpixels::PixelFormat::new_const(
         zenpixels::SampleLayout::XYZF32,
@@ -100,17 +102,21 @@ impl PixelLayout {
     pub fn channels(&self) -> usize {
         self.default_format().layout().channels()
     }
+}
 
-    /// Whether this layout has the same memory representation as `other`.
-    ///
-    /// For example, `Bgra8` and `Bgrx8` are compatible (same 4-byte B,G,R,X/A layout).
-    pub fn is_memory_compatible(&self, other: PixelLayout) -> bool {
-        if *self == other {
-            return true;
+#[cfg(test)]
+mod tests {
+    use super::PixelLayout::*;
+
+    #[test]
+    fn historical_pixel_layout_discriminants_are_stable() {
+        for (discriminant, layout) in [
+            Gray8, Gray16, Rgb8, Rgb16, Rgba8, Bgr8, Bgra8, Bgrx8, GrayF32, RgbF32, Rgba16,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(layout as usize, discriminant, "{layout:?}");
         }
-        matches!(
-            (*self, other),
-            (Self::Bgra8, Self::Bgrx8) | (Self::Bgrx8, Self::Bgra8)
-        )
     }
 }

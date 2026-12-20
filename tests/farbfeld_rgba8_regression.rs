@@ -2,9 +2,12 @@
 //! every 8-bit value in each channel position, row tails, and the 16-row
 //! cancellation cadence of the row writer.
 #![cfg(feature = "farbfeld")]
+#[path = "support/pixels.rs"]
+mod pixel_fixtures;
+
 use enough::{Stop, StopReason, Unstoppable};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use zenbitmaps::{BitmapError, PixelLayout, encode_farbfeld};
+use zenbitmaps::BitmapError;
 
 #[test]
 fn rgba8_matches_sixteen_bit_wire_samples_for_all_values_and_row_tails() {
@@ -28,8 +31,14 @@ fn rgba8_matches_sixteen_bit_wire_samples_for_all_values_and_row_tails() {
                 expected.extend_from_slice(&(u16::from(sample) * 257).to_be_bytes());
             }
             pixels.extend_from_slice(&[0xa5; 13]);
-            let actual = encode_farbfeld(&pixels, width, height, PixelLayout::Rgba8, Unstoppable)
-                .expect("valid RGBA8 image");
+            let actual = crate::pixel_fixtures::encode_farbfeld(
+                &pixels,
+                width,
+                height,
+                zenpixels::SampleLayout::RGBA8,
+                Unstoppable,
+            )
+            .expect("valid RGBA8 image");
             assert_eq!(actual, expected, "{width}x{height}");
         }
     }
@@ -57,7 +66,13 @@ fn rgba8_still_checks_cancellation_at_row_sixteen() {
         for height in [16_u32, 17] {
             let pixels = vec![127; width as usize * height as usize * 4];
             let stop = CancelOnThirdCheck(AtomicUsize::new(0));
-            let result = encode_farbfeld(&pixels, width, height, PixelLayout::Rgba8, &stop);
+            let result = crate::pixel_fixtures::encode_farbfeld(
+                &pixels,
+                width,
+                height,
+                zenpixels::SampleLayout::RGBA8,
+                &stop,
+            );
             if height == 16 {
                 result.expect("initial and row-zero checks pass");
                 assert_eq!(stop.0.load(Ordering::SeqCst), 2);

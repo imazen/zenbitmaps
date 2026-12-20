@@ -293,13 +293,7 @@ pub(crate) fn header_to_image_info(header: &crate::pnm::PnmHeader) -> ImageInfo 
         .with_source_encoding_details(BitmapSourceEncoding)
 }
 
-#[cfg(any(
-    feature = "pnm",
-    feature = "farbfeld",
-    feature = "bmp",
-    feature = "qoi",
-    feature = "tga"
-))]
+#[cfg(feature = "tga")]
 pub(crate) fn layout_to_pixel_format(layout: crate::PixelLayout) -> PixelFormat {
     use crate::PixelLayout;
     match layout {
@@ -340,6 +334,10 @@ fn layout_to_pixel_buffer(decoded: crate::decode::DecodeOutput<'_>) -> crate::Re
     use crate::PixelLayout;
 
     let (width, height, layout) = (decoded.width, decoded.height, decoded.layout);
+    if !matches!(layout, PixelLayout::Bgr8 | PixelLayout::Bgrx8) {
+        return decoded.into_pixel_buf().map_err(buffer_err_to_bitmap);
+    }
+    let color = decoded.pixel_format().color().clone();
     let pixels = match layout {
         PixelLayout::Bgr8 => {
             let mut pixels = decoded.into_pixel_bytes();
@@ -355,10 +353,12 @@ fn layout_to_pixel_buffer(decoded: crate::decode::DecodeOutput<'_>) -> crate::Re
             .iter()
             .flat_map(|&[b, g, r, _]| [r, g, b])
             .collect(),
-        _ => return decoded.into_pixel_buf().map_err(buffer_err_to_bitmap),
+        _ => unreachable!("native layouts returned above"),
     };
-    PixelBuf::from_bytes(pixels, width, height, layout_to_pixel_format(layout))
-        .map_err(buffer_err_to_bitmap)
+    let color = color.with_alpha(zenpixels::AlphaMode::None);
+    let format = PixelFormat::new(zenpixels::SampleLayout::RGB8, color)
+        .map_err(|error| whereat::at!(BitmapError::InvalidData(error.to_string())))?;
+    PixelBuf::from_bytes(pixels, width, height, format).map_err(buffer_err_to_bitmap)
 }
 
 /// Run an inventory walk the way the decode path treats the input under this job's settings.
@@ -546,6 +546,7 @@ fn validate_encode_opacity(
     pixels: &PixelView<'_>,
     stop: &dyn Stop,
 ) -> Result<(), whereat::At<zencodec::CodecError>> {
+    crate::require_display_order(pixels).map_err(zencodec::CodecError::of)?;
     let format = pixels.format();
     if format.alpha() != zenpixels::AlphaMode::Opaque || pixels.attached_claims().all_opaque {
         return Ok(());
@@ -2218,7 +2219,8 @@ mod tests {
                 crate::PixelLayout::Rgb8
             };
             let base_qoi =
-                crate::encode_qoi(&expected_pixels, 2, 1, layout, enough::Unstoppable).unwrap();
+                crate::qoi::encode(&expected_pixels, 2, 1, layout, false, &enough::Unstoppable)
+                    .unwrap();
 
             for (colorspace, expected_cicp, expected_tf) in [
                 (0u8, zencodec::Cicp::SRGB, Transfer::Srgb),
@@ -2328,6 +2330,7 @@ mod tests {
         ];
         let img = imgref::ImgVec::new(pixels.clone(), 2, 2);
         let encoded = HdrEncoderConfig::new()
+            .with_sample_policy(crate::HdrSamplePolicy::Quantize)
             .job()
             .encoder()
             .unwrap()
@@ -2390,6 +2393,7 @@ mod tests {
         ];
         let img = imgref::ImgVec::new(pixels, 3, 2);
         let encoded = HdrEncoderConfig::new()
+            .with_sample_policy(crate::HdrSamplePolicy::Quantize)
             .job()
             .encoder()
             .unwrap()
@@ -2441,6 +2445,7 @@ mod tests {
         ];
         let img = imgref::ImgVec::new(pixels.clone(), 2, 2);
         let encoded = HdrEncoderConfig::new()
+            .with_sample_policy(crate::HdrSamplePolicy::Quantize)
             .job()
             .encoder()
             .unwrap()
@@ -2510,7 +2515,11 @@ mod tests {
         ];
 
         let decl = EncodeDeclaration::new(2, 2, PixelFormat::RGBF32_LINEAR);
-        let mut encoder = HdrEncoderConfig::new().job().row_encoder(&decl).unwrap();
+        let mut encoder = HdrEncoderConfig::new()
+            .with_sample_policy(crate::HdrSamplePolicy::Quantize)
+            .job()
+            .row_encoder(&decl)
+            .unwrap();
 
         let img0 = imgref::ImgVec::new(row0.clone(), 2, 1);
         encoder.push_rows(view(&img0)).unwrap();
@@ -2591,7 +2600,10 @@ mod tests {
         use zencodec::encode::{EncodeJob, EncoderConfig};
 
         // Animation encode
-        let result = HdrEncoderConfig::new().job().animation_frame_encoder();
+        let result = HdrEncoderConfig::new()
+            .with_sample_policy(crate::HdrSamplePolicy::Quantize)
+            .job()
+            .animation_frame_encoder();
         assert!(result.is_err());
 
         // Animation decode
@@ -2605,6 +2617,7 @@ mod tests {
         ];
         let img = imgref::ImgVec::new(pixels, 1, 1);
         let encoded = HdrEncoderConfig::new()
+            .with_sample_policy(crate::HdrSamplePolicy::Quantize)
             .job()
             .encoder()
             .unwrap()

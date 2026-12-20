@@ -6,13 +6,7 @@ fuzz_target!(|data: &[u8]| {
     // Try PNM decode, then roundtrip
     if let Ok(decoded) = decode(data, enough::Unstoppable) {
         // Re-encode based on layout (we can't know original format, so use PAM which handles all)
-        let reencoded = encode_pam(
-            decoded.pixels(),
-            decoded.width,
-            decoded.height,
-            decoded.layout,
-            enough::Unstoppable,
-        );
+        let reencoded = encode_pnm_variant(decoded.as_view(), PnmVariant::Pam, Unstoppable);
 
         let Ok(reencoded) = reencoded else { return };
         let Ok(decoded2) = decode(&reencoded, enough::Unstoppable) else {
@@ -20,33 +14,17 @@ fuzz_target!(|data: &[u8]| {
         };
 
         assert_eq!(
-            decoded.pixels(),
-            decoded2.pixels(),
+            decoded.as_view().as_contiguous_bytes().unwrap(),
+            decoded2.as_view().as_contiguous_bytes().unwrap(),
             "PNM roundtrip pixel mismatch"
         );
-        assert_eq!(decoded.width, decoded2.width);
-        assert_eq!(decoded.height, decoded2.height);
+        assert_eq!(decoded.width(), decoded2.width());
+        assert_eq!(decoded.height(), decoded2.height());
     }
 
     // Try BMP decode, then roundtrip
     if let Ok(decoded) = decode_bmp(data, enough::Unstoppable) {
-        let reencoded = if decoded.layout == PixelLayout::Rgba8 {
-            encode_bmp_rgba(
-                decoded.pixels(),
-                decoded.width,
-                decoded.height,
-                decoded.layout,
-                enough::Unstoppable,
-            )
-        } else {
-            encode_bmp(
-                decoded.pixels(),
-                decoded.width,
-                decoded.height,
-                decoded.layout,
-                enough::Unstoppable,
-            )
-        };
+        let reencoded = encode_bmp_view(decoded.as_view(), BmpRasterOptions::new(), Unstoppable);
 
         let Ok(reencoded) = reencoded else { return };
         let Ok(decoded2) = decode_bmp(&reencoded, enough::Unstoppable) else {
@@ -54,11 +32,11 @@ fuzz_target!(|data: &[u8]| {
         };
 
         assert_eq!(
-            decoded.pixels(),
-            decoded2.pixels(),
+            decoded.as_view().as_contiguous_bytes().unwrap(),
+            decoded2.as_view().as_contiguous_bytes().unwrap(),
             "BMP roundtrip pixel mismatch"
         );
-        assert_eq!(decoded.width, decoded2.width);
-        assert_eq!(decoded.height, decoded2.height);
+        assert_eq!(decoded.width(), decoded2.width());
+        assert_eq!(decoded.height(), decoded2.height());
     }
 });

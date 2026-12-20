@@ -337,6 +337,7 @@ impl zencodec::encode::Encoder for TgaEncoder {
     }
 
     fn encode(self, pixels: PixelView<'_>) -> Result<EncodeOutput, Self::Error> {
+        crate::require_display_order(&pixels).map_err(zencodec::CodecError::of)?;
         super::validate_encode_format(pixels.format(), TGA_ENCODE_DESCRIPTORS)?;
         super::validate_encode_opacity(&pixels, &self.pulse)?;
         let reduced = super::reduce_for_raw_encode(&pixels, |d| {

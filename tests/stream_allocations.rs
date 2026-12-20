@@ -38,7 +38,12 @@ where
 {
     let (w, strip, h) = (512u32, 8u32, 32u32);
     let stride = w as usize * desc.layout().bytes_per_pixel();
-    let px = noise(stride * h as usize);
+    let mut px = noise(stride * h as usize);
+    if desc.sample() == zenpixels::SampleType::F32 {
+        for word in px.as_chunks_mut::<4>().0 {
+            *word = (f32::from(word[0]) / 255.0).to_ne_bytes();
+        }
+    }
     let decl = EncodeDeclaration::new(w, h, desc.clone());
     let mut enc = cfg.job().row_encoder(&decl).unwrap();
     let drain = |enc: &mut <C::Job as EncodeJob>::RowEnc| {
@@ -120,11 +125,19 @@ fn a_packed_strip_into_a_drained_stream_allocates_nothing() {
     {
         cases.push((
             "HDR RGB8",
-            third_push_allocs(zenbitmaps::HdrEncoderConfig::new(), &formats::RGB8_SRGB),
+            third_push_allocs(
+                zenbitmaps::HdrEncoderConfig::new()
+                    .with_sample_policy(zenbitmaps::HdrSamplePolicy::Quantize),
+                &formats::RGB8_SRGB,
+            ),
         ));
         cases.push((
             "HDR RGBF32",
-            third_push_allocs(zenbitmaps::HdrEncoderConfig::new(), &formats::RGBF32_LINEAR),
+            third_push_allocs(
+                zenbitmaps::HdrEncoderConfig::new()
+                    .with_sample_policy(zenbitmaps::HdrSamplePolicy::Quantize),
+                &formats::RGBF32_LINEAR,
+            ),
         ));
     }
     #[cfg(feature = "qoi")]

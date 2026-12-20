@@ -385,6 +385,7 @@ impl zencodec::encode::Encoder for QoiEncoder {
     }
 
     fn encode(self, pixels: PixelView<'_>) -> Result<EncodeOutput, Self::Error> {
+        crate::require_display_order(&pixels).map_err(zencodec::CodecError::of)?;
         let limits = self.limits;
         let out = self.encode_inner(pixels)?;
         super::check_output_total(limits.as_ref(), out.data().len() as u64)?;

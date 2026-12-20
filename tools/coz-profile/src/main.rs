@@ -6,7 +6,7 @@ use std::hint::black_box;
 use std::io::Write;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
-use zenbitmaps::PixelLayout;
+use zenpixels::{PixelFormat, PixelView};
 
 fn sha256(data: &[u8]) -> Result<String, Box<dyn std::error::Error>> {
     // Validation is outside timing. Do not inject Coz into this child, which
@@ -38,14 +38,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "decode" => false,
         _ => panic!("mode must be encode or decode"),
     };
-    let layout = match args[1].as_str() {
-        "rgba8" => PixelLayout::Rgba8,
-        "rgb8" => PixelLayout::Rgb8,
-        "bgra8" => PixelLayout::Bgra8,
-        "bgrx8" => PixelLayout::Bgrx8,
-        "bgr8" => PixelLayout::Bgr8,
-        "gray8" => PixelLayout::Gray8,
-        "rgba16" => PixelLayout::Rgba16,
+    let format = match args[1].as_str() {
+        "rgba8" => PixelFormat::RGBA8_SRGB,
+        "rgb8" => PixelFormat::RGB8_SRGB,
+        "bgra8" => PixelFormat::BGRA8_SRGB,
+        "bgrx8" => PixelFormat::BGRX8_SRGB,
+        "bgr8" => PixelFormat::BGR8_SRGB,
+        "gray8" => PixelFormat::GRAY8_SRGB,
+        "rgba16" => PixelFormat::RGBA16_SRGB,
         _ => panic!("unsupported input layout"),
     };
     let width: u32 = args[2].parse()?;
@@ -54,7 +54,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert!(width > 0 && height > 0 && iterations > 0);
     let bytes = (width as usize)
         .checked_mul(height as usize)
-        .and_then(|n| n.checked_mul(layout.bytes_per_pixel()))
+        .and_then(|n| n.checked_mul(format.layout().bytes_per_pixel()))
         .expect("input size overflow");
     // Deterministic synthetic byte input, not a photograph or quality dataset.
     let mut state = 0x7942_c31bu32;
@@ -64,17 +64,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             (state >> 24) as u8
         })
         .collect();
-    let encoded = zenbitmaps::encode_farbfeld(&pixels, width, height, layout, Unstoppable)?;
+    let view = PixelView::from_bytes(&pixels, width, height, &format)?;
+    let encoded = zenbitmaps::encode_farbfeld_view(view.clone(), Unstoppable)?;
     let run_once = || {
         if encoding {
-            let output =
-                zenbitmaps::encode_farbfeld(black_box(&pixels), width, height, layout, Unstoppable)
-                    .expect("encode");
+            let output = zenbitmaps::encode_farbfeld_view(black_box(view.clone()), Unstoppable)
+                .expect("encode");
             black_box(output.as_slice());
         } else {
             let output =
                 zenbitmaps::decode_farbfeld(black_box(&encoded), Unstoppable).expect("decode");
-            black_box(output.pixels());
+            black_box(output.as_view().as_contiguous_bytes().unwrap());
         }
         coz::progress!("farbfeld-operation");
     };
@@ -98,10 +98,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     // Full output bytes are checked outside the measured batches.
     let result = if encoding {
-        zenbitmaps::encode_farbfeld(&pixels, width, height, layout, Unstoppable)?
+        zenbitmaps::encode_farbfeld_view(view, Unstoppable)?
     } else {
         zenbitmaps::decode_farbfeld(&encoded, Unstoppable)?
-            .pixels()
+            .as_view()
+            .as_contiguous_bytes()
+            .unwrap()
             .to_vec()
     };
     let digest = sha256(&result)?;
