@@ -138,3 +138,125 @@ fn a_pending_orientation_is_rejected() {
         zenbitmaps::BitmapError::Unrepresentable(_)
     ));
 }
+
+#[cfg(feature = "hdr")]
+#[test]
+fn hdr_exact_uses_serialized_exposure_and_colorcorr_decimals() {
+    use zenbitmaps::{
+        BitmapError, HdrReadOptions, HdrSamplePolicy, HdrWriteOptions, decode_hdr_raster,
+        encode_hdr_view,
+    };
+
+    // f32 0.002 formats as "0.002", which parses as a different f64 than f64::from(0.002f32).
+    // Exact mode must match the decoder's parsed f64 arithmetic and reject this 1-ULP shift.
+    let v = f32::from_bits(0x43faf9ff);
+    let samples = [v, v, v];
+    let view = PixelView::from_samples(&samples, 1, 1, &zenpixels::formats::RGBF32_LINEAR).unwrap();
+    let exp_opts = HdrWriteOptions::new().with_exposure(0.002);
+    let err = encode_hdr_view(view.clone(), exp_opts, Unstoppable).unwrap_err();
+    assert!(
+        matches!(err.error(), BitmapError::Unrepresentable(_)),
+        "expected Unrepresentable for 1-ULP exposure drift, got {err}"
+    );
+    // Quantize mode succeeds and decodes deterministically to 0x43fafa00.
+    let quantized = encode_hdr_view(
+        view.clone(),
+        exp_opts.with_sample_policy(HdrSamplePolicy::Quantize),
+        Unstoppable,
+    )
+    .unwrap();
+    let decoded = decode_hdr_raster(&quantized, HdrReadOptions::new(), None, Unstoppable).unwrap();
+    let expected = [f32::from_bits(0x43fafa00); 3];
+    assert_eq!(
+        decoded.row(0),
+        expected.map(f32::to_ne_bytes).as_flattened()
+    );
+
+    // Exact same check for COLORCORR independently.
+    let corr_opts = HdrWriteOptions::new().with_color_correction([0.002, 0.002, 0.002]);
+    let err = encode_hdr_view(view.clone(), corr_opts, Unstoppable).unwrap_err();
+    assert!(
+        matches!(err.error(), BitmapError::Unrepresentable(_)),
+        "expected Unrepresentable for 1-ULP COLORCORR drift, got {err}"
+    );
+
+    // A sample whose actual parsed-f64 readback IS bit-identical passes Exact mode and round-trips.
+    let exact_view =
+        PixelView::from_samples(&expected, 1, 1, &zenpixels::formats::RGBF32_LINEAR).unwrap();
+    let exact_file = encode_hdr_view(exact_view, exp_opts, Unstoppable).unwrap();
+    let exact_decoded =
+        decode_hdr_raster(&exact_file, HdrReadOptions::new(), None, Unstoppable).unwrap();
+    assert_eq!(
+        exact_decoded.row(0),
+        expected.map(f32::to_ne_bytes).as_flattened()
+    );
+
+    // XYZE with exposure + COLORCORR: any file accepted in Exact mode must round-trip bit-identically.
+    let primaries = zenpixels::Primaries::Bt709.to_custom().unwrap();
+    let xyze_fmt = zenpixels::PixelFormat::new(
+        zenpixels::SampleLayout::XYZF32,
+        zenpixels::ColorSpace::xyz(
+            zenpixels::WhitePoint::E,
+            zenpixels::AlphaMode::None,
+            zenpixels::DiffuseWhite::new(1.0),
+        ),
+    )
+    .unwrap();
+    let xyz_quant = encode_hdr_view(
+        PixelView::from_samples(&[0.5f32, 0.5, 0.5], 1, 1, &xyze_fmt).unwrap(),
+        HdrWriteOptions::new()
+            .with_sample_policy(HdrSamplePolicy::Quantize)
+            .with_exposure(0.5)
+            .with_color_correction([0.002, 0.003, 0.004])
+            .with_xyze_rgb_primaries(primaries),
+        Unstoppable,
+    )
+    .unwrap();
+    let xyz_decoded = decode_hdr_raster(
+        &xyz_quant,
+        HdrReadOptions::new().with_rgb_primaries(primaries),
+        None,
+        Unstoppable,
+    )
+    .unwrap();
+    let xyz_exact_opts = HdrWriteOptions::new()
+        .with_exposure(0.5)
+        .with_color_correction([0.002, 0.003, 0.004])
+        .with_xyze_rgb_primaries(primaries);
+    if let Ok(reencoded) = encode_hdr_view(xyz_decoded.as_view(), xyz_exact_opts, Unstoppable) {
+        let roundtripped = decode_hdr_raster(
+            &reencoded,
+            HdrReadOptions::new().with_rgb_primaries(primaries),
+            None,
+            Unstoppable,
+        )
+        .unwrap();
+        assert_eq!(roundtripped.row(0), xyz_decoded.row(0));
+    }
+}
+
+#[cfg(all(feature = "pnm", feature = "zencodec"))]
+#[test]
+fn buffered_pfm_row_encoder_rejects_pending_orientation() {
+    use zencodec::encode::{
+        EncodeDeclaration, EncodeJob as _, EncoderConfig as _, RowEncoder as _,
+    };
+
+    let samples = [0.25f32, 0.75];
+    let oriented = PixelView::from_samples(&samples, 2, 1, &zenpixels::formats::GRAYF32_LINEAR)
+        .unwrap()
+        .with_orientation(zenpixels::Orientation::Rotate180);
+    let decl = EncodeDeclaration::new(2, 1, zenpixels::formats::GRAYF32_LINEAR.clone());
+    let mut enc = zenbitmaps::PnmEncoderConfig::new()
+        .job()
+        .row_encoder(&decl)
+        .unwrap();
+    assert!(
+        enc.push_rows(oriented).is_err(),
+        "buffered PFM row encoder must reject pending orientation"
+    );
+    assert!(
+        enc.finish().is_err(),
+        "finish must remain failed after rejected oriented strip"
+    );
+}

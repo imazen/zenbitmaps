@@ -668,26 +668,58 @@ fn encode_view_samples(
             "Radiance exposure and color correction require float samples",
         ));
     }
+    let exposure_header = (options.exposure != 1.0).then(|| alloc::format!("{}", options.exposure));
+    let color_corr_header = (options.color_correction != [1.0; 3]).then(|| {
+        let [r, g, b] = options.color_correction;
+        [
+            alloc::format!("{r}"),
+            alloc::format!("{g}"),
+            alloc::format!("{b}"),
+        ]
+    });
+    let decoded_exposure = match exposure_header.as_deref() {
+        Some(text) => text
+            .parse::<f64>()
+            .ok()
+            .filter(|&v| v.is_finite() && v > 0.0)
+            .ok_or_else(|| invalid("invalid Radiance header record"))?,
+        None => 1.0,
+    };
+    let decoded_color_corr = match color_corr_header.as_ref() {
+        Some(texts) => {
+            let mut parsed = [1.0_f64; 3];
+            for (dst, text) in parsed.iter_mut().zip(texts.iter()) {
+                *dst = text
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|&v| v.is_finite() && v > 0.0)
+                    .ok_or_else(|| invalid("invalid Radiance header record"))?;
+            }
+            parsed
+        }
+        None => [1.0_f64; 3],
+    };
+    // Match the decoder's f64 component correction parsed from the emitted
+    // header decimals, including XYZE correction in the declared RGB basis.
+    let factors = decoded_color_corr.map(|factor| factor * decoded_exposure);
+    if factors
+        .iter()
+        .any(|&factor| !factor.is_finite() || factor <= 0.0)
+    {
+        return Err(invalid("invalid Radiance header record"));
+    }
     let xyz_matrix = if samples == HdrSamples::XyzF32 && options.color_correction != [1.0; 3] {
         let primaries = options
             .xyze_rgb_primaries
             .ok_or_else(|| invalid("XYZE COLORCORR requires the original RGB primaries"))?;
-        let factors = options
-            .color_correction
-            .map(|factor| f64::from(factor) * f64::from(options.exposure));
         Some(super::decode::xyz_correction(primaries, factors)?)
     } else {
         None
     };
-    // Match the decoder's f64 component correction, including the convention
-    // that XYZE color correction is computed in the declared RGB basis.
-    let factors = options
-        .color_correction
-        .map(|factor| f64::from(factor) * f64::from(options.exposure));
     let xyz_readback = if xyz_matrix.is_some() {
         Some(super::decode::xyz_correction(
             options.xyze_rgb_primaries.expect("checked above"),
-            factors.map(|factor| 1.0 / factor),
+            factors.map(f64::recip),
         )?)
     } else {
         None
@@ -727,11 +759,10 @@ fn encode_view_samples(
     if let Some(ratio) = options.aspect {
         out.extend_from_slice(alloc::format!("PIXASPECT={ratio}\n").as_bytes());
     }
-    if options.exposure != 1.0 {
-        out.extend_from_slice(alloc::format!("EXPOSURE={}\n", options.exposure).as_bytes());
+    if let Some(exposure) = &exposure_header {
+        out.extend_from_slice(alloc::format!("EXPOSURE={exposure}\n").as_bytes());
     }
-    if options.color_correction != [1.0; 3] {
-        let [r, g, b] = options.color_correction;
+    if let Some([r, g, b]) = &color_corr_header {
         out.extend_from_slice(alloc::format!("COLORCORR={r} {g} {b}\n").as_bytes());
     }
     let x = if options.reverse_x { '-' } else { '+' };

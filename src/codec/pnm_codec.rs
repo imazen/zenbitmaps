@@ -488,6 +488,7 @@ impl zencodec::encode::RowEncoder for PnmRowEncoder {
     fn push_rows(&mut self, rows: PixelView<'_>) -> Result<(), Self::Error> {
         super::check_row_encoder(self.failed)?;
         let result = (|| {
+            crate::require_display_order(&rows).map_err(zencodec::CodecError::of)?;
             let stop: &dyn Stop = &self.pulse;
             match &mut self.stream {
                 PnmStream::Rows(s) => s.push(rows, stop)?,
