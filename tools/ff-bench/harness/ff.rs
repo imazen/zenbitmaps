@@ -14,7 +14,7 @@
 #[path = "../src/common.rs"]
 mod ff_bench;
 
-use ff_bench::{CELLS, Cell, Op, fill, preflight};
+use ff_bench::{CELLS, Cell, Op, fill, new, old, preflight};
 use std::hint::black_box;
 use std::sync::Arc;
 use zenbench::prelude::*;

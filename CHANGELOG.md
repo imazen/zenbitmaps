@@ -20,6 +20,17 @@ All notable changes to this project will be documented in this file.
   Use the exact-code APIs to recover the file's original codes and MAXVAL.
   PFM and Radiance decode to native float rasters.
 
+### Raster API
+
+- Encoders accept zenpixels views. Decoders return `PixelBuf` or, for
+  auto-detection, `PixelCow` so files with compatible samples can still
+  borrow their input. `decode_into` accepts a matching `PixelViewMut`.
+- The raw pixel and layout API is replaced by the typed raster functions,
+  including direct farbfeld encode and decode and strict QOI raster decode.
+- Netpbm MAXVAL reduction and Radiance shared-exponent quantization are
+  rejected by default. Enable them through the format's sample policy.
+  Netpbm also has separate opt-ins for alpha discard and RGB luma reduction.
+
 ### Format support
 
 - **Netpbm and PFM:** Write all P1–P7 variants. Select integer transfer and

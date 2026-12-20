@@ -41,9 +41,16 @@ fn reference_rgb8() -> Vec<u8> {
 fn fixture_p1_ascii_pbm() {
     let data = fixture("p1_ascii.pbm");
     let decoded = decode(&data, Unstoppable).unwrap();
-    assert_eq!((decoded.width, decoded.height), (8, 8));
-    assert_eq!(decoded.layout, PixelLayout::Gray8);
-    assert!(decoded.pixels().iter().all(|&p| p == 0 || p == 255));
+    assert_eq!((decoded.width(), decoded.height()), (8, 8));
+    assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::GRAY8);
+    assert!(
+        decoded
+            .as_view()
+            .as_contiguous_bytes()
+            .unwrap()
+            .iter()
+            .all(|&p| p == 0 || p == 255)
+    );
 }
 
 #[cfg(feature = "pnm")]
@@ -51,11 +58,25 @@ fn fixture_p1_ascii_pbm() {
 fn fixture_p2_ascii_pgm() {
     let data = fixture("p2_ascii.pgm");
     let decoded = decode(&data, Unstoppable).unwrap();
-    assert_eq!((decoded.width, decoded.height), (8, 8));
-    assert_eq!(decoded.layout, PixelLayout::Gray8);
+    assert_eq!((decoded.width(), decoded.height()), (8, 8));
+    assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::GRAY8);
     // Just verify reasonable grayscale values
-    assert!(decoded.pixels().iter().any(|&p| p > 200)); // white quadrant
-    assert!(decoded.pixels().iter().any(|&p| p < 50)); // dark quadrants
+    assert!(
+        decoded
+            .as_view()
+            .as_contiguous_bytes()
+            .unwrap()
+            .iter()
+            .any(|&p| p > 200)
+    ); // white quadrant
+    assert!(
+        decoded
+            .as_view()
+            .as_contiguous_bytes()
+            .unwrap()
+            .iter()
+            .any(|&p| p < 50)
+    ); // dark quadrants
 }
 
 #[cfg(feature = "pnm")]
@@ -63,10 +84,13 @@ fn fixture_p2_ascii_pgm() {
 fn fixture_p3_ascii_ppm() {
     let data = fixture("p3_ascii.ppm");
     let decoded = decode(&data, Unstoppable).unwrap();
-    assert_eq!((decoded.width, decoded.height), (8, 8));
-    assert_eq!(decoded.layout, PixelLayout::Rgb8);
+    assert_eq!((decoded.width(), decoded.height()), (8, 8));
+    assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGB8);
     // P3 and P6 should produce identical pixels (same image, different encoding)
-    assert_eq!(decoded.pixels(), &reference_rgb8()[..]);
+    assert_eq!(
+        decoded.as_view().as_contiguous_bytes().unwrap(),
+        &reference_rgb8()[..]
+    );
 }
 
 #[cfg(feature = "pnm")]
@@ -74,10 +98,17 @@ fn fixture_p3_ascii_ppm() {
 fn fixture_p4_binary_pbm() {
     let data = fixture("p4_binary.pbm");
     let decoded = decode(&data, Unstoppable).unwrap();
-    assert_eq!((decoded.width, decoded.height), (8, 8));
-    assert_eq!(decoded.layout, PixelLayout::Gray8);
+    assert_eq!((decoded.width(), decoded.height()), (8, 8));
+    assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::GRAY8);
     // PBM: all pixels are 0 (black) or 255 (white)
-    assert!(decoded.pixels().iter().all(|&p| p == 0 || p == 255));
+    assert!(
+        decoded
+            .as_view()
+            .as_contiguous_bytes()
+            .unwrap()
+            .iter()
+            .all(|&p| p == 0 || p == 255)
+    );
 }
 
 #[cfg(feature = "pnm")]
@@ -85,12 +116,15 @@ fn fixture_p4_binary_pbm() {
 fn fixture_p5_binary_pgm() {
     let data = fixture("p5_binary.pgm");
     let decoded = decode(&data, Unstoppable).unwrap();
-    assert_eq!((decoded.width, decoded.height), (8, 8));
-    assert_eq!(decoded.layout, PixelLayout::Gray8);
+    assert_eq!((decoded.width(), decoded.height()), (8, 8));
+    assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::GRAY8);
     // P2 and P5 should produce identical output
     let p2 = fixture("p2_ascii.pgm");
     let p2_decoded = decode(&p2, Unstoppable).unwrap();
-    assert_eq!(decoded.pixels(), p2_decoded.pixels());
+    assert_eq!(
+        decoded.as_view().as_contiguous_bytes().unwrap(),
+        p2_decoded.as_view().as_contiguous_bytes().unwrap()
+    );
 }
 
 #[cfg(feature = "pnm")]
@@ -98,10 +132,10 @@ fn fixture_p5_binary_pgm() {
 fn fixture_p6_binary_ppm() {
     let data = fixture("p6_binary.ppm");
     let decoded = decode(&data, Unstoppable).unwrap();
-    assert_eq!((decoded.width, decoded.height), (8, 8));
-    assert_eq!(decoded.layout, PixelLayout::Rgb8);
+    assert_eq!((decoded.width(), decoded.height()), (8, 8));
+    assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGB8);
     // Verify known quadrant colors: top-left should be red (255,0,0)
-    let px = decoded.pixels();
+    let px = decoded.as_view().as_contiguous_bytes().unwrap();
     assert_eq!(&px[0..3], &[255, 0, 0]); // top-left = red
 }
 
@@ -114,9 +148,12 @@ fn fixture_p6_binary_ppm() {
 fn fixture_bmp_rgb24() {
     let data = fixture("rgb24.bmp");
     let decoded = decode_bmp(&data, Unstoppable).unwrap();
-    assert_eq!((decoded.width, decoded.height), (8, 8));
+    assert_eq!((decoded.width(), decoded.height()), (8, 8));
     // BMP should match P6 reference exactly
-    assert_eq!(decoded.pixels(), &reference_rgb8()[..]);
+    assert_eq!(
+        decoded.as_view().as_contiguous_bytes().unwrap(),
+        &reference_rgb8()[..]
+    );
 }
 
 #[cfg(feature = "bmp")]
@@ -124,7 +161,7 @@ fn fixture_bmp_rgb24() {
 fn fixture_bmp_rgba32() {
     let data = fixture("rgba32.bmp");
     let decoded = decode_bmp(&data, Unstoppable).unwrap();
-    assert_eq!((decoded.width, decoded.height), (8, 8));
+    assert_eq!((decoded.width(), decoded.height()), (8, 8));
 }
 
 // ══════════════════════════════════════════════════════════════════════
@@ -137,8 +174,8 @@ fn fixture_farbfeld() {
     let data = fixture("rgba16.ff");
     assert_eq!(&data[..8], b"farbfeld");
     let decoded = decode_farbfeld(&data, Unstoppable).unwrap();
-    assert_eq!((decoded.width, decoded.height), (8, 8));
-    assert_eq!(decoded.layout, PixelLayout::Rgba16);
+    assert_eq!((decoded.width(), decoded.height()), (8, 8));
+    assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGBA16);
 }
 
 #[cfg(feature = "qoi")]
@@ -147,9 +184,12 @@ fn fixture_qoi() {
     let data = fixture("rgb8.qoi");
     assert_eq!(&data[..4], b"qoif");
     let decoded = decode_qoi(&data, Unstoppable).unwrap();
-    assert_eq!((decoded.width, decoded.height), (8, 8));
-    assert_eq!(decoded.layout, PixelLayout::Rgb8);
-    assert_eq!(decoded.pixels(), &reference_rgb8()[..]);
+    assert_eq!((decoded.width(), decoded.height()), (8, 8));
+    assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGB8);
+    assert_eq!(
+        decoded.as_view().as_contiguous_bytes().unwrap(),
+        &reference_rgb8()[..]
+    );
 }
 
 // ══════════════════════════════════════════════════════════════════════
@@ -161,9 +201,12 @@ fn fixture_qoi() {
 fn fixture_tga_rgb24() {
     let data = fixture("rgb24.tga");
     let decoded = decode_tga(&data, Unstoppable).unwrap();
-    assert_eq!((decoded.width, decoded.height), (8, 8));
+    assert_eq!((decoded.width(), decoded.height()), (8, 8));
     // IM may produce color-mapped (type 1) TGA, verify decode succeeds
-    assert!(decoded.pixels().len() >= 8 * 8 * decoded.layout.bytes_per_pixel());
+    assert!(
+        decoded.as_view().as_contiguous_bytes().unwrap().len()
+            >= 8 * 8 * decoded.format().layout().bytes_per_pixel()
+    );
 }
 
 #[cfg(feature = "tga")]
@@ -171,7 +214,7 @@ fn fixture_tga_rgb24() {
 fn fixture_tga_rgba32() {
     let data = fixture("rgba32.tga");
     let decoded = decode_tga(&data, Unstoppable).unwrap();
-    assert_eq!((decoded.width, decoded.height), (8, 8));
+    assert_eq!((decoded.width(), decoded.height()), (8, 8));
 }
 
 #[cfg(feature = "tga")]
@@ -179,8 +222,8 @@ fn fixture_tga_rgba32() {
 fn fixture_tga_gray8() {
     let data = fixture("gray8.tga");
     let decoded = decode_tga(&data, Unstoppable).unwrap();
-    assert_eq!((decoded.width, decoded.height), (8, 8));
-    assert_eq!(decoded.layout, PixelLayout::Gray8);
+    assert_eq!((decoded.width(), decoded.height()), (8, 8));
+    assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::GRAY8);
 }
 
 // ══════════════════════════════════════════════════════════════════════
@@ -193,10 +236,10 @@ fn fixture_hdr() {
     let data = fixture("float.hdr");
     assert!(data.starts_with(b"#?R"));
     let decoded = decode_hdr(&data, Unstoppable).unwrap();
-    assert_eq!((decoded.width, decoded.height), (8, 8));
-    assert_eq!(decoded.layout, PixelLayout::RgbF32);
+    assert_eq!((decoded.width(), decoded.height()), (8, 8));
+    assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGBF32);
     // Verify top-left pixel is red-ish (R high, G/B low)
-    let px = decoded.pixels();
+    let px = decoded.as_view().as_contiguous_bytes().unwrap();
     let r = f32::from_le_bytes(px[0..4].try_into().unwrap());
     let g = f32::from_le_bytes(px[4..8].try_into().unwrap());
     assert!(r > g, "top-left should be red: r={r}, g={g}");

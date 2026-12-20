@@ -49,10 +49,22 @@ impl BmpIndexEncoding {
     }
 }
 
+/// On-disk representation of Gray8 BMPs.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum BmpGrayEncoding {
+    /// Write an explicit identity palette for interoperability.
+    #[default]
+    Palette,
+    /// Use the historical implicit ramp for readers that understand it.
+    Implicit,
+}
+
 /// File-order and physical-resolution options for BMP writers.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct BmpRasterOptions {
     top_down: bool,
+    pub(super) gray_encoding: BmpGrayEncoding,
     pels_per_meter: [u32; 2],
 }
 
@@ -67,6 +79,7 @@ impl BmpRasterOptions {
     pub const fn new() -> Self {
         Self {
             top_down: false,
+            gray_encoding: BmpGrayEncoding::Palette,
             pels_per_meter: [2835; 2],
         }
     }
@@ -74,6 +87,12 @@ impl BmpRasterOptions {
     /// Store rows in top-down order. Compressed Windows RLE requires bottom-up rows.
     pub const fn with_top_down(mut self, top_down: bool) -> Self {
         self.top_down = top_down;
+        self
+    }
+
+    /// Select the encoding of Gray8 views.
+    pub const fn with_gray_encoding(mut self, gray_encoding: BmpGrayEncoding) -> Self {
+        self.gray_encoding = gray_encoding;
         self
     }
 

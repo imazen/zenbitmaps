@@ -13,7 +13,7 @@
 
 use std::borrow::Cow;
 
-use zenbitmaps::{PixelLayout, PnmDecoderConfig, Unstoppable};
+use zenbitmaps::{PnmDecoderConfig, Unstoppable};
 use zencodec::decode::{Decode, DecodeJob, DecoderConfig};
 
 #[test]
@@ -44,10 +44,21 @@ fn ascii_pnm_16bit_preserves_precision_51() {
     // 16-bit value, NOT downscale it to a single u8 (the pre-fix lossy path).
     let data = b"P2 1 1 1000 500 ";
     let d = zenbitmaps::decode(data, Unstoppable).expect("must decode");
-    assert_eq!(d.layout, PixelLayout::Gray16, "maxval>255 → 16-bit layout");
-    assert_eq!(d.pixels().len(), 2, "one Gray16 sample = 2 bytes");
     assert_eq!(
-        u16::from_ne_bytes([d.pixels()[0], d.pixels()[1]]),
+        d.format().layout(),
+        zenpixels::SampleLayout::GRAY16,
+        "maxval>255 → 16-bit layout"
+    );
+    assert_eq!(
+        d.as_view().as_contiguous_bytes().unwrap().len(),
+        2,
+        "one Gray16 sample = 2 bytes"
+    );
+    assert_eq!(
+        u16::from_ne_bytes([
+            d.as_view().as_contiguous_bytes().unwrap()[0],
+            d.as_view().as_contiguous_bytes().unwrap()[1]
+        ]),
         32768,
         "half-white must normalize to the full U16 range"
     );

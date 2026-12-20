@@ -16,6 +16,7 @@ use crate::alloc_util::AllocPref;
 use crate::decode::DecodeOutput;
 use crate::error::BitmapError;
 use crate::limits::Limits;
+#[cfg(test)]
 use crate::pixel::PixelLayout;
 use alloc::vec::Vec;
 pub use decode::BmpPermissiveness;
@@ -33,9 +34,6 @@ pub struct BmpMetadata {
 
     /// Image height in pixels.
     pub height: u32,
-
-    /// Pixel layout of the decoded output.
-    pub layout: PixelLayout,
 
     /// Color and sample layout of the decoded output. Supply the complete file
     /// to include an embedded profile that follows the pixels.
@@ -214,7 +212,6 @@ pub(crate) fn probe(data: &[u8]) -> crate::Result<BmpMetadata> {
     Ok(BmpMetadata {
         width: header.width,
         height: header.height,
-        layout: header.layout,
         pixel_format: header.color.format(data, header.layout, header.has_alpha),
         dpi_x: pels_to_dpi(header.x_pels_per_meter),
         dpi_y: pels_to_dpi(header.y_pels_per_meter),
@@ -222,7 +219,8 @@ pub(crate) fn probe(data: &[u8]) -> crate::Result<BmpMetadata> {
     })
 }
 
-/// Encode to BMP.
+/// Encode a classic BMP for internal wire tests.
+#[cfg(test)]
 pub(crate) fn encode(
     pixels: &[u8],
     width: u32,

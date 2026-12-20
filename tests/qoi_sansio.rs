@@ -7,10 +7,13 @@
 
 #![cfg(all(feature = "qoi", feature = "zencodec", feature = "std"))]
 
+#[path = "support/pixels.rs"]
+mod pixel_fixtures;
+
 use std::borrow::Cow;
 
 use enough::Unstoppable;
-use zenbitmaps::{PixelLayout, QoiDecoderConfig, QoiEncoderConfig};
+use zenbitmaps::{QoiDecoderConfig, QoiEncoderConfig};
 use zencodec::decode::{
     Decode, DecodeJob, DecoderConfig, Event, IncrementalDecode, Input, StepError,
 };
@@ -51,11 +54,11 @@ fn image(kind: u32, w: u32, h: u32, channels: usize) -> Vec<u8> {
 
 fn encode_oneshot(pixels: &[u8], w: u32, h: u32, channels: usize) -> Vec<u8> {
     let layout = if channels == 4 {
-        PixelLayout::Rgba8
+        zenpixels::SampleLayout::RGBA8
     } else {
-        PixelLayout::Rgb8
+        zenpixels::SampleLayout::RGB8
     };
-    zenbitmaps::encode_qoi(pixels, w, h, layout, Unstoppable).unwrap()
+    crate::pixel_fixtures::encode_qoi(pixels, w, h, layout, Unstoppable).unwrap()
 }
 
 fn desc(channels: usize) -> &'static PixelFormat {
@@ -176,8 +179,13 @@ fn streaming_encoder_swizzles_bgra_and_in_place() {
 
 fn decode_oneshot(data: &[u8]) -> (u32, u32, usize, Vec<u8>) {
     let out = zenbitmaps::decode_qoi(data, Unstoppable).unwrap();
-    let ch = out.layout.bytes_per_pixel();
-    (out.width, out.height, ch, out.pixels().to_vec())
+    let ch = out.format().layout().bytes_per_pixel();
+    (
+        out.width(),
+        out.height(),
+        ch,
+        out.as_view().as_contiguous_bytes().unwrap().to_vec(),
+    )
 }
 
 #[test]
@@ -655,8 +663,8 @@ fn qoi_roundtrips_linear_transfer_through_every_encode_path() {
         let streamed = rows.finish().unwrap();
         assert_eq!(streamed.data(), output.data());
         let decoded = zenbitmaps::decode_qoi(output.data(), enough::Unstoppable).unwrap();
-        assert_eq!(decoded.pixel_format().transfer(), Some(Transfer::Linear));
-        assert_eq!(decoded.pixels(), expected);
+        assert_eq!(decoded.format().transfer(), Some(Transfer::Linear));
+        assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap(), expected);
     }
 }
 
@@ -743,8 +751,11 @@ fn strict_qoi_keeps_all_opcodes_and_both_transfer_flags() {
         manual.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 1]);
         for data in [&encoded, &manual] {
             let decoded = zenbitmaps::decode_qoi_strict(data, None, enough::Unstoppable).unwrap();
-            assert_eq!(decoded.pixel_format(), format);
-            assert_eq!(decoded.pixels(), expected.as_flattened());
+            assert_eq!(decoded.format(), &format);
+            assert_eq!(
+                decoded.as_view().as_contiguous_bytes().unwrap(),
+                expected.as_flattened()
+            );
         }
     }
 }

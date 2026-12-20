@@ -674,6 +674,11 @@ pub(crate) fn decode_p4_row_into(src_row: &[u8], w: usize, dst: &mut [u8]) {
     }
 }
 
+/// Normalize an eight-bit file code using the same rounding as the reader.
+pub(crate) fn normalize_u8(code: u8, maxval: u32) -> u8 {
+    (f32::from(code) * (255.0 / maxval as f32) + 0.5) as u8
+}
+
 /// Decode one binary integer PNM row (maxval != 255 or 16-bit) directly into `dst`.
 pub(crate) fn decode_integer_row_into(src_row: &[u8], maxval: u32, dst: &mut [u8]) {
     if maxval == 65535 {

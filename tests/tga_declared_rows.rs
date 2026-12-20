@@ -1,4 +1,7 @@
 #![cfg(all(feature = "tga", feature = "zencodec"))]
+#[path = "support/pixels.rs"]
+mod pixel_fixtures;
+
 use zenbitmaps::TgaEncoderConfig;
 use zencodec::encode::{EncodeDeclaration, EncodeJob, Encoder, EncoderConfig, RowEncoder};
 use zenpixels::{PixelFormat, PixelView, formats};
@@ -137,11 +140,18 @@ fn declared_tga_compacts_gray_rgba_like_one_shot() {
 #[test]
 fn tga_inventory_accounts_for_gray_alpha_pairs() {
     use enough::Unstoppable;
-    use zenbitmaps::{PixelLayout, TgaDecoderConfig, encode_tga};
+    use zenbitmaps::TgaDecoderConfig;
     use zencodec::ResourceLimits;
     use zencodec::decode::{DecodeJob, DecoderConfig};
 
-    let file = encode_tga(&[33, 19], 1, 1, PixelLayout::GrayAlpha8, Unstoppable).unwrap();
+    let file = crate::pixel_fixtures::encode_tga(
+        &[33, 19],
+        1,
+        1,
+        zenpixels::SampleLayout::GRAYA8,
+        Unstoppable,
+    )
+    .unwrap();
     let inventory = TgaDecoderConfig::new()
         .job()
         .with_limits(ResourceLimits::none().with_max_memory(1))

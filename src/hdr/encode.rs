@@ -18,18 +18,6 @@ pub(crate) enum HdrSamples {
 }
 
 impl HdrSamples {
-    pub(crate) fn from_raw_layout(layout: PixelLayout) -> crate::Result<Self> {
-        match layout {
-            PixelLayout::RgbF32 => Ok(Self::LinearF32),
-            PixelLayout::XyzF32 => Ok(Self::XyzF32),
-            PixelLayout::Rgb8 => Ok(Self::LinearU8),
-            _ => Err(at!(BitmapError::UnsupportedVariant(
-                UnsupportedKind::Feature,
-                alloc::format!("cannot encode {layout:?} as HDR (supported: RgbF32, XyzF32, Rgb8)")
-            ))),
-        }
-    }
-
     fn bytes_per_pixel(self) -> usize {
         if matches!(self, Self::LinearF32 | Self::XyzF32) {
             12
@@ -43,6 +31,7 @@ impl HdrSamples {
 ///
 /// Accepts `RgbF32` (12 bytes/pixel, 3×f32) or `Rgb8` (converted via /255.0).
 /// The header and resolution line [`encode_hdr`] writes; scanlines follow.
+#[cfg(feature = "zencodec")]
 pub(crate) fn write_header(
     out: &mut Vec<u8>,
     width: u32,
@@ -74,6 +63,7 @@ fn write_color_header(out: &mut Vec<u8>, samples: HdrSamples, primaries: Option<
     }
 }
 
+#[cfg(feature = "zencodec")]
 pub(crate) fn encode_hdr(
     pixels: &[u8],
     width: u32,
@@ -433,10 +423,23 @@ pub enum HdrCompression {
     RunLength,
 }
 
+/// What to do when a finite nonnegative sample falls between Radiance codes.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum HdrSamplePolicy {
+    /// Reject samples that would change after RGBE or XYZE round-trip.
+    #[default]
+    Exact,
+    /// Allow the quantization inherent in the shared-exponent representation.
+    /// Negative values, non-finite values and overflow are still errors.
+    Quantize,
+}
+
 /// Explicit Radiance file order and common header records.
 #[derive(Clone, Copy, Debug)]
 pub struct HdrWriteOptions<'a> {
     compression: HdrCompression,
+    samples: HdrSamplePolicy,
     column_major: bool,
     reverse_x: bool,
     reverse_y: bool,
@@ -458,6 +461,7 @@ impl<'a> HdrWriteOptions<'a> {
     pub const fn new() -> Self {
         Self {
             compression: HdrCompression::Auto,
+            samples: HdrSamplePolicy::Exact,
             column_major: false,
             reverse_x: false,
             reverse_y: false,
@@ -471,6 +475,11 @@ impl<'a> HdrWriteOptions<'a> {
     /// Select flat or RLE file storage.
     pub const fn with_compression(mut self, compression: HdrCompression) -> Self {
         self.compression = compression;
+        self
+    }
+    /// Select whether to allow shared-exponent quantization.
+    pub const fn with_sample_policy(mut self, samples: HdrSamplePolicy) -> Self {
+        self.samples = samples;
         self
     }
     /// Store columns as scanlines. Source coordinates remain top-left.
@@ -554,6 +563,77 @@ pub(crate) fn encode_view(
     encode_view_samples(pixels, samples, options, stop)
 }
 
+/// The exponent field is one byte. Values at or above 2^127 would overflow it.
+fn validate_rgbe_range(value: [f32; 3]) -> crate::Result<()> {
+    const EXCLUSIVE_MAX: f32 = f32::from_bits(254 << 23);
+    if value.iter().all(|v| (0.0..EXCLUSIVE_MAX).contains(v)) {
+        Ok(())
+    } else {
+        Err(at!(BitmapError::Unrepresentable(
+            "Radiance requires finite nonnegative samples below 2^127"
+        )))
+    }
+}
+
+fn rgbe_readback([r, g, b]: [f32; 3]) -> [f32; 3] {
+    let [r, g, b, e] = f32_to_rgbe(r, g, b);
+    let (r, g, b) = super::decode::rgbe_to_f32(r, g, b, e);
+    [r, g, b]
+}
+
+fn validate_sample_readback(original: [f32; 3], decoded: [f32; 3]) -> crate::Result<()> {
+    if !decoded.iter().all(|v| v.is_finite()) {
+        return Err(at!(BitmapError::Unrepresentable(
+            "Radiance readback overflows after color or exposure correction"
+        )));
+    }
+    if original.map(f32::to_bits) != decoded.map(f32::to_bits) {
+        return Err(at!(BitmapError::Unrepresentable(
+            "Radiance shared-exponent quantization changes this sample"
+        )));
+    }
+    Ok(())
+}
+
+fn unpack_rgb(pixel: &[u8], samples: HdrSamples) -> [f32; 3] {
+    match samples {
+        HdrSamples::LinearF32 | HdrSamples::XyzF32 => {
+            let words = pixel.as_chunks::<4>().0;
+            core::array::from_fn(|i| f32::from_ne_bytes(words[i]))
+        }
+        HdrSamples::LinearU8 => core::array::from_fn(|i| f32::from(pixel[i]) / 255.0),
+        #[cfg(feature = "zencodec")]
+        HdrSamples::SrgbU8 => {
+            core::array::from_fn(|i| linear_srgb::default::srgb_u8_to_linear(pixel[i]))
+        }
+    }
+}
+
+#[cfg(feature = "zencodec")]
+pub(crate) fn validate_packed_samples(
+    pixels: &[u8],
+    samples: HdrSamples,
+    policy: HdrSamplePolicy,
+    stop: &dyn Stop,
+) -> crate::Result<()> {
+    let size = samples.bytes_per_pixel();
+    if size == 3 && policy == HdrSamplePolicy::Quantize {
+        return Ok(());
+    }
+    for block in pixels.chunks(4096 * size) {
+        stop.check()
+            .map_err(|reason| at!(BitmapError::from(reason)))?;
+        for pixel in block.chunks_exact(size) {
+            let value = unpack_rgb(pixel, samples);
+            validate_rgbe_range(value)?;
+            if policy == HdrSamplePolicy::Exact {
+                validate_sample_readback(value, rgbe_readback(value))?;
+            }
+        }
+    }
+    Ok(())
+}
+
 fn encode_view_samples(
     pixels: zenpixels::PixelView<'_>,
     samples: HdrSamples,
@@ -596,6 +676,19 @@ fn encode_view_samples(
             .color_correction
             .map(|factor| f64::from(factor) * f64::from(options.exposure));
         Some(super::decode::xyz_correction(primaries, factors)?)
+    } else {
+        None
+    };
+    // Match the decoder's f64 component correction, including the convention
+    // that XYZE color correction is computed in the declared RGB basis.
+    let factors = options
+        .color_correction
+        .map(|factor| f64::from(factor) * f64::from(options.exposure));
+    let xyz_readback = if xyz_matrix.is_some() {
+        Some(super::decode::xyz_correction(
+            options.xyze_rgb_primaries.expect("checked above"),
+            factors.map(|factor| 1.0 / factor),
+        )?)
     } else {
         None
     };
@@ -658,6 +751,16 @@ fn encode_view_samples(
         ))
     })?;
     let orient = |index, size, reverse| if reverse { size - 1 - index } else { index };
+    let source = |major, minor| {
+        let (x, y) = if options.column_major {
+            (major, minor)
+        } else {
+            (minor, major)
+        };
+        let x = orient(x, width, options.reverse_x) as usize;
+        let y = orient(y, height, options.reverse_y);
+        &pixels.row(y)[x * bpp..(x + 1) * bpp]
+    };
     for major in 0..line_count {
         stop.check()
             .map_err(|reason| at!(BitmapError::from(reason)))?;
@@ -666,14 +769,7 @@ fn encode_view_samples(
         } else {
             line.clear();
             for minor in 0..line_len {
-                let (x, y) = if options.column_major {
-                    (major, minor)
-                } else {
-                    (minor, major)
-                };
-                let x = orient(x, width, options.reverse_x) as usize;
-                let y = orient(y, height, options.reverse_y);
-                let pixel = &pixels.row(y)[x * bpp..(x + 1) * bpp];
+                let pixel = source(major, minor);
                 if let Some(matrix) = xyz_matrix.as_ref() {
                     let words = pixel.as_chunks::<4>().0;
                     let input = core::array::from_fn(|i| f64::from(f32::from_ne_bytes(words[i])));
@@ -701,6 +797,36 @@ fn encode_view_samples(
             }
             &line
         };
+        for (minor, pixel) in row_data.chunks_exact(bpp).enumerate() {
+            if minor % 4096 == 0 {
+                stop.check()
+                    .map_err(|reason| at!(BitmapError::from(reason)))?;
+            }
+            let stored = unpack_rgb(pixel, samples);
+            validate_rgbe_range(stored)?;
+            if options.samples == HdrSamplePolicy::Exact || adjusted {
+                let decoded = rgbe_readback(stored);
+                let decoded = if let Some(matrix) = &xyz_readback {
+                    super::decode::apply_xyz(matrix, decoded.map(f64::from))
+                } else if adjusted {
+                    core::array::from_fn(|i| (f64::from(decoded[i]) / factors[i]) as f32)
+                } else {
+                    decoded
+                };
+                if options.samples == HdrSamplePolicy::Exact {
+                    let original = if adjusted {
+                        unpack_rgb(source(major, minor as u32), samples)
+                    } else {
+                        stored
+                    };
+                    validate_sample_readback(original, decoded)?;
+                } else if !decoded.iter().all(|v| v.is_finite()) {
+                    return Err(at!(BitmapError::Unrepresentable(
+                        "Radiance readback overflows after color or exposure correction"
+                    )));
+                }
+            }
+        }
         let wire_capacity = (line_len as usize)
             .checked_mul(8)
             .and_then(|n| n.checked_add(4))

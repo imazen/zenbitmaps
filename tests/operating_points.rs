@@ -322,7 +322,7 @@ where
     } else {
         RGB.to_vec()
     };
-    assert_eq!(decoded.pixels(), expected);
+    assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap(), expected);
 }
 
 #[cfg(feature = "pnm")]
@@ -378,7 +378,7 @@ fn hdr_operating_points() {
         let encoded = verify(config.clone(), pixels, None);
         assert!(encoded.starts_with(b"#?RADIANCE\n"));
         let decoded = zenbitmaps::decode(&encoded, Unstoppable).unwrap();
-        assert_eq!(decoded.pixels(), bytes);
+        assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap(), bytes);
     }
 }
 

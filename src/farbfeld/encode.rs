@@ -9,6 +9,40 @@ use whereat::at;
 use crate::error::{BitmapError, UnsupportedKind};
 use crate::pixel::PixelLayout;
 
+/// Write a native sRGB view, widening byte samples exactly.
+pub(crate) fn encode_view(
+    pixels: zenpixels::PixelView<'_>,
+    stop: &dyn Stop,
+) -> crate::Result<Vec<u8>> {
+    let format = pixels.format();
+    let layout = [
+        PixelLayout::Rgba16,
+        PixelLayout::Rgba8,
+        PixelLayout::Rgb8,
+        PixelLayout::Bgra8,
+        PixelLayout::Bgrx8,
+        PixelLayout::Bgr8,
+        PixelLayout::Gray8,
+    ]
+    .into_iter()
+    .find(|layout| &layout.default_format() == format)
+    .ok_or_else(|| {
+        at!(BitmapError::UnsupportedVariant(
+            UnsupportedKind::Feature,
+            "farbfeld requires native sRGB samples with straight alpha when present".into(),
+        ))
+    })?;
+    let (width, height) = (pixels.width(), pixels.height());
+    if let Some(bytes) = pixels.as_contiguous_bytes() {
+        return encode_farbfeld(bytes, width, height, layout, stop);
+    }
+    let mut out = start_file(width, height, stop)?;
+    for y in 0..height {
+        write_farbfeld_rows(pixels.row(y), width as usize, 1, layout, &mut out, stop)?;
+    }
+    Ok(out)
+}
+
 /// Encode pixels to farbfeld format.
 ///
 /// Accepts `Rgba16` (direct), `Rgba8` (expand via `val * 257`),
@@ -41,25 +75,24 @@ pub(crate) fn encode_farbfeld(
         }));
     }
 
-    // Output: 16 header + w*h*8 pixel bytes
-    let pixel_bytes = w
-        .checked_mul(h)
-        .and_then(|wh| wh.checked_mul(8))
-        .ok_or_else(|| at!(BitmapError::DimensionsTooLarge { width, height }))?;
-    let total = pixel_bytes
-        .checked_add(16)
-        .ok_or_else(|| at!(BitmapError::DimensionsTooLarge { width, height }))?;
+    let mut out = start_file(width, height, stop)?;
+    write_farbfeld_rows(pixels, w, h, layout, &mut out, stop)?;
+    Ok(out)
+}
 
-    let mut out = Vec::with_capacity(total);
-
-    // Header
+fn start_file(width: u32, height: u32, stop: &dyn Stop) -> crate::Result<Vec<u8>> {
+    let total = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|pixels| pixels.checked_mul(8))
+        .and_then(|bytes| bytes.checked_add(16))
+        .ok_or_else(|| at!(BitmapError::DimensionsTooLarge { width, height }))?;
+    stop.check().map_err(|r| at!(BitmapError::from(r)))?;
+    let mut out = Vec::new();
+    out.try_reserve_exact(total)
+        .map_err(|_| at!(BitmapError::OutOfMemory("farbfeld output".into())))?;
     out.extend_from_slice(b"farbfeld");
     out.extend_from_slice(&width.to_be_bytes());
     out.extend_from_slice(&height.to_be_bytes());
-
-    stop.check().map_err(|r| at!(BitmapError::from(r)))?;
-
-    write_farbfeld_rows(pixels, w, h, layout, &mut out, stop)?;
     Ok(out)
 }
 

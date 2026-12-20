@@ -1,3 +1,6 @@
+#[path = "support/pixels.rs"]
+mod pixel_fixtures;
+
 use enough::Unstoppable;
 use zenbitmaps::*;
 
@@ -22,12 +25,22 @@ fn ppm_roundtrip_rgb8() {
         }
     }
 
-    let encoded = encode_ppm(&pixels, w as u32, h as u32, PixelLayout::Rgb8, Unstoppable).unwrap();
+    let encoded = crate::pixel_fixtures::encode_ppm(
+        &pixels,
+        w as u32,
+        h as u32,
+        zenpixels::SampleLayout::RGB8,
+        Unstoppable,
+    )
+    .unwrap();
     let decoded = decode(&encoded, Unstoppable).unwrap();
-    assert_eq!(decoded.width, w as u32);
-    assert_eq!(decoded.height, h as u32);
-    assert_eq!(decoded.layout, PixelLayout::Rgb8);
-    assert_eq!(decoded.pixels(), &pixels[..]);
+    assert_eq!(decoded.width(), w as u32);
+    assert_eq!(decoded.height(), h as u32);
+    assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGB8);
+    assert_eq!(
+        decoded.as_view().as_contiguous_bytes().unwrap(),
+        &pixels[..]
+    );
     assert!(decoded.is_borrowed(), "PPM decode should be zero-copy");
 }
 
@@ -38,11 +51,14 @@ fn ppm_roundtrip_rgb8() {
 fn p1_ascii_pbm_2x2() {
     let data = b"P1\n2 2\n1 0\n0 1\n";
     let decoded = decode(data, Unstoppable).unwrap();
-    assert_eq!(decoded.width, 2);
-    assert_eq!(decoded.height, 2);
-    assert_eq!(decoded.layout, PixelLayout::Gray8);
+    assert_eq!(decoded.width(), 2);
+    assert_eq!(decoded.height(), 2);
+    assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::GRAY8);
     // 1=black(0), 0=white(255)
-    assert_eq!(decoded.pixels(), &[0, 255, 255, 0]);
+    assert_eq!(
+        decoded.as_view().as_contiguous_bytes().unwrap(),
+        &[0, 255, 255, 0]
+    );
 }
 
 #[cfg(feature = "pnm")]
@@ -50,7 +66,10 @@ fn p1_ascii_pbm_2x2() {
 fn p1_ascii_pbm_with_comments() {
     let data = b"P1\n# comment\n3 1\n1 0 1\n";
     let decoded = decode(data, Unstoppable).unwrap();
-    assert_eq!(decoded.pixels(), &[0, 255, 0]);
+    assert_eq!(
+        decoded.as_view().as_contiguous_bytes().unwrap(),
+        &[0, 255, 0]
+    );
 }
 
 #[cfg(feature = "pnm")]
@@ -58,7 +77,7 @@ fn p1_ascii_pbm_with_comments() {
 fn p1_ascii_pbm_1x1() {
     let data = b"P1\n1 1\n0\n";
     let decoded = decode(data, Unstoppable).unwrap();
-    assert_eq!(decoded.pixels(), &[255]);
+    assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap(), &[255]);
 }
 
 // ── P2 (ASCII PGM) ──────────────────────────────────────────────────
@@ -68,10 +87,13 @@ fn p1_ascii_pbm_1x1() {
 fn p2_ascii_pgm_3x2() {
     let data = b"P2\n3 2\n255\n0 128 255\n64 192 32\n";
     let decoded = decode(data, Unstoppable).unwrap();
-    assert_eq!(decoded.width, 3);
-    assert_eq!(decoded.height, 2);
-    assert_eq!(decoded.layout, PixelLayout::Gray8);
-    assert_eq!(decoded.pixels(), &[0, 128, 255, 64, 192, 32]);
+    assert_eq!(decoded.width(), 3);
+    assert_eq!(decoded.height(), 2);
+    assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::GRAY8);
+    assert_eq!(
+        decoded.as_view().as_contiguous_bytes().unwrap(),
+        &[0, 128, 255, 64, 192, 32]
+    );
 }
 
 #[cfg(feature = "pnm")]
@@ -80,9 +102,12 @@ fn p2_ascii_pgm_maxval_scaling() {
     // maxval=15, values scale: 0→0, 8→136, 15→255
     let data = b"P2\n3 1\n15\n0 8 15\n";
     let decoded = decode(data, Unstoppable).unwrap();
-    assert_eq!(decoded.pixels()[0], 0);
-    assert!(decoded.pixels()[1] > 120 && decoded.pixels()[1] < 150); // ~136
-    assert_eq!(decoded.pixels()[2], 255);
+    assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap()[0], 0);
+    assert!(
+        decoded.as_view().as_contiguous_bytes().unwrap()[1] > 120
+            && decoded.as_view().as_contiguous_bytes().unwrap()[1] < 150
+    ); // ~136
+    assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap()[2], 255);
 }
 
 #[cfg(feature = "pnm")]
@@ -90,7 +115,10 @@ fn p2_ascii_pgm_maxval_scaling() {
 fn p2_ascii_pgm_with_comments() {
     let data = b"P2\n# A comment\n2 1\n# maxval\n255\n100 200\n";
     let decoded = decode(data, Unstoppable).unwrap();
-    assert_eq!(decoded.pixels(), &[100, 200]);
+    assert_eq!(
+        decoded.as_view().as_contiguous_bytes().unwrap(),
+        &[100, 200]
+    );
 }
 
 // ── P3 (ASCII PPM) ──────────────────────────────────────────────────
@@ -100,10 +128,13 @@ fn p2_ascii_pgm_with_comments() {
 fn p3_ascii_ppm_2x1() {
     let data = b"P3\n2 1\n255\n255 0 0 0 255 0\n";
     let decoded = decode(data, Unstoppable).unwrap();
-    assert_eq!(decoded.width, 2);
-    assert_eq!(decoded.height, 1);
-    assert_eq!(decoded.layout, PixelLayout::Rgb8);
-    assert_eq!(decoded.pixels(), &[255, 0, 0, 0, 255, 0]);
+    assert_eq!(decoded.width(), 2);
+    assert_eq!(decoded.height(), 1);
+    assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGB8);
+    assert_eq!(
+        decoded.as_view().as_contiguous_bytes().unwrap(),
+        &[255, 0, 0, 0, 255, 0]
+    );
 }
 
 #[cfg(feature = "pnm")]
@@ -112,7 +143,10 @@ fn p3_ascii_ppm_multiline() {
     // Values can span multiple lines
     let data = b"P3\n1 2\n255\n10\n20\n30\n40\n50\n60\n";
     let decoded = decode(data, Unstoppable).unwrap();
-    assert_eq!(decoded.pixels(), &[10, 20, 30, 40, 50, 60]);
+    assert_eq!(
+        decoded.as_view().as_contiguous_bytes().unwrap(),
+        &[10, 20, 30, 40, 50, 60]
+    );
 }
 
 #[cfg(feature = "pnm")]
@@ -121,9 +155,12 @@ fn p3_ascii_ppm_maxval_scaling() {
     let data = b"P3\n1 1\n100\n50 100 0\n";
     let decoded = decode(data, Unstoppable).unwrap();
     // 50/100*255 ≈ 128, 100/100*255 = 255, 0/100*255 = 0
-    assert!(decoded.pixels()[0] > 125 && decoded.pixels()[0] < 131);
-    assert_eq!(decoded.pixels()[1], 255);
-    assert_eq!(decoded.pixels()[2], 0);
+    assert!(
+        decoded.as_view().as_contiguous_bytes().unwrap()[0] > 125
+            && decoded.as_view().as_contiguous_bytes().unwrap()[0] < 131
+    );
+    assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap()[1], 255);
+    assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap()[2], 0);
 }
 
 // The decoded byte count must match the declared layout. Retain deep PPM
@@ -133,31 +170,26 @@ fn p3_ascii_ppm_maxval_scaling() {
 fn p3_ascii_ppm_16bit_retains_rgb16() {
     let data = b"P3\n1 1\n1000\n500 500 500\n";
     let decoded = decode(data, Unstoppable).unwrap();
-    assert_eq!(decoded.layout, PixelLayout::Rgb16);
-    assert_eq!(decoded.pixels().len(), 6);
+    assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGB16);
+    assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap().len(), 6);
     let expected: Vec<u8> = [32768_u16; 3]
         .into_iter()
         .flat_map(u16::to_ne_bytes)
         .collect();
-    assert_eq!(decoded.pixels(), expected);
+    assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap(), expected);
 
     // The exact fuzz invariant: PAM re-encode → re-decode is pixel-lossless.
-    let pam = encode_pam(
-        decoded.pixels(),
-        decoded.width,
-        decoded.height,
-        decoded.layout,
-        Unstoppable,
-    )
-    .unwrap();
+    let pam =
+        zenbitmaps::encode_pnm_variant(decoded.as_view(), zenbitmaps::PnmVariant::Pam, Unstoppable)
+            .unwrap();
     let decoded2 = decode(&pam, Unstoppable).unwrap();
     assert_eq!(
-        decoded.pixels(),
-        decoded2.pixels(),
+        decoded.as_view().as_contiguous_bytes().unwrap(),
+        decoded2.as_view().as_contiguous_bytes().unwrap(),
         "PAM roundtrip must be lossless"
     );
-    assert_eq!(decoded.width, decoded2.width);
-    assert_eq!(decoded.height, decoded2.height);
+    assert_eq!(decoded.width(), decoded2.width());
+    assert_eq!(decoded.height(), decoded2.height());
 }
 
 // ASCII and binary deep PPM must return the same full-range U16 samples.
@@ -174,18 +206,18 @@ fn p3_ascii_and_p6_binary_16bit_agree() {
     }
     let b = decode(&bin, Unstoppable).unwrap();
 
-    assert_eq!(a.layout, PixelLayout::Rgb16);
-    assert_eq!(b.layout, PixelLayout::Rgb16);
+    assert_eq!(a.format().layout(), zenpixels::SampleLayout::RGB16);
+    assert_eq!(b.format().layout(), zenpixels::SampleLayout::RGB16);
     assert_eq!(
-        a.pixels(),
-        b.pixels(),
+        a.as_view().as_contiguous_bytes().unwrap(),
+        b.as_view().as_contiguous_bytes().unwrap(),
         "ASCII and binary 16-bit PPM must decode to identical Rgb8 bytes"
     );
 }
 
 // ── Gray16 byte-order reconciliation (issue #12) ────────────────────
 //
-// `PixelLayout::Gray16` is documented native-endian. Before #12 the binary
+// `zenpixels::SampleLayout::GRAY16` is documented native-endian. Before #12 the binary
 // P5/P7 decode path returned on-disk *big-endian* bytes verbatim while the
 // ASCII P2 path emitted *native-endian* `u16`, so the same logical 16-bit
 // image decoded to two different byte buffers on little-endian hosts — a
@@ -220,11 +252,18 @@ fn gray16_p2_ascii() -> String {
 fn p5_binary_gray16_decodes_native_endian() {
     let bin = gray16_p5_binary();
     let d = decode(&bin, Unstoppable).unwrap();
-    assert_eq!(d.layout, PixelLayout::Gray16);
-    assert_eq!(d.pixels().len(), 8, "4 Gray16 samples = 8 bytes");
+    assert_eq!(d.format().layout(), zenpixels::SampleLayout::GRAY16);
+    assert_eq!(
+        d.as_view().as_contiguous_bytes().unwrap().len(),
+        8,
+        "4 Gray16 samples = 8 bytes"
+    );
     // Reinterpreting pixels() as native-endian u16 must yield the logical values.
     for (i, &expected) in GRAY16_VALUES.iter().enumerate() {
-        let got = u16::from_ne_bytes([d.pixels()[i * 2], d.pixels()[i * 2 + 1]]);
+        let got = u16::from_ne_bytes([
+            d.as_view().as_contiguous_bytes().unwrap()[i * 2],
+            d.as_view().as_contiguous_bytes().unwrap()[i * 2 + 1],
+        ]);
         assert_eq!(
             got, expected,
             "sample {i} must survive as native-endian u16"
@@ -239,11 +278,11 @@ fn p5_binary_and_p2_ascii_gray16_agree() {
     let ascii = gray16_p2_ascii();
     let b = decode(&bin, Unstoppable).unwrap();
     let a = decode(ascii.as_bytes(), Unstoppable).unwrap();
-    assert_eq!(b.layout, PixelLayout::Gray16);
-    assert_eq!(a.layout, PixelLayout::Gray16);
+    assert_eq!(b.format().layout(), zenpixels::SampleLayout::GRAY16);
+    assert_eq!(a.format().layout(), zenpixels::SampleLayout::GRAY16);
     assert_eq!(
-        a.pixels(),
-        b.pixels(),
+        a.as_view().as_contiguous_bytes().unwrap(),
+        b.as_view().as_contiguous_bytes().unwrap(),
         "binary P5 and ASCII P2 16-bit grayscale must decode to identical Gray16 bytes (#12)"
     );
 }
@@ -261,10 +300,10 @@ fn p7_pam_binary_gray16_agrees_with_ascii() {
     let ascii = gray16_p2_ascii();
     let p = decode(&pam_in, Unstoppable).unwrap();
     let a = decode(ascii.as_bytes(), Unstoppable).unwrap();
-    assert_eq!(p.layout, PixelLayout::Gray16);
+    assert_eq!(p.format().layout(), zenpixels::SampleLayout::GRAY16);
     assert_eq!(
-        p.pixels(),
-        a.pixels(),
+        p.as_view().as_contiguous_bytes().unwrap(),
+        a.as_view().as_contiguous_bytes().unwrap(),
         "binary PAM and ASCII P2 16-bit grayscale must agree (#12)"
     );
 }
@@ -278,16 +317,16 @@ fn pam_roundtrip_gray16_lossless() {
     // would byte-swap on every round.
     let bin = gray16_p5_binary();
     let d = decode(&bin, Unstoppable).unwrap();
-    let pam = encode_pam(d.pixels(), d.width, d.height, d.layout, Unstoppable).unwrap();
+    let pam = encode_pnm_variant(d.as_view(), zenbitmaps::PnmVariant::Pam, Unstoppable).unwrap();
     let d2 = decode(&pam, Unstoppable).unwrap();
-    assert_eq!(d2.layout, PixelLayout::Gray16);
+    assert_eq!(d2.format().layout(), zenpixels::SampleLayout::GRAY16);
     assert_eq!(
-        d.pixels(),
-        d2.pixels(),
+        d.as_view().as_contiguous_bytes().unwrap(),
+        d2.as_view().as_contiguous_bytes().unwrap(),
         "Gray16 PAM roundtrip must be lossless"
     );
-    assert_eq!(d.width, d2.width);
-    assert_eq!(d.height, d2.height);
+    assert_eq!(d.width(), d2.width());
+    assert_eq!(d.height(), d2.height());
 }
 
 #[cfg(feature = "pnm")]
@@ -299,7 +338,14 @@ fn encode_pam_gray16_writes_big_endian_on_disk() {
     for v in GRAY16_VALUES {
         native.extend_from_slice(&v.to_ne_bytes());
     }
-    let pam = encode_pam(&native, 2, 2, PixelLayout::Gray16, Unstoppable).unwrap();
+    let pam = crate::pixel_fixtures::encode_pam(
+        &native,
+        2,
+        2,
+        zenpixels::SampleLayout::GRAY16,
+        Unstoppable,
+    )
+    .unwrap();
 
     // Body is the last 8 bytes (4 samples × 2 bytes); the header precedes it.
     let body = &pam[pam.len() - 8..];
@@ -313,7 +359,10 @@ fn encode_pam_gray16_writes_big_endian_on_disk() {
 
     // And it re-decodes losslessly back to the native-endian buffer.
     let decoded = decode(&pam, Unstoppable).unwrap();
-    assert_eq!(decoded.pixels(), &native[..]);
+    assert_eq!(
+        decoded.as_view().as_contiguous_bytes().unwrap(),
+        &native[..]
+    );
 }
 
 #[cfg(feature = "pnm")]
@@ -332,16 +381,19 @@ fn gray16_nonmax_maxval_binary_ascii_agree() {
 
     let b = decode(&bin, Unstoppable).unwrap();
     let a = decode(ascii.as_bytes(), Unstoppable).unwrap();
-    assert_eq!(b.layout, PixelLayout::Gray16);
-    assert_eq!(a.layout, PixelLayout::Gray16);
+    assert_eq!(b.format().layout(), zenpixels::SampleLayout::GRAY16);
+    assert_eq!(a.format().layout(), zenpixels::SampleLayout::GRAY16);
     assert_eq!(
-        a.pixels(),
-        b.pixels(),
+        a.as_view().as_contiguous_bytes().unwrap(),
+        b.as_view().as_contiguous_bytes().unwrap(),
         "binary and ASCII Gray16 must agree at a non-max maxval"
     );
     for (i, &raw) in vals.iter().enumerate() {
         let expected = ((u32::from(raw) * 65535 + 2047) / 4095) as u16;
-        let got = u16::from_ne_bytes([b.pixels()[i * 2], b.pixels()[i * 2 + 1]]);
+        let got = u16::from_ne_bytes([
+            b.as_view().as_contiguous_bytes().unwrap()[i * 2],
+            b.as_view().as_contiguous_bytes().unwrap()[i * 2 + 1],
+        ]);
         assert_eq!(
             got, expected,
             "Gray16 sample {i} must normalize to full range"
@@ -366,10 +418,16 @@ fn gray16_tall_crosses_stop_interval_and_roundtrips() {
     }
 
     let d = decode(&bin, Unstoppable).unwrap();
-    assert_eq!(d.layout, PixelLayout::Gray16);
-    assert_eq!(d.pixels().len(), (w * h) as usize * 2);
+    assert_eq!(d.format().layout(), zenpixels::SampleLayout::GRAY16);
+    assert_eq!(
+        d.as_view().as_contiguous_bytes().unwrap().len(),
+        (w * h) as usize * 2
+    );
     for (i, &expected) in vals.iter().enumerate() {
-        let got = u16::from_ne_bytes([d.pixels()[i * 2], d.pixels()[i * 2 + 1]]);
+        let got = u16::from_ne_bytes([
+            d.as_view().as_contiguous_bytes().unwrap()[i * 2],
+            d.as_view().as_contiguous_bytes().unwrap()[i * 2 + 1],
+        ]);
         assert_eq!(
             got, expected,
             "tall Gray16 sample {i} must survive native-endian"
@@ -377,14 +435,14 @@ fn gray16_tall_crosses_stop_interval_and_roundtrips() {
     }
 
     // decode → encode_pam → decode is lossless across the multi-interval image.
-    let pam = encode_pam(d.pixels(), d.width, d.height, d.layout, Unstoppable).unwrap();
+    let pam = encode_pnm_variant(d.as_view(), zenbitmaps::PnmVariant::Pam, Unstoppable).unwrap();
     let d2 = decode(&pam, Unstoppable).unwrap();
     assert_eq!(
-        d.pixels(),
-        d2.pixels(),
+        d.as_view().as_contiguous_bytes().unwrap(),
+        d2.as_view().as_contiguous_bytes().unwrap(),
         "tall Gray16 PAM roundtrip must be lossless"
     );
-    assert_eq!((d2.width, d2.height), (w, h));
+    assert_eq!((d2.width(), d2.height()), (w, h));
 }
 
 // A `Stop` that returns Ok for the first `n` calls, then Cancelled. Used to trip
@@ -456,7 +514,8 @@ fn encode_pam_gray16_cancellation_in_loop() {
         native.extend_from_slice(&i.to_ne_bytes());
     }
     let stop = StopAfter::new(2);
-    let result = encode_pam(&native, 2, 40, PixelLayout::Gray16, &stop);
+    let result =
+        crate::pixel_fixtures::encode_pam(&native, 2, 40, zenpixels::SampleLayout::GRAY16, &stop);
     assert!(
         matches!(
             result.as_ref().map_err(|e| e.error()),
@@ -473,12 +532,12 @@ fn gray16_ascii_source_pam_roundtrip_lossless() {
     // must also survive decode → encode_pam → decode unchanged.
     let ascii = gray16_p2_ascii();
     let d = decode(ascii.as_bytes(), Unstoppable).unwrap();
-    assert_eq!(d.layout, PixelLayout::Gray16);
-    let pam = encode_pam(d.pixels(), d.width, d.height, d.layout, Unstoppable).unwrap();
+    assert_eq!(d.format().layout(), zenpixels::SampleLayout::GRAY16);
+    let pam = encode_pnm_variant(d.as_view(), zenbitmaps::PnmVariant::Pam, Unstoppable).unwrap();
     let d2 = decode(&pam, Unstoppable).unwrap();
     assert_eq!(
-        d.pixels(),
-        d2.pixels(),
+        d.as_view().as_contiguous_bytes().unwrap(),
+        d2.as_view().as_contiguous_bytes().unwrap(),
         "ASCII-sourced Gray16 PAM roundtrip must be lossless"
     );
 }
@@ -495,8 +554,14 @@ fn gray16_edge_dimensions() {
         v
     };
     let d = decode(&one_bin, Unstoppable).unwrap();
-    assert_eq!(d.pixels().len(), 2);
-    assert_eq!(u16::from_ne_bytes([d.pixels()[0], d.pixels()[1]]), 0xBEEF);
+    assert_eq!(d.as_view().as_contiguous_bytes().unwrap().len(), 2);
+    assert_eq!(
+        u16::from_ne_bytes([
+            d.as_view().as_contiguous_bytes().unwrap()[0],
+            d.as_view().as_contiguous_bytes().unwrap()[1]
+        ]),
+        0xBEEF
+    );
 
     // 3×1 odd width, binary vs ASCII
     let three = [0x0102u16, 0x0304, 0x0506];
@@ -508,11 +573,11 @@ fn gray16_edge_dimensions() {
     let tb = decode(&three_bin, Unstoppable).unwrap();
     let ta = decode(three_ascii.as_bytes(), Unstoppable).unwrap();
     assert_eq!(
-        tb.pixels(),
-        ta.pixels(),
+        tb.as_view().as_contiguous_bytes().unwrap(),
+        ta.as_view().as_contiguous_bytes().unwrap(),
         "3×1 Gray16 binary/ASCII must agree"
     );
-    assert_eq!(tb.pixels().len(), 6);
+    assert_eq!(tb.as_view().as_contiguous_bytes().unwrap().len(), 6);
 }
 
 #[cfg(feature = "pnm")]
@@ -534,26 +599,42 @@ fn gray16_binary_truncated_errors() {
 
 // ── PNM encode layout coverage ──────────────────────────────────────
 //
-// encode_pgm (color → luma) and encode_ppm (swizzle / drop-alpha / replicate)
+// crate::pixel_fixtures::encode_pgm(color → luma) and crate::pixel_fixtures::encode_ppm(swizzle / drop-alpha / replicate)
 // accept several input layouts that previously had no test coverage. Luma uses
 // the integer Rec.601 weights `(r·299 + g·587 + b·114 + 500) / 1000`:
 // pure red → 76, green → 150, blue → 29, white → 255.
 
 #[cfg(feature = "pnm")]
-fn assert_pgm_luma(pixels: &[u8], w: u32, h: u32, layout: PixelLayout, expected: &[u8]) {
-    let pgm = encode_pgm(pixels, w, h, layout, Unstoppable).unwrap();
+fn assert_pgm_luma(
+    pixels: &[u8],
+    w: u32,
+    h: u32,
+    layout: zenpixels::SampleLayout,
+    expected: &[u8],
+) {
+    let pgm = crate::pixel_fixtures::encode_pgm(pixels, w, h, layout, Unstoppable).unwrap();
     let d = decode(&pgm, Unstoppable).unwrap();
-    assert_eq!(d.layout, PixelLayout::Gray8);
-    assert_eq!(d.pixels(), expected, "PGM luma mismatch for {layout:?}");
+    assert_eq!(d.format().layout(), zenpixels::SampleLayout::GRAY8);
+    assert_eq!(
+        d.as_view().as_contiguous_bytes().unwrap(),
+        expected,
+        "PGM luma mismatch for {layout:?}"
+    );
 }
 
 #[cfg(feature = "pnm")]
-fn assert_ppm_rgb(pixels: &[u8], w: u32, h: u32, layout: PixelLayout, expected_rgb: &[u8]) {
-    let ppm = encode_ppm(pixels, w, h, layout, Unstoppable).unwrap();
+fn assert_ppm_rgb(
+    pixels: &[u8],
+    w: u32,
+    h: u32,
+    layout: zenpixels::SampleLayout,
+    expected_rgb: &[u8],
+) {
+    let ppm = crate::pixel_fixtures::encode_ppm(pixels, w, h, layout, Unstoppable).unwrap();
     let d = decode(&ppm, Unstoppable).unwrap();
-    assert_eq!(d.layout, PixelLayout::Rgb8);
+    assert_eq!(d.format().layout(), zenpixels::SampleLayout::RGB8);
     assert_eq!(
-        d.pixels(),
+        d.as_view().as_contiguous_bytes().unwrap(),
         expected_rgb,
         "PPM output mismatch for {layout:?}"
     );
@@ -568,7 +649,7 @@ fn encode_pgm_luma_from_color_layouts() {
         &[255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255],
         4,
         1,
-        PixelLayout::Rgb8,
+        zenpixels::SampleLayout::RGB8,
         &expected,
     );
     // Bgr8: same pixels in B,G,R order → identical luma.
@@ -576,7 +657,7 @@ fn encode_pgm_luma_from_color_layouts() {
         &[0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255],
         4,
         1,
-        PixelLayout::Bgr8,
+        zenpixels::SampleLayout::BGR8,
         &expected,
     );
     // Rgba8: alpha is ignored by luma.
@@ -586,7 +667,7 @@ fn encode_pgm_luma_from_color_layouts() {
         ],
         4,
         1,
-        PixelLayout::Rgba8,
+        zenpixels::SampleLayout::RGBA8,
         &expected,
     );
     // Bgra8 and Bgrx8 share the encoder arm.
@@ -596,14 +677,14 @@ fn encode_pgm_luma_from_color_layouts() {
         ],
         4,
         1,
-        PixelLayout::Bgra8,
+        zenpixels::SampleLayout::BGRA8,
         &expected,
     );
     assert_pgm_luma(
         &[0, 0, 255, 0, 0, 255, 0, 0, 255, 0, 0, 0, 255, 255, 255, 0],
         4,
         1,
-        PixelLayout::Bgrx8,
+        zenpixels::SampleLayout::BGRX8,
         &expected,
     );
 }
@@ -612,15 +693,27 @@ fn encode_pgm_luma_from_color_layouts() {
 #[test]
 fn encode_ppm_from_non_rgb_layouts() {
     // Bgr8 → swizzle to RGB.
-    assert_ppm_rgb(&[10, 20, 30], 1, 1, PixelLayout::Bgr8, &[30, 20, 10]);
+    assert_ppm_rgb(
+        &[10, 20, 30],
+        1,
+        1,
+        zenpixels::SampleLayout::BGR8,
+        &[30, 20, 10],
+    );
     // Rgba8 → drop alpha.
-    assert_ppm_rgb(&[255, 0, 0, 128], 1, 1, PixelLayout::Rgba8, &[255, 0, 0]);
+    assert_ppm_rgb(
+        &[255, 0, 0, 128],
+        1,
+        1,
+        zenpixels::SampleLayout::RGBA8,
+        &[255, 0, 0],
+    );
     // Bgra8 → swizzle + drop alpha.
     assert_ppm_rgb(
         &[100, 150, 200, 255],
         1,
         1,
-        PixelLayout::Bgra8,
+        zenpixels::SampleLayout::BGRA8,
         &[200, 150, 100],
     );
     // Bgrx8 → swizzle, ignore padding byte.
@@ -628,11 +721,17 @@ fn encode_ppm_from_non_rgb_layouts() {
         &[100, 150, 200, 0],
         1,
         1,
-        PixelLayout::Bgrx8,
+        zenpixels::SampleLayout::BGRX8,
         &[200, 150, 100],
     );
     // Gray8 → replicate to 3 channels.
-    assert_ppm_rgb(&[128], 1, 1, PixelLayout::Gray8, &[128, 128, 128]);
+    assert_ppm_rgb(
+        &[128],
+        1,
+        1,
+        zenpixels::SampleLayout::GRAY8,
+        &[128, 128, 128],
+    );
 }
 
 #[cfg(feature = "pnm")]
@@ -646,11 +745,18 @@ fn pfm_roundtrip_grayf32_and_rgbf32() {
         .iter()
         .flat_map(|f| f.to_ne_bytes())
         .collect();
-    let pfm_g = encode_pfm(&gray, 2, 2, PixelLayout::GrayF32, Unstoppable).unwrap();
+    let pfm_g = crate::pixel_fixtures::encode_pfm(
+        &gray,
+        2,
+        2,
+        zenpixels::SampleLayout::GRAYF32,
+        Unstoppable,
+    )
+    .unwrap();
     let dg = decode(&pfm_g, Unstoppable).unwrap();
-    assert_eq!(dg.layout, PixelLayout::GrayF32);
+    assert_eq!(dg.format().layout(), zenpixels::SampleLayout::GRAYF32);
     assert_eq!(
-        dg.pixels(),
+        dg.as_view().as_contiguous_bytes().unwrap(),
         &gray[..],
         "GrayF32 PFM roundtrip must be lossless"
     );
@@ -659,11 +765,13 @@ fn pfm_roundtrip_grayf32_and_rgbf32() {
         .iter()
         .flat_map(|f| f.to_ne_bytes())
         .collect();
-    let pfm_r = encode_pfm(&rgb, 2, 1, PixelLayout::RgbF32, Unstoppable).unwrap();
+    let pfm_r =
+        crate::pixel_fixtures::encode_pfm(&rgb, 2, 1, zenpixels::SampleLayout::RGBF32, Unstoppable)
+            .unwrap();
     let dr = decode(&pfm_r, Unstoppable).unwrap();
-    assert_eq!(dr.layout, PixelLayout::RgbF32);
+    assert_eq!(dr.format().layout(), zenpixels::SampleLayout::RGBF32);
     assert_eq!(
-        dr.pixels(),
+        dr.as_view().as_contiguous_bytes().unwrap(),
         &rgb[..],
         "RgbF32 PFM roundtrip must be lossless"
     );
@@ -674,30 +782,54 @@ fn pfm_roundtrip_grayf32_and_rgbf32() {
 fn encode_pnm_unsupported_layouts_error() {
     // encode_pgm can't reduce a float layout to luma.
     assert!(matches!(
-        encode_pgm(&[0u8; 4], 1, 1, PixelLayout::GrayF32, Unstoppable)
-            .as_ref()
-            .map_err(|e| e.error()),
+        crate::pixel_fixtures::encode_pgm(
+            bytemuck::bytes_of(&0f32),
+            1,
+            1,
+            zenpixels::SampleLayout::GRAYF32,
+            Unstoppable
+        )
+        .as_ref()
+        .map_err(|e| e.error()),
         Err(BitmapError::UnsupportedVariant(..))
     ));
-    // encode_ppm has no 16-bit RGB path.
+    // PPM requires RGB samples at this depth.
     assert!(matches!(
-        encode_ppm(&[0u8; 2], 1, 1, PixelLayout::Gray16, Unstoppable)
-            .as_ref()
-            .map_err(|e| e.error()),
+        crate::pixel_fixtures::encode_ppm(
+            bytemuck::bytes_of(&0u16),
+            1,
+            1,
+            zenpixels::SampleLayout::GRAY16,
+            Unstoppable
+        )
+        .as_ref()
+        .map_err(|e| e.error()),
         Err(BitmapError::UnsupportedVariant(..))
     ));
     // encode_pam rejects float layouts.
     assert!(matches!(
-        encode_pam(&[0u8; 4], 1, 1, PixelLayout::GrayF32, Unstoppable)
-            .as_ref()
-            .map_err(|e| e.error()),
+        crate::pixel_fixtures::encode_pam(
+            bytemuck::bytes_of(&0f32),
+            1,
+            1,
+            zenpixels::SampleLayout::GRAYF32,
+            Unstoppable
+        )
+        .as_ref()
+        .map_err(|e| e.error()),
         Err(BitmapError::UnsupportedVariant(..))
     ));
     // encode_pfm requires a float layout.
     assert!(matches!(
-        encode_pfm(&[0u8; 1], 1, 1, PixelLayout::Gray8, Unstoppable)
-            .as_ref()
-            .map_err(|e| e.error()),
+        crate::pixel_fixtures::encode_pfm(
+            &[0u8; 1],
+            1,
+            1,
+            zenpixels::SampleLayout::GRAY8,
+            Unstoppable
+        )
+        .as_ref()
+        .map_err(|e| e.error()),
         Err(BitmapError::UnsupportedVariant(..))
     ));
 }
@@ -707,16 +839,28 @@ fn encode_pnm_unsupported_layouts_error() {
 fn encode_pnm_buffer_too_small_errors() {
     // Claims 2×2 RGB (12 bytes) but supplies 6.
     assert!(matches!(
-        encode_ppm(&[0u8; 6], 2, 2, PixelLayout::Rgb8, Unstoppable)
-            .as_ref()
-            .map_err(|e| e.error()),
+        crate::pixel_fixtures::encode_ppm(
+            &[0u8; 6],
+            2,
+            2,
+            zenpixels::SampleLayout::RGB8,
+            Unstoppable
+        )
+        .as_ref()
+        .map_err(|e| e.error()),
         Err(BitmapError::BufferTooSmall { .. })
     ));
     // Claims 2×2 Gray8 (4 bytes) but supplies 1.
     assert!(matches!(
-        encode_pgm(&[0u8; 1], 2, 2, PixelLayout::Gray8, Unstoppable)
-            .as_ref()
-            .map_err(|e| e.error()),
+        crate::pixel_fixtures::encode_pgm(
+            &[0u8; 1],
+            2,
+            2,
+            zenpixels::SampleLayout::GRAY8,
+            Unstoppable
+        )
+        .as_ref()
+        .map_err(|e| e.error()),
         Err(BitmapError::BufferTooSmall { .. })
     ));
 }
@@ -733,10 +877,34 @@ fn encode_color_arms_honor_in_loop_cancellation() {
     let rgba = vec![0u8; (h * 4) as usize];
     let bgr = vec![0u8; (h * 3) as usize];
     let attempts = [
-        encode_ppm(&rgba, 1, h, PixelLayout::Rgba8, StopAfter::new(2)),
-        encode_pam(&bgr, 1, h, PixelLayout::Bgr8, StopAfter::new(2)),
-        encode_pam(&rgba, 1, h, PixelLayout::Bgra8, StopAfter::new(2)),
-        encode_pam(&rgba, 1, h, PixelLayout::Bgrx8, StopAfter::new(2)),
+        crate::pixel_fixtures::encode_ppm(
+            &rgba,
+            1,
+            h,
+            zenpixels::SampleLayout::RGBA8,
+            StopAfter::new(2),
+        ),
+        crate::pixel_fixtures::encode_pam(
+            &bgr,
+            1,
+            h,
+            zenpixels::SampleLayout::BGR8,
+            StopAfter::new(2),
+        ),
+        crate::pixel_fixtures::encode_pam(
+            &rgba,
+            1,
+            h,
+            zenpixels::SampleLayout::BGRA8,
+            StopAfter::new(2),
+        ),
+        crate::pixel_fixtures::encode_pam(
+            &rgba,
+            1,
+            h,
+            zenpixels::SampleLayout::BGRX8,
+            StopAfter::new(2),
+        ),
     ];
     for r in &attempts {
         assert!(
@@ -794,8 +962,8 @@ fn pfm_big_endian_scale_applies_magnitude() {
         data.extend_from_slice(&f.to_be_bytes());
     }
     let d = decode(&data, Unstoppable).unwrap();
-    assert_eq!(d.layout, PixelLayout::RgbF32);
-    let px = d.pixels();
+    assert_eq!(d.format().layout(), zenpixels::SampleLayout::RGBF32);
+    let px = d.as_view().as_contiguous_bytes().unwrap();
     let got: Vec<f32> = px
         .as_chunks::<4>()
         .0
@@ -837,7 +1005,7 @@ fn pfm_odd_rows_decode_exactly_in_both_byte_orders() {
         input.extend(lower.into_iter().chain(upper).flat_map(file_bytes));
         input.extend(b"trailing");
         let decoded = decode(&input, Unstoppable).unwrap();
-        assert_eq!(decoded.pixels(), expected);
+        assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap(), expected);
     }
 }
 
@@ -867,9 +1035,9 @@ fn pam_16bit_rgb_and_rgba_retain_u16() {
         rgb.extend_from_slice(&v.to_be_bytes());
     }
     let d = decode(&rgb, Unstoppable).unwrap();
-    assert_eq!(d.layout, PixelLayout::Rgb16);
+    assert_eq!(d.format().layout(), zenpixels::SampleLayout::RGB16);
     assert_eq!(
-        d.pixels(),
+        d.as_view().as_contiguous_bytes().unwrap(),
         [65535_u16, 0, 32768]
             .into_iter()
             .flat_map(u16::to_ne_bytes)
@@ -883,16 +1051,24 @@ fn pam_16bit_rgb_and_rgba_retain_u16() {
         rgba.extend_from_slice(&v.to_be_bytes());
     }
     let d = decode(&rgba, Unstoppable).unwrap();
-    assert_eq!(d.layout, PixelLayout::Rgba16);
+    assert_eq!(d.format().layout(), zenpixels::SampleLayout::RGBA16);
     assert_eq!(
-        d.pixels(),
+        d.as_view().as_contiguous_bytes().unwrap(),
         [65535_u16, 0, 32768, 65535]
             .into_iter()
             .flat_map(u16::to_ne_bytes)
             .collect::<Vec<_>>()
     );
-    let encoded = encode_pam(d.pixels(), d.width, d.height, d.layout, Unstoppable).unwrap();
-    assert_eq!(decode(&encoded, Unstoppable).unwrap().pixels(), d.pixels());
+    let encoded =
+        encode_pnm_variant(d.as_view(), zenbitmaps::PnmVariant::Pam, Unstoppable).unwrap();
+    assert_eq!(
+        decode(&encoded, Unstoppable)
+            .unwrap()
+            .as_view()
+            .as_contiguous_bytes()
+            .unwrap(),
+        d.as_view().as_contiguous_bytes().unwrap()
+    );
 }
 
 // ── P4 (binary PBM) ────────────────────────────────────────────────
@@ -904,9 +1080,12 @@ fn p4_binary_pbm_8x1() {
     let mut data = Vec::from(&b"P4\n8 1\n"[..]);
     data.push(0b10101010);
     let decoded = decode(&data, Unstoppable).unwrap();
-    assert_eq!(decoded.width, 8);
-    assert_eq!(decoded.height, 1);
-    assert_eq!(decoded.pixels(), &[0, 255, 0, 255, 0, 255, 0, 255]);
+    assert_eq!(decoded.width(), 8);
+    assert_eq!(decoded.height(), 1);
+    assert_eq!(
+        decoded.as_view().as_contiguous_bytes().unwrap(),
+        &[0, 255, 0, 255, 0, 255, 0, 255]
+    );
 }
 
 #[cfg(feature = "pnm")]
@@ -917,8 +1096,8 @@ fn p4_binary_pbm_3x1_padded() {
     let mut data = Vec::from(&b"P4\n3 1\n"[..]);
     data.push(0b11100000);
     let decoded = decode(&data, Unstoppable).unwrap();
-    assert_eq!(decoded.width, 3);
-    assert_eq!(decoded.pixels(), &[0, 0, 0]);
+    assert_eq!(decoded.width(), 3);
+    assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap(), &[0, 0, 0]);
 }
 
 #[cfg(feature = "pnm")]
@@ -930,7 +1109,10 @@ fn p4_binary_pbm_2x2() {
     data.push(0b10000000);
     data.push(0b01000000);
     let decoded = decode(&data, Unstoppable).unwrap();
-    assert_eq!(decoded.pixels(), &[0, 255, 255, 0]);
+    assert_eq!(
+        decoded.as_view().as_contiguous_bytes().unwrap(),
+        &[0, 255, 255, 0]
+    );
 }
 
 #[cfg(feature = "pnm")]
@@ -941,8 +1123,15 @@ fn p4_binary_pbm_16x1() {
     data.push(0x00);
     data.push(0x00);
     let decoded = decode(&data, Unstoppable).unwrap();
-    assert_eq!(decoded.width, 16);
-    assert!(decoded.pixels().iter().all(|&p| p == 255));
+    assert_eq!(decoded.width(), 16);
+    assert!(
+        decoded
+            .as_view()
+            .as_contiguous_bytes()
+            .unwrap()
+            .iter()
+            .all(|&p| p == 255)
+    );
 }
 
 #[cfg(feature = "pnm")]
@@ -951,7 +1140,14 @@ fn p4_binary_pbm_all_black() {
     let mut data = Vec::from(&b"P4\n8 1\n"[..]);
     data.push(0xFF);
     let decoded = decode(&data, Unstoppable).unwrap();
-    assert!(decoded.pixels().iter().all(|&p| p == 0));
+    assert!(
+        decoded
+            .as_view()
+            .as_contiguous_bytes()
+            .unwrap()
+            .iter()
+            .all(|&p| p == 0)
+    );
 }
 
 // ── Format detection ────────────────────────────────────────────────
@@ -1011,10 +1207,20 @@ fn pam_roundtrip_rgba8() {
     let pixels = vec![
         255, 0, 0, 255, 0, 255, 0, 128, 0, 0, 255, 0, 128, 128, 128, 255,
     ];
-    let encoded = encode_pam(&pixels, 2, 2, PixelLayout::Rgba8, Unstoppable).unwrap();
+    let encoded = crate::pixel_fixtures::encode_pam(
+        &pixels,
+        2,
+        2,
+        zenpixels::SampleLayout::RGBA8,
+        Unstoppable,
+    )
+    .unwrap();
     let decoded = decode(&encoded, Unstoppable).unwrap();
-    assert_eq!(decoded.layout, PixelLayout::Rgba8);
-    assert_eq!(decoded.pixels(), &pixels[..]);
+    assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGBA8);
+    assert_eq!(
+        decoded.as_view().as_contiguous_bytes().unwrap(),
+        &pixels[..]
+    );
     assert!(decoded.is_borrowed());
 }
 
@@ -1022,10 +1228,20 @@ fn pam_roundtrip_rgba8() {
 #[test]
 fn pgm_roundtrip_gray8() {
     let pixels = vec![0, 64, 128, 192, 255, 100];
-    let encoded = encode_pgm(&pixels, 3, 2, PixelLayout::Gray8, Unstoppable).unwrap();
+    let encoded = crate::pixel_fixtures::encode_pgm(
+        &pixels,
+        3,
+        2,
+        zenpixels::SampleLayout::GRAY8,
+        Unstoppable,
+    )
+    .unwrap();
     let decoded = decode(&encoded, Unstoppable).unwrap();
-    assert_eq!(decoded.layout, PixelLayout::Gray8);
-    assert_eq!(decoded.pixels(), &pixels[..]);
+    assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::GRAY8);
+    assert_eq!(
+        decoded.as_view().as_contiguous_bytes().unwrap(),
+        &pixels[..]
+    );
     assert!(decoded.is_borrowed());
 }
 
@@ -1035,19 +1251,32 @@ fn bmp_roundtrip_rgb8() {
     let pixels = vec![
         255, 0, 0, 0, 255, 0, 0, 0, 255, 128, 128, 128, 64, 64, 64, 0, 0, 0,
     ];
-    let encoded = encode_bmp(&pixels, 3, 2, PixelLayout::Rgb8, Unstoppable).unwrap();
+    let encoded = crate::pixel_fixtures::encode_bmp(
+        &pixels,
+        3,
+        2,
+        zenpixels::SampleLayout::RGB8,
+        Unstoppable,
+    )
+    .unwrap();
     assert_eq!(&encoded[0..2], b"BM");
 
     let decoded = decode_bmp(&encoded, Unstoppable).unwrap();
-    assert_eq!(decoded.width, 3);
-    assert_eq!(decoded.height, 2);
-    assert_eq!(decoded.layout, PixelLayout::Rgb8);
-    assert_eq!(decoded.pixels(), &pixels[..]);
-    assert!(!decoded.is_borrowed());
+    assert_eq!(decoded.width(), 3);
+    assert_eq!(decoded.height(), 2);
+    assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGB8);
+    assert_eq!(
+        decoded.as_view().as_contiguous_bytes().unwrap(),
+        &pixels[..]
+    );
+    let _owned: zenpixels::PixelBuf = decoded;
 
     // Auto-detect now recognizes BMP via "BM" magic
     let auto_decoded = decode(&encoded, Unstoppable).unwrap();
-    assert_eq!(auto_decoded.pixels(), &pixels[..]);
+    assert_eq!(
+        auto_decoded.as_view().as_contiguous_bytes().unwrap(),
+        &pixels[..]
+    );
 }
 
 #[cfg(feature = "bmp")]
@@ -1056,27 +1285,54 @@ fn bmp_roundtrip_rgba8() {
     let pixels = vec![
         255, 0, 0, 255, 0, 255, 0, 128, 0, 0, 255, 64, 128, 128, 128, 255,
     ];
-    let encoded = encode_bmp_rgba(&pixels, 2, 2, PixelLayout::Rgba8, Unstoppable).unwrap();
+    let encoded = crate::pixel_fixtures::encode_bmp(
+        &pixels,
+        2,
+        2,
+        zenpixels::SampleLayout::RGBA8,
+        Unstoppable,
+    )
+    .unwrap();
     let decoded = decode_bmp(&encoded, Unstoppable).unwrap();
-    assert_eq!(decoded.layout, PixelLayout::Rgba8);
-    assert_eq!(decoded.pixels(), &pixels[..]);
+    assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGBA8);
+    assert_eq!(
+        decoded.as_view().as_contiguous_bytes().unwrap(),
+        &pixels[..]
+    );
 }
 
 #[cfg(feature = "bmp")]
 #[test]
 fn bmp32_top_down_and_partial_pixel() {
     let pixels: Vec<u8> = (1..=24).collect();
-    let mut bmp = encode_bmp_rgba(&pixels, 2, 3, PixelLayout::Rgba8, Unstoppable).unwrap();
-    let bottom_up = bmp.split_off(54);
+    let mut bmp = crate::pixel_fixtures::encode_bmp(
+        &pixels,
+        2,
+        3,
+        zenpixels::SampleLayout::RGBA8,
+        Unstoppable,
+    )
+    .unwrap();
+    let offset = u32::from_le_bytes(bmp[10..14].try_into().unwrap()) as usize;
+    let bottom_up = bmp.split_off(offset);
     bmp[22..26].copy_from_slice(&(-3i32).to_le_bytes());
     for row in bottom_up.rchunks_exact(8) {
         bmp.extend_from_slice(row);
     }
-    assert_eq!(decode_bmp(&bmp, Unstoppable).unwrap().pixels(), pixels);
+    assert_eq!(
+        decode_bmp(&bmp, Unstoppable)
+            .unwrap()
+            .as_view()
+            .as_contiguous_bytes()
+            .unwrap(),
+        pixels
+    );
     let native = decode_bmp_native(&bmp, Unstoppable).unwrap();
     assert!(
         native
-            .pixels()
+            .as_view()
+            .as_contiguous_bytes()
+            .unwrap()
             .as_chunks::<4>()
             .0
             .iter()
@@ -1084,11 +1340,13 @@ fn bmp32_top_down_and_partial_pixel() {
             .all(|(&bgra, &[r, g, b, a])| bgra == [b, g, r, a])
     );
 
+    // Partial-pixel recovery for BI_RGB reads each component independently.
+    bmp[30..34].copy_from_slice(&0u32.to_le_bytes());
     bmp.pop();
     let mut expected = pixels;
     expected[23] = 0;
     let decoded = decode_bmp_permissive(&bmp, BmpPermissiveness::Permissive, Unstoppable).unwrap();
-    assert_eq!(decoded.pixels(), expected);
+    assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap(), expected);
 }
 
 // ── 8bpp Gray8 roundtrip regression ─────────────────────────────────
@@ -1105,25 +1363,53 @@ fn bmp32_top_down_and_partial_pixel() {
 fn bmp_gray8_roundtrip(w: u32, h: u32) {
     // Non-symmetric content so any spurious flip/scramble is detectable.
     let pixels: Vec<u8> = (0..w * h).map(|i| (i % 251) as u8).collect();
-    let encoded = encode_bmp(&pixels, w, h, PixelLayout::Gray8, Unstoppable).unwrap();
+    let encoded = crate::pixel_fixtures::encode_bmp(
+        &pixels,
+        w,
+        h,
+        zenpixels::SampleLayout::GRAY8,
+        Unstoppable,
+    )
+    .unwrap();
 
-    let decoded = decode_bmp(&encoded, Unstoppable).unwrap();
-    assert_eq!(decoded.layout, PixelLayout::Gray8);
-    assert_eq!(decoded.width, w);
-    assert_eq!(decoded.height, h);
+    // Exercise the explicit palette and historical implicit ramp independently.
+    let view =
+        crate::pixel_fixtures::view(&pixels, w, h, zenpixels::PixelFormat::GRAY8_SRGB).unwrap();
+    let implicit_options = BmpRasterOptions::new().with_gray_encoding(BmpGrayEncoding::Implicit);
+    let implicit = encode_bmp_view(view, implicit_options, Unstoppable).unwrap();
+    assert_eq!(
+        decode_bmp(&encoded, Unstoppable)
+            .unwrap()
+            .as_view()
+            .as_contiguous_bytes()
+            .unwrap(),
+        pixels
+            .iter()
+            .flat_map(|&gray| [gray; 3])
+            .collect::<Vec<_>>(),
+    );
+
+    let decoded = decode_bmp(&implicit, Unstoppable).unwrap();
+    assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::GRAY8);
+    assert_eq!(decoded.width(), w);
+    assert_eq!(decoded.height(), h);
     // Known-value check: decode must reproduce the exact top-down pixels we
     // encoded — proves decode is fixed, not merely self-consistent.
     assert_eq!(
-        decoded.pixels(),
+        decoded.as_view().as_contiguous_bytes().unwrap(),
         &pixels[..],
         "Gray8 {w}x{h} decode did not reproduce encoded pixels"
     );
 
     // Lossless roundtrip: decode(encode(decode(x))) == decode(x).
-    let p1: Vec<u8> = decoded.pixels().to_vec();
-    let re = encode_bmp(&p1, w, h, PixelLayout::Gray8, Unstoppable).unwrap();
+    let p1 = decoded.as_view().as_contiguous_bytes().unwrap();
+    let re = encode_bmp_view(decoded.as_view(), implicit_options, Unstoppable).unwrap();
     let d2 = decode_bmp(&re, Unstoppable).unwrap();
-    assert_eq!(d2.pixels(), &p1[..], "Gray8 {w}x{h} roundtrip not lossless");
+    assert_eq!(
+        d2.as_view().as_contiguous_bytes().unwrap(),
+        p1,
+        "Gray8 {w}x{h} roundtrip not lossless"
+    );
 }
 
 #[cfg(feature = "bmp")]
@@ -1227,21 +1513,23 @@ fn bmp_roundtrip_paletted8_odd_width() {
     }
 
     let decoded = decode_bmp(&bmp, Unstoppable).unwrap();
-    assert_eq!(decoded.layout, PixelLayout::Rgb8);
-    assert_eq!(decoded.width, w);
-    assert_eq!(decoded.height, h);
+    assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGB8);
+    assert_eq!(decoded.width(), w);
+    assert_eq!(decoded.height(), h);
     assert_eq!(
-        decoded.pixels(),
+        decoded.as_view().as_contiguous_bytes().unwrap(),
         &expected[..],
         "paletted8 {w}x{h} decode did not reproduce expected RGB"
     );
 
     // Lossless roundtrip via Rgb8 -> 24bpp -> Rgb8.
-    let p1: Vec<u8> = decoded.pixels().to_vec();
-    let re = encode_bmp(&p1, w, h, PixelLayout::Rgb8, Unstoppable).unwrap();
+    let p1: Vec<u8> = decoded.as_view().as_contiguous_bytes().unwrap().to_vec();
+    let re =
+        crate::pixel_fixtures::encode_bmp(&p1, w, h, zenpixels::SampleLayout::RGB8, Unstoppable)
+            .unwrap();
     let d2 = decode_bmp(&re, Unstoppable).unwrap();
     assert_eq!(
-        d2.pixels(),
+        d2.as_view().as_contiguous_bytes().unwrap(),
         &p1[..],
         "paletted8 {w}x{h} roundtrip not lossless"
     );
@@ -1269,7 +1557,14 @@ fn crafted_p3_oversized_dimensions_returns_error() {
 #[cfg(feature = "pnm")]
 #[test]
 fn limits_reject_large() {
-    let encoded = encode_ppm(&[255u8; 6], 1, 2, PixelLayout::Rgb8, Unstoppable).unwrap();
+    let encoded = crate::pixel_fixtures::encode_ppm(
+        &[255u8; 6],
+        1,
+        2,
+        zenpixels::SampleLayout::RGB8,
+        Unstoppable,
+    )
+    .unwrap();
     let limits = Limits {
         max_pixels: Some(1),
         ..Default::default()
@@ -1285,30 +1580,72 @@ fn limits_reject_large() {
 #[cfg(feature = "pnm")]
 #[test]
 fn detect_format_pnm() {
-    let ppm = encode_ppm(&[255u8; 6], 2, 1, PixelLayout::Rgb8, Unstoppable).unwrap();
+    let ppm = crate::pixel_fixtures::encode_ppm(
+        &[255u8; 6],
+        2,
+        1,
+        zenpixels::SampleLayout::RGB8,
+        Unstoppable,
+    )
+    .unwrap();
     assert_eq!(detect_format(&ppm), Some(ImageFormat::Pnm));
 
-    let pgm = encode_pgm(&[128u8; 4], 2, 2, PixelLayout::Gray8, Unstoppable).unwrap();
+    let pgm = crate::pixel_fixtures::encode_pgm(
+        &[128u8; 4],
+        2,
+        2,
+        zenpixels::SampleLayout::GRAY8,
+        Unstoppable,
+    )
+    .unwrap();
     assert_eq!(detect_format(&pgm), Some(ImageFormat::Pnm));
 
-    let pam = encode_pam(&[0u8; 4], 1, 1, PixelLayout::Rgba8, Unstoppable).unwrap();
+    let pam = crate::pixel_fixtures::encode_pam(
+        &[0u8; 4],
+        1,
+        1,
+        zenpixels::SampleLayout::RGBA8,
+        Unstoppable,
+    )
+    .unwrap();
     assert_eq!(detect_format(&pam), Some(ImageFormat::Pnm));
 
-    let pfm = encode_pfm(&[0u8; 4], 1, 1, PixelLayout::GrayF32, Unstoppable).unwrap();
+    let pfm = crate::pixel_fixtures::encode_pfm(
+        bytemuck::bytes_of(&0f32),
+        1,
+        1,
+        zenpixels::SampleLayout::GRAYF32,
+        Unstoppable,
+    )
+    .unwrap();
     assert_eq!(detect_format(&pfm), Some(ImageFormat::Pnm));
 }
 
 #[cfg(feature = "farbfeld")]
 #[test]
 fn detect_format_farbfeld() {
-    let ff = encode_farbfeld(&[0u8; 8], 1, 1, PixelLayout::Rgba16, Unstoppable).unwrap();
+    let ff = crate::pixel_fixtures::encode_farbfeld(
+        bytemuck::bytes_of(&[0u16; 4]),
+        1,
+        1,
+        zenpixels::SampleLayout::RGBA16,
+        Unstoppable,
+    )
+    .unwrap();
     assert_eq!(detect_format(&ff), Some(ImageFormat::Farbfeld));
 }
 
 #[cfg(feature = "bmp")]
 #[test]
 fn detect_format_bmp() {
-    let bmp = encode_bmp(&[255u8; 3], 1, 1, PixelLayout::Rgb8, Unstoppable).unwrap();
+    let bmp = crate::pixel_fixtures::encode_bmp(
+        &[255u8; 3],
+        1,
+        1,
+        zenpixels::SampleLayout::RGB8,
+        Unstoppable,
+    )
+    .unwrap();
     assert_eq!(detect_format(&bmp), Some(ImageFormat::Bmp));
 }
 
@@ -1333,11 +1670,16 @@ fn decode_unrecognized_format() {
 fn pam_encode_bgra8() {
     // BGRA pixels: blue=100, green=150, red=200, alpha=255
     let bgra = vec![100u8, 150, 200, 255];
-    let encoded = encode_pam(&bgra, 1, 1, PixelLayout::Bgra8, Unstoppable).unwrap();
+    let encoded =
+        crate::pixel_fixtures::encode_pam(&bgra, 1, 1, zenpixels::SampleLayout::BGRA8, Unstoppable)
+            .unwrap();
     let decoded = decode(&encoded, Unstoppable).unwrap();
-    assert_eq!(decoded.layout, PixelLayout::Rgba8);
+    assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGBA8);
     // Should be swizzled to RGBA: red=200, green=150, blue=100, alpha=255
-    assert_eq!(decoded.pixels(), &[200, 150, 100, 255]);
+    assert_eq!(
+        decoded.as_view().as_contiguous_bytes().unwrap(),
+        &[200, 150, 100, 255]
+    );
 }
 
 #[cfg(feature = "pnm")]
@@ -1345,11 +1687,16 @@ fn pam_encode_bgra8() {
 fn pam_encode_bgrx8() {
     // BGRX pixels: blue=50, green=100, red=150, x=0 (padding)
     let bgrx = vec![50u8, 100, 150, 0];
-    let encoded = encode_pam(&bgrx, 1, 1, PixelLayout::Bgrx8, Unstoppable).unwrap();
+    let encoded =
+        crate::pixel_fixtures::encode_pam(&bgrx, 1, 1, zenpixels::SampleLayout::BGRX8, Unstoppable)
+            .unwrap();
     let decoded = decode(&encoded, Unstoppable).unwrap();
-    assert_eq!(decoded.layout, PixelLayout::Rgba8);
+    assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGBA8);
     // Should be swizzled to RGBA with A=255
-    assert_eq!(decoded.pixels(), &[150, 100, 50, 255]);
+    assert_eq!(
+        decoded.as_view().as_contiguous_bytes().unwrap(),
+        &[150, 100, 50, 255]
+    );
 }
 
 #[cfg(feature = "pnm")]
@@ -1357,11 +1704,16 @@ fn pam_encode_bgrx8() {
 fn pam_encode_bgr8() {
     // BGR pixels: blue=10, green=20, red=30
     let bgr = vec![10u8, 20, 30];
-    let encoded = encode_pam(&bgr, 1, 1, PixelLayout::Bgr8, Unstoppable).unwrap();
+    let encoded =
+        crate::pixel_fixtures::encode_pam(&bgr, 1, 1, zenpixels::SampleLayout::BGR8, Unstoppable)
+            .unwrap();
     let decoded = decode(&encoded, Unstoppable).unwrap();
-    assert_eq!(decoded.layout, PixelLayout::Rgb8);
+    assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGB8);
     // Should be swizzled to RGB
-    assert_eq!(decoded.pixels(), &[30, 20, 10]);
+    assert_eq!(
+        decoded.as_view().as_contiguous_bytes().unwrap(),
+        &[30, 20, 10]
+    );
 }
 
 #[cfg(feature = "farbfeld")]
@@ -1369,11 +1721,18 @@ fn pam_encode_bgr8() {
 fn farbfeld_encode_bgra8() {
     // BGRA: blue=100, green=150, red=200, alpha=255
     let bgra = vec![100u8, 150, 200, 255];
-    let encoded = encode_farbfeld(&bgra, 1, 1, PixelLayout::Bgra8, Unstoppable).unwrap();
+    let encoded = crate::pixel_fixtures::encode_farbfeld(
+        &bgra,
+        1,
+        1,
+        zenpixels::SampleLayout::BGRA8,
+        Unstoppable,
+    )
+    .unwrap();
     // Decode and verify channel order
     let decoded = decode_farbfeld(&encoded, Unstoppable).unwrap();
-    assert_eq!(decoded.layout, PixelLayout::Rgba16);
-    let px = decoded.pixels();
+    assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGBA16);
+    let px = decoded.as_view().as_contiguous_bytes().unwrap();
     // RGBA16 big-endian: R=200*257, G=150*257, B=100*257, A=255*257
     let r = u16::from_be_bytes([px[0], px[1]]);
     let g = u16::from_be_bytes([px[2], px[3]]);
@@ -1389,7 +1748,14 @@ fn farbfeld_encode_bgra8() {
 #[test]
 fn farbfeld_encode_bgrx8_ignores_padding_across_rows() {
     let pixels = [5, 20, 120, 0, 11, 29, 90, 127];
-    let encoded = encode_farbfeld(&pixels, 1, 2, PixelLayout::Bgrx8, Unstoppable).unwrap();
+    let encoded = crate::pixel_fixtures::encode_farbfeld(
+        &pixels,
+        1,
+        2,
+        zenpixels::SampleLayout::BGRX8,
+        Unstoppable,
+    )
+    .unwrap();
     assert_eq!(
         &encoded[16..],
         &[
@@ -1403,9 +1769,16 @@ fn farbfeld_encode_bgrx8_ignores_padding_across_rows() {
 fn farbfeld_encode_bgr8() {
     // BGR: blue=10, green=20, red=30
     let bgr = vec![10u8, 20, 30];
-    let encoded = encode_farbfeld(&bgr, 1, 1, PixelLayout::Bgr8, Unstoppable).unwrap();
+    let encoded = crate::pixel_fixtures::encode_farbfeld(
+        &bgr,
+        1,
+        1,
+        zenpixels::SampleLayout::BGR8,
+        Unstoppable,
+    )
+    .unwrap();
     let decoded = decode_farbfeld(&encoded, Unstoppable).unwrap();
-    let px = decoded.pixels();
+    let px = decoded.as_view().as_contiguous_bytes().unwrap();
     let r = u16::from_be_bytes([px[0], px[1]]);
     let g = u16::from_be_bytes([px[2], px[3]]);
     let b = u16::from_be_bytes([px[4], px[5]]);
@@ -1422,18 +1795,28 @@ fn qoi_roundtrip_rgb8() {
     let pixels = vec![
         255, 0, 0, 0, 255, 0, 0, 0, 255, 128, 128, 128, 64, 64, 64, 0, 0, 0,
     ];
-    let encoded = encode_qoi(&pixels, 3, 2, PixelLayout::Rgb8, Unstoppable).unwrap();
+    let encoded = crate::pixel_fixtures::encode_qoi(
+        &pixels,
+        3,
+        2,
+        zenpixels::SampleLayout::RGB8,
+        Unstoppable,
+    )
+    .unwrap();
     assert_eq!(&encoded[..4], b"qoif");
 
     let decoded = decode_qoi(&encoded, Unstoppable).unwrap();
-    assert_eq!(decoded.width, 3);
-    assert_eq!(decoded.height, 2);
-    assert_eq!(decoded.layout, PixelLayout::Rgb8);
-    assert_eq!(decoded.pixels(), &pixels[..]);
+    assert_eq!(decoded.width(), 3);
+    assert_eq!(decoded.height(), 2);
+    assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGB8);
+    assert_eq!(
+        decoded.as_view().as_contiguous_bytes().unwrap(),
+        &pixels[..]
+    );
 
     // Auto-detect
     let auto = decode(&encoded, Unstoppable).unwrap();
-    assert_eq!(auto.pixels(), &pixels[..]);
+    assert_eq!(auto.as_view().as_contiguous_bytes().unwrap(), &pixels[..]);
 }
 
 #[cfg(feature = "qoi")]
@@ -1442,10 +1825,20 @@ fn qoi_roundtrip_rgba8() {
     let pixels = vec![
         255, 0, 0, 255, 0, 255, 0, 128, 0, 0, 255, 64, 128, 128, 128, 255,
     ];
-    let encoded = encode_qoi(&pixels, 2, 2, PixelLayout::Rgba8, Unstoppable).unwrap();
+    let encoded = crate::pixel_fixtures::encode_qoi(
+        &pixels,
+        2,
+        2,
+        zenpixels::SampleLayout::RGBA8,
+        Unstoppable,
+    )
+    .unwrap();
     let decoded = decode_qoi(&encoded, Unstoppable).unwrap();
-    assert_eq!(decoded.layout, PixelLayout::Rgba8);
-    assert_eq!(decoded.pixels(), &pixels[..]);
+    assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGBA8);
+    assert_eq!(
+        decoded.as_view().as_contiguous_bytes().unwrap(),
+        &pixels[..]
+    );
 }
 
 #[cfg(feature = "qoi")]
@@ -1453,19 +1846,31 @@ fn qoi_roundtrip_rgba8() {
 fn qoi_roundtrip_bgra8() {
     // BGRA: blue=100, green=150, red=200, alpha=255
     let bgra = vec![100u8, 150, 200, 255];
-    let encoded = encode_qoi(&bgra, 1, 1, PixelLayout::Bgra8, Unstoppable).unwrap();
+    let encoded =
+        crate::pixel_fixtures::encode_qoi(&bgra, 1, 1, zenpixels::SampleLayout::BGRA8, Unstoppable)
+            .unwrap();
     // QOI stores as RGBA, so decode gives RGBA
     let decoded = decode_qoi(&encoded, Unstoppable).unwrap();
-    assert_eq!(decoded.layout, PixelLayout::Rgba8);
+    assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGBA8);
     // Should be swizzled: R=200, G=150, B=100, A=255
-    assert_eq!(decoded.pixels(), &[200, 150, 100, 255]);
+    assert_eq!(
+        decoded.as_view().as_contiguous_bytes().unwrap(),
+        &[200, 150, 100, 255]
+    );
 }
 
 #[cfg(feature = "qoi")]
 #[test]
 fn qoi_limits_reject() {
     let pixels = vec![0u8; 100 * 100 * 3];
-    let encoded = encode_qoi(&pixels, 100, 100, PixelLayout::Rgb8, Unstoppable).unwrap();
+    let encoded = crate::pixel_fixtures::encode_qoi(
+        &pixels,
+        100,
+        100,
+        zenpixels::SampleLayout::RGB8,
+        Unstoppable,
+    )
+    .unwrap();
     let limits = Limits {
         max_pixels: Some(50),
         ..Default::default()
@@ -1515,28 +1920,34 @@ const QOI_RUN_RGB_5X3: &[u8] = &[
 fn qoi_decode_run_to_edge_rgb_no_panic() {
     // Previously panicked with "mid > len" in rapid-qoi's decode_range.
     let decoded = decode_qoi(QOI_RUN_RGB_4X4, Unstoppable).expect("must decode without panic");
-    assert_eq!(decoded.width, 4);
-    assert_eq!(decoded.height, 4);
-    assert_eq!(decoded.layout, PixelLayout::Rgb8);
+    assert_eq!(decoded.width(), 4);
+    assert_eq!(decoded.height(), 4);
+    assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGB8);
     let expected: Vec<u8> = std::iter::repeat_n([200u8, 30, 30], 16).flatten().collect();
-    assert_eq!(decoded.pixels(), &expected[..]);
+    assert_eq!(
+        decoded.as_view().as_contiguous_bytes().unwrap(),
+        &expected[..]
+    );
 
     // Auto-detect path must also be correct.
     let auto = decode(QOI_RUN_RGB_4X4, Unstoppable).unwrap();
-    assert_eq!(auto.pixels(), &expected[..]);
+    assert_eq!(auto.as_view().as_contiguous_bytes().unwrap(), &expected[..]);
 }
 
 #[cfg(feature = "qoi")]
 #[test]
 fn qoi_decode_run_to_edge_rgba_no_panic() {
     let decoded = decode_qoi(QOI_RUN_RGBA_4X4, Unstoppable).expect("must decode without panic");
-    assert_eq!(decoded.width, 4);
-    assert_eq!(decoded.height, 4);
-    assert_eq!(decoded.layout, PixelLayout::Rgba8);
+    assert_eq!(decoded.width(), 4);
+    assert_eq!(decoded.height(), 4);
+    assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGBA8);
     let expected: Vec<u8> = std::iter::repeat_n([10u8, 120, 240, 128], 16)
         .flatten()
         .collect();
-    assert_eq!(decoded.pixels(), &expected[..]);
+    assert_eq!(
+        decoded.as_view().as_contiguous_bytes().unwrap(),
+        &expected[..]
+    );
 }
 
 #[cfg(feature = "qoi")]
@@ -1544,10 +1955,13 @@ fn qoi_decode_run_to_edge_rgba_no_panic() {
 fn qoi_decode_run_spans_rows_rgb() {
     // 5x3 image where a run crosses multiple row boundaries.
     let decoded = decode_qoi(QOI_RUN_RGB_5X3, Unstoppable).expect("must decode without panic");
-    assert_eq!(decoded.width, 5);
-    assert_eq!(decoded.height, 3);
+    assert_eq!(decoded.width(), 5);
+    assert_eq!(decoded.height(), 3);
     let expected: Vec<u8> = std::iter::repeat_n([12u8, 200, 64], 15).flatten().collect();
-    assert_eq!(decoded.pixels(), &expected[..]);
+    assert_eq!(
+        decoded.as_view().as_contiguous_bytes().unwrap(),
+        &expected[..]
+    );
 }
 
 #[cfg(feature = "qoi")]
@@ -1559,18 +1973,35 @@ fn qoi_roundtrip_solid_run_heavy() {
     let pixels: Vec<u8> = std::iter::repeat_n([42u8, 99, 200], (w * h) as usize)
         .flatten()
         .collect();
-    let encoded = encode_qoi(&pixels, w, h, PixelLayout::Rgb8, Unstoppable).unwrap();
+    let encoded = crate::pixel_fixtures::encode_qoi(
+        &pixels,
+        w,
+        h,
+        zenpixels::SampleLayout::RGB8,
+        Unstoppable,
+    )
+    .unwrap();
     let decoded = decode_qoi(&encoded, Unstoppable).unwrap();
-    assert_eq!(decoded.width, w);
-    assert_eq!(decoded.height, h);
-    assert_eq!(decoded.pixels(), &pixels[..]);
+    assert_eq!(decoded.width(), w);
+    assert_eq!(decoded.height(), h);
+    assert_eq!(
+        decoded.as_view().as_contiguous_bytes().unwrap(),
+        &pixels[..]
+    );
 }
 
 #[cfg(feature = "qoi")]
 #[test]
 fn detect_format_qoi() {
     let pixels = vec![0u8; 3];
-    let encoded = encode_qoi(&pixels, 1, 1, PixelLayout::Rgb8, Unstoppable).unwrap();
+    let encoded = crate::pixel_fixtures::encode_qoi(
+        &pixels,
+        1,
+        1,
+        zenpixels::SampleLayout::RGB8,
+        Unstoppable,
+    )
+    .unwrap();
     assert_eq!(detect_format(&encoded), Some(ImageFormat::Qoi));
 }
 
@@ -1580,21 +2011,41 @@ fn detect_format_qoi() {
 #[test]
 fn qoi_1x1_rgb() {
     let pixels = vec![42u8, 99, 200];
-    let encoded = encode_qoi(&pixels, 1, 1, PixelLayout::Rgb8, Unstoppable).unwrap();
+    let encoded = crate::pixel_fixtures::encode_qoi(
+        &pixels,
+        1,
+        1,
+        zenpixels::SampleLayout::RGB8,
+        Unstoppable,
+    )
+    .unwrap();
     let decoded = decode_qoi(&encoded, Unstoppable).unwrap();
-    assert_eq!(decoded.width, 1);
-    assert_eq!(decoded.height, 1);
-    assert_eq!(decoded.pixels(), &[42, 99, 200]);
+    assert_eq!(decoded.width(), 1);
+    assert_eq!(decoded.height(), 1);
+    assert_eq!(
+        decoded.as_view().as_contiguous_bytes().unwrap(),
+        &[42, 99, 200]
+    );
 }
 
 #[cfg(feature = "qoi")]
 #[test]
 fn qoi_1x1_rgba() {
     let pixels = vec![10u8, 20, 30, 128];
-    let encoded = encode_qoi(&pixels, 1, 1, PixelLayout::Rgba8, Unstoppable).unwrap();
+    let encoded = crate::pixel_fixtures::encode_qoi(
+        &pixels,
+        1,
+        1,
+        zenpixels::SampleLayout::RGBA8,
+        Unstoppable,
+    )
+    .unwrap();
     let decoded = decode_qoi(&encoded, Unstoppable).unwrap();
-    assert_eq!(decoded.layout, PixelLayout::Rgba8);
-    assert_eq!(decoded.pixels(), &[10, 20, 30, 128]);
+    assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGBA8);
+    assert_eq!(
+        decoded.as_view().as_contiguous_bytes().unwrap(),
+        &[10, 20, 30, 128]
+    );
 }
 
 #[cfg(feature = "qoi")]
@@ -1602,11 +2053,21 @@ fn qoi_1x1_rgba() {
 fn qoi_wide_image() {
     // 200x1 — single row, many pixels
     let pixels: Vec<u8> = (0..200u8).flat_map(|i| [i, 255 - i, i / 2]).collect();
-    let encoded = encode_qoi(&pixels, 200, 1, PixelLayout::Rgb8, Unstoppable).unwrap();
+    let encoded = crate::pixel_fixtures::encode_qoi(
+        &pixels,
+        200,
+        1,
+        zenpixels::SampleLayout::RGB8,
+        Unstoppable,
+    )
+    .unwrap();
     let decoded = decode_qoi(&encoded, Unstoppable).unwrap();
-    assert_eq!(decoded.width, 200);
-    assert_eq!(decoded.height, 1);
-    assert_eq!(decoded.pixels(), &pixels[..]);
+    assert_eq!(decoded.width(), 200);
+    assert_eq!(decoded.height(), 1);
+    assert_eq!(
+        decoded.as_view().as_contiguous_bytes().unwrap(),
+        &pixels[..]
+    );
 }
 
 #[cfg(feature = "qoi")]
@@ -1614,11 +2075,21 @@ fn qoi_wide_image() {
 fn qoi_tall_image() {
     // 1x200 — many rows, one pixel each
     let pixels: Vec<u8> = (0..200u8).flat_map(|i| [i, i, i]).collect();
-    let encoded = encode_qoi(&pixels, 1, 200, PixelLayout::Rgb8, Unstoppable).unwrap();
+    let encoded = crate::pixel_fixtures::encode_qoi(
+        &pixels,
+        1,
+        200,
+        zenpixels::SampleLayout::RGB8,
+        Unstoppable,
+    )
+    .unwrap();
     let decoded = decode_qoi(&encoded, Unstoppable).unwrap();
-    assert_eq!(decoded.width, 1);
-    assert_eq!(decoded.height, 200);
-    assert_eq!(decoded.pixels(), &pixels[..]);
+    assert_eq!(decoded.width(), 1);
+    assert_eq!(decoded.height(), 200);
+    assert_eq!(
+        decoded.as_view().as_contiguous_bytes().unwrap(),
+        &pixels[..]
+    );
 }
 
 #[cfg(feature = "qoi")]
@@ -1632,9 +2103,19 @@ fn qoi_large_enough_for_cancellation_check() {
             [v, v.wrapping_mul(3), v.wrapping_mul(7), 255]
         })
         .collect();
-    let encoded = encode_qoi(&pixels, 10, 32, PixelLayout::Rgba8, Unstoppable).unwrap();
+    let encoded = crate::pixel_fixtures::encode_qoi(
+        &pixels,
+        10,
+        32,
+        zenpixels::SampleLayout::RGBA8,
+        Unstoppable,
+    )
+    .unwrap();
     let decoded = decode_qoi(&encoded, Unstoppable).unwrap();
-    assert_eq!(decoded.pixels(), &pixels[..]);
+    assert_eq!(
+        decoded.as_view().as_contiguous_bytes().unwrap(),
+        &pixels[..]
+    );
 }
 
 // ── QOI encode layout coverage ──────────────────────────────────────
@@ -1644,11 +2125,16 @@ fn qoi_large_enough_for_cancellation_check() {
 fn qoi_encode_bgr8() {
     // BGR: blue=10, green=20, red=30
     let bgr = vec![10u8, 20, 30];
-    let encoded = encode_qoi(&bgr, 1, 1, PixelLayout::Bgr8, Unstoppable).unwrap();
+    let encoded =
+        crate::pixel_fixtures::encode_qoi(&bgr, 1, 1, zenpixels::SampleLayout::BGR8, Unstoppable)
+            .unwrap();
     let decoded = decode_qoi(&encoded, Unstoppable).unwrap();
-    assert_eq!(decoded.layout, PixelLayout::Rgb8);
+    assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGB8);
     // Should be swizzled: R=30, G=20, B=10
-    assert_eq!(decoded.pixels(), &[30, 20, 10]);
+    assert_eq!(
+        decoded.as_view().as_contiguous_bytes().unwrap(),
+        &[30, 20, 10]
+    );
 }
 
 #[cfg(feature = "qoi")]
@@ -1656,11 +2142,16 @@ fn qoi_encode_bgr8() {
 fn qoi_encode_bgrx8() {
     // BGRX: blue=50, green=100, red=150, x=0 (padding)
     let bgrx = vec![50u8, 100, 150, 0];
-    let encoded = encode_qoi(&bgrx, 1, 1, PixelLayout::Bgrx8, Unstoppable).unwrap();
+    let encoded =
+        crate::pixel_fixtures::encode_qoi(&bgrx, 1, 1, zenpixels::SampleLayout::BGRX8, Unstoppable)
+            .unwrap();
     let decoded = decode_qoi(&encoded, Unstoppable).unwrap();
-    assert_eq!(decoded.layout, PixelLayout::Rgba8);
+    assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGBA8);
     // Swizzled to RGBA with A=255
-    assert_eq!(decoded.pixels(), &[150, 100, 50, 255]);
+    assert_eq!(
+        decoded.as_view().as_contiguous_bytes().unwrap(),
+        &[150, 100, 50, 255]
+    );
 }
 
 // ── QOI error handling ──────────────────────────────────────────────
@@ -1705,7 +2196,13 @@ fn qoi_decode_truncated_pixel_data() {
 #[cfg(feature = "qoi")]
 #[test]
 fn qoi_encode_unsupported_layout_gray8() {
-    let result = encode_qoi(&[128u8], 1, 1, PixelLayout::Gray8, Unstoppable);
+    let result = crate::pixel_fixtures::encode_qoi(
+        &[128u8],
+        1,
+        1,
+        zenpixels::SampleLayout::GRAY8,
+        Unstoppable,
+    );
     assert!(matches!(
         result.as_ref().map_err(|e| e.error()),
         Err(BitmapError::UnsupportedVariant(..))
@@ -1715,7 +2212,13 @@ fn qoi_encode_unsupported_layout_gray8() {
 #[cfg(feature = "qoi")]
 #[test]
 fn qoi_encode_unsupported_layout_rgba16() {
-    let result = encode_qoi(&[0u8; 8], 1, 1, PixelLayout::Rgba16, Unstoppable);
+    let result = crate::pixel_fixtures::encode_qoi(
+        bytemuck::bytes_of(&[0u16; 4]),
+        1,
+        1,
+        zenpixels::SampleLayout::RGBA16,
+        Unstoppable,
+    );
     assert!(matches!(
         result.as_ref().map_err(|e| e.error()),
         Err(BitmapError::UnsupportedVariant(..))
@@ -1725,7 +2228,13 @@ fn qoi_encode_unsupported_layout_rgba16() {
 #[cfg(feature = "qoi")]
 #[test]
 fn qoi_encode_unsupported_layout_grayf32() {
-    let result = encode_qoi(&[0u8; 4], 1, 1, PixelLayout::GrayF32, Unstoppable);
+    let result = crate::pixel_fixtures::encode_qoi(
+        bytemuck::bytes_of(&0f32),
+        1,
+        1,
+        zenpixels::SampleLayout::GRAYF32,
+        Unstoppable,
+    );
     assert!(matches!(
         result.as_ref().map_err(|e| e.error()),
         Err(BitmapError::UnsupportedVariant(..))
@@ -1735,7 +2244,13 @@ fn qoi_encode_unsupported_layout_grayf32() {
 #[cfg(feature = "qoi")]
 #[test]
 fn qoi_encode_unsupported_layout_rgbf32() {
-    let result = encode_qoi(&[0u8; 12], 1, 1, PixelLayout::RgbF32, Unstoppable);
+    let result = crate::pixel_fixtures::encode_qoi(
+        bytemuck::bytes_of(&[0f32; 3]),
+        1,
+        1,
+        zenpixels::SampleLayout::RGBF32,
+        Unstoppable,
+    );
     assert!(matches!(
         result.as_ref().map_err(|e| e.error()),
         Err(BitmapError::UnsupportedVariant(..))
@@ -1746,7 +2261,13 @@ fn qoi_encode_unsupported_layout_rgbf32() {
 #[test]
 fn qoi_encode_buffer_too_small() {
     // Claim 2x2 RGB (12 bytes needed) but only provide 6
-    let result = encode_qoi(&[0u8; 6], 2, 2, PixelLayout::Rgb8, Unstoppable);
+    let result = crate::pixel_fixtures::encode_qoi(
+        &[0u8; 6],
+        2,
+        2,
+        zenpixels::SampleLayout::RGB8,
+        Unstoppable,
+    );
     assert!(matches!(
         result.as_ref().map_err(|e| e.error()),
         Err(BitmapError::BufferTooSmall { .. })
@@ -1759,7 +2280,14 @@ fn qoi_encode_buffer_too_small() {
 #[test]
 fn qoi_limits_max_width() {
     let pixels = vec![0u8; 100 * 10 * 3];
-    let encoded = encode_qoi(&pixels, 100, 10, PixelLayout::Rgb8, Unstoppable).unwrap();
+    let encoded = crate::pixel_fixtures::encode_qoi(
+        &pixels,
+        100,
+        10,
+        zenpixels::SampleLayout::RGB8,
+        Unstoppable,
+    )
+    .unwrap();
     let limits = Limits {
         max_width: Some(50),
         ..Default::default()
@@ -1775,7 +2303,14 @@ fn qoi_limits_max_width() {
 #[test]
 fn qoi_limits_max_height() {
     let pixels = vec![0u8; 10 * 100 * 3];
-    let encoded = encode_qoi(&pixels, 10, 100, PixelLayout::Rgb8, Unstoppable).unwrap();
+    let encoded = crate::pixel_fixtures::encode_qoi(
+        &pixels,
+        10,
+        100,
+        zenpixels::SampleLayout::RGB8,
+        Unstoppable,
+    )
+    .unwrap();
     let limits = Limits {
         max_height: Some(50),
         ..Default::default()
@@ -1791,7 +2326,14 @@ fn qoi_limits_max_height() {
 #[test]
 fn qoi_limits_max_memory() {
     let pixels = vec![0u8; 100 * 100 * 3];
-    let encoded = encode_qoi(&pixels, 100, 100, PixelLayout::Rgb8, Unstoppable).unwrap();
+    let encoded = crate::pixel_fixtures::encode_qoi(
+        &pixels,
+        100,
+        100,
+        zenpixels::SampleLayout::RGB8,
+        Unstoppable,
+    )
+    .unwrap();
     let limits = Limits {
         max_memory_bytes: Some(100), // way too small for 30000 bytes output
         ..Default::default()
@@ -1816,7 +2358,14 @@ fn qoi_decode_cancellation() {
     }
 
     let pixels = vec![0u8; 10 * 32 * 3]; // 32 rows to hit the row%16 check
-    let encoded = encode_qoi(&pixels, 10, 32, PixelLayout::Rgb8, Unstoppable).unwrap();
+    let encoded = crate::pixel_fixtures::encode_qoi(
+        &pixels,
+        10,
+        32,
+        zenpixels::SampleLayout::RGB8,
+        Unstoppable,
+    )
+    .unwrap();
 
     let result = decode_qoi(&encoded, AlreadyStopped);
     assert!(matches!(
@@ -1836,7 +2385,13 @@ fn qoi_encode_cancellation() {
     }
 
     let pixels = vec![0u8; 10 * 32 * 3];
-    let result = encode_qoi(&pixels, 10, 32, PixelLayout::Rgb8, AlreadyStopped);
+    let result = crate::pixel_fixtures::encode_qoi(
+        &pixels,
+        10,
+        32,
+        zenpixels::SampleLayout::RGB8,
+        AlreadyStopped,
+    );
     assert!(matches!(
         result.as_ref().map_err(|e| e.error()),
         Err(BitmapError::Cancelled(_))
@@ -1849,36 +2404,62 @@ fn qoi_encode_cancellation() {
 #[test]
 fn qoi_auto_detect_decode() {
     let pixels = vec![255u8, 0, 0, 0, 255, 0];
-    let encoded = encode_qoi(&pixels, 2, 1, PixelLayout::Rgb8, Unstoppable).unwrap();
+    let encoded = crate::pixel_fixtures::encode_qoi(
+        &pixels,
+        2,
+        1,
+        zenpixels::SampleLayout::RGB8,
+        Unstoppable,
+    )
+    .unwrap();
     // decode() should auto-detect QOI from magic and dispatch
     let decoded = decode(&encoded, Unstoppable).unwrap();
-    assert_eq!(decoded.layout, PixelLayout::Rgb8);
-    assert_eq!(decoded.pixels(), &pixels[..]);
+    assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGB8);
+    assert_eq!(
+        decoded.as_view().as_contiguous_bytes().unwrap(),
+        &pixels[..]
+    );
 }
 
 #[cfg(feature = "qoi")]
 #[test]
 fn qoi_auto_detect_with_limits() {
     let pixels = vec![0u8; 3];
-    let encoded = encode_qoi(&pixels, 1, 1, PixelLayout::Rgb8, Unstoppable).unwrap();
+    let encoded = crate::pixel_fixtures::encode_qoi(
+        &pixels,
+        1,
+        1,
+        zenpixels::SampleLayout::RGB8,
+        Unstoppable,
+    )
+    .unwrap();
     let limits = Limits {
         max_pixels: Some(100),
         ..Default::default()
     };
     let decoded = decode_with_limits(&encoded, &limits, Unstoppable).unwrap();
-    assert_eq!(decoded.width, 1);
+    assert_eq!(decoded.width(), 1);
 }
 
 #[cfg(feature = "pnm")]
 #[test]
 fn into_owned_works() {
     let pixels = vec![1u8, 2, 3];
-    let encoded = encode_pgm(&pixels, 1, 3, PixelLayout::Gray8, Unstoppable).unwrap();
+    let encoded = crate::pixel_fixtures::encode_pgm(
+        &pixels,
+        1,
+        3,
+        zenpixels::SampleLayout::GRAY8,
+        Unstoppable,
+    )
+    .unwrap();
     let decoded = decode(&encoded, Unstoppable).unwrap();
     assert!(decoded.is_borrowed());
-    let owned = decoded.into_owned();
-    assert!(!owned.is_borrowed());
-    assert_eq!(owned.pixels(), &[1, 2, 3]);
+    let original = decoded.as_view().as_contiguous_bytes().unwrap().as_ptr();
+    let owned = decoded.into_owned().unwrap();
+    let owned_bytes = owned.as_view().as_contiguous_bytes().unwrap();
+    assert_ne!(owned_bytes.as_ptr(), original);
+    assert_eq!(owned_bytes, &[1, 2, 3]);
 }
 
 // ── TGA tests ──────────────────────────────────────────────────────
@@ -1890,12 +2471,22 @@ fn tga_roundtrip_rgb8() {
     let pixels = vec![
         255, 0, 0, 0, 255, 0, 0, 0, 255, 128, 128, 128, 64, 64, 64, 0, 0, 0,
     ];
-    let encoded = encode_tga(&pixels, 3, 2, PixelLayout::Rgb8, Unstoppable).unwrap();
+    let encoded = crate::pixel_fixtures::encode_tga(
+        &pixels,
+        3,
+        2,
+        zenpixels::SampleLayout::RGB8,
+        Unstoppable,
+    )
+    .unwrap();
     let decoded = decode_tga(&encoded, Unstoppable).unwrap();
-    assert_eq!(decoded.width, 3);
-    assert_eq!(decoded.height, 2);
-    assert_eq!(decoded.layout, PixelLayout::Rgb8);
-    assert_eq!(decoded.pixels(), &pixels[..]);
+    assert_eq!(decoded.width(), 3);
+    assert_eq!(decoded.height(), 2);
+    assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGB8);
+    assert_eq!(
+        decoded.as_view().as_contiguous_bytes().unwrap(),
+        &pixels[..]
+    );
 }
 
 #[cfg(feature = "tga")]
@@ -1904,24 +2495,44 @@ fn tga_roundtrip_rgba8() {
     let pixels = vec![
         255, 0, 0, 255, 0, 255, 0, 128, 0, 0, 255, 64, 128, 128, 128, 255,
     ];
-    let encoded = encode_tga(&pixels, 2, 2, PixelLayout::Rgba8, Unstoppable).unwrap();
+    let encoded = crate::pixel_fixtures::encode_tga(
+        &pixels,
+        2,
+        2,
+        zenpixels::SampleLayout::RGBA8,
+        Unstoppable,
+    )
+    .unwrap();
     let decoded = decode_tga(&encoded, Unstoppable).unwrap();
-    assert_eq!(decoded.width, 2);
-    assert_eq!(decoded.height, 2);
-    assert_eq!(decoded.layout, PixelLayout::Rgba8);
-    assert_eq!(decoded.pixels(), &pixels[..]);
+    assert_eq!(decoded.width(), 2);
+    assert_eq!(decoded.height(), 2);
+    assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGBA8);
+    assert_eq!(
+        decoded.as_view().as_contiguous_bytes().unwrap(),
+        &pixels[..]
+    );
 }
 
 #[cfg(feature = "tga")]
 #[test]
 fn tga_roundtrip_gray8() {
     let pixels = vec![0, 64, 128, 192, 255, 100];
-    let encoded = encode_tga(&pixels, 3, 2, PixelLayout::Gray8, Unstoppable).unwrap();
+    let encoded = crate::pixel_fixtures::encode_tga(
+        &pixels,
+        3,
+        2,
+        zenpixels::SampleLayout::GRAY8,
+        Unstoppable,
+    )
+    .unwrap();
     let decoded = decode_tga(&encoded, Unstoppable).unwrap();
-    assert_eq!(decoded.width, 3);
-    assert_eq!(decoded.height, 2);
-    assert_eq!(decoded.layout, PixelLayout::Gray8);
-    assert_eq!(decoded.pixels(), &pixels[..]);
+    assert_eq!(decoded.width(), 3);
+    assert_eq!(decoded.height(), 2);
+    assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::GRAY8);
+    assert_eq!(
+        decoded.as_view().as_contiguous_bytes().unwrap(),
+        &pixels[..]
+    );
 }
 
 #[cfg(feature = "tga")]
@@ -1929,12 +2540,22 @@ fn tga_roundtrip_gray8() {
 fn tga_1x1() {
     // Minimal image — single RGB pixel
     let pixels = vec![42u8, 99, 200];
-    let encoded = encode_tga(&pixels, 1, 1, PixelLayout::Rgb8, Unstoppable).unwrap();
+    let encoded = crate::pixel_fixtures::encode_tga(
+        &pixels,
+        1,
+        1,
+        zenpixels::SampleLayout::RGB8,
+        Unstoppable,
+    )
+    .unwrap();
     let decoded = decode_tga(&encoded, Unstoppable).unwrap();
-    assert_eq!(decoded.width, 1);
-    assert_eq!(decoded.height, 1);
-    assert_eq!(decoded.layout, PixelLayout::Rgb8);
-    assert_eq!(decoded.pixels(), &[42, 99, 200]);
+    assert_eq!(decoded.width(), 1);
+    assert_eq!(decoded.height(), 1);
+    assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGB8);
+    assert_eq!(
+        decoded.as_view().as_contiguous_bytes().unwrap(),
+        &[42, 99, 200]
+    );
 }
 
 #[cfg(feature = "tga")]
@@ -1942,12 +2563,17 @@ fn tga_1x1() {
 fn tga_encode_bgr8() {
     // BGR input — TGA stores BGR natively, so encode is direct copy
     let bgr = vec![10u8, 20, 30]; // B=10, G=20, R=30
-    let encoded = encode_tga(&bgr, 1, 1, PixelLayout::Bgr8, Unstoppable).unwrap();
+    let encoded =
+        crate::pixel_fixtures::encode_tga(&bgr, 1, 1, zenpixels::SampleLayout::BGR8, Unstoppable)
+            .unwrap();
     // Decode gives RGB
     let decoded = decode_tga(&encoded, Unstoppable).unwrap();
-    assert_eq!(decoded.layout, PixelLayout::Rgb8);
+    assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGB8);
     // Should be swizzled to RGB: R=30, G=20, B=10
-    assert_eq!(decoded.pixels(), &[30, 20, 10]);
+    assert_eq!(
+        decoded.as_view().as_contiguous_bytes().unwrap(),
+        &[30, 20, 10]
+    );
 }
 
 #[cfg(feature = "tga")]
@@ -1955,18 +2581,30 @@ fn tga_encode_bgr8() {
 fn tga_encode_bgra8() {
     // BGRA input — TGA stores BGRA natively
     let bgra = vec![100u8, 150, 200, 255]; // B=100, G=150, R=200, A=255
-    let encoded = encode_tga(&bgra, 1, 1, PixelLayout::Bgra8, Unstoppable).unwrap();
+    let encoded =
+        crate::pixel_fixtures::encode_tga(&bgra, 1, 1, zenpixels::SampleLayout::BGRA8, Unstoppable)
+            .unwrap();
     let decoded = decode_tga(&encoded, Unstoppable).unwrap();
-    assert_eq!(decoded.layout, PixelLayout::Rgba8);
+    assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGBA8);
     // Swizzled to RGBA: R=200, G=150, B=100, A=255
-    assert_eq!(decoded.pixels(), &[200, 150, 100, 255]);
+    assert_eq!(
+        decoded.as_view().as_contiguous_bytes().unwrap(),
+        &[200, 150, 100, 255]
+    );
 }
 
 #[cfg(feature = "tga")]
 #[test]
 fn tga_limits_reject() {
     let pixels = vec![0u8; 100 * 100 * 3];
-    let encoded = encode_tga(&pixels, 100, 100, PixelLayout::Rgb8, Unstoppable).unwrap();
+    let encoded = crate::pixel_fixtures::encode_tga(
+        &pixels,
+        100,
+        100,
+        zenpixels::SampleLayout::RGB8,
+        Unstoppable,
+    )
+    .unwrap();
     let limits = Limits {
         max_pixels: Some(50),
         ..Default::default()
@@ -2001,19 +2639,37 @@ fn tga_decode_truncated() {
 #[cfg(feature = "tga")]
 #[test]
 fn tga_encode_unsupported_layout() {
-    let result = encode_tga(&[0u8; 12], 1, 1, PixelLayout::RgbF32, Unstoppable);
+    let result = crate::pixel_fixtures::encode_tga(
+        bytemuck::bytes_of(&[0f32; 3]),
+        1,
+        1,
+        zenpixels::SampleLayout::RGBF32,
+        Unstoppable,
+    );
     assert!(matches!(
         result.as_ref().map_err(|e| e.error()),
         Err(BitmapError::UnsupportedVariant(..))
     ));
 
-    let result = encode_tga(&[0u8; 8], 1, 1, PixelLayout::Rgba16, Unstoppable);
+    let result = crate::pixel_fixtures::encode_tga(
+        bytemuck::bytes_of(&[0u16; 4]),
+        1,
+        1,
+        zenpixels::SampleLayout::RGBA16,
+        Unstoppable,
+    );
     assert!(matches!(
         result.as_ref().map_err(|e| e.error()),
         Err(BitmapError::UnsupportedVariant(..))
     ));
 
-    let result = encode_tga(&[0u8; 4], 1, 1, PixelLayout::GrayF32, Unstoppable);
+    let result = crate::pixel_fixtures::encode_tga(
+        bytemuck::bytes_of(&0f32),
+        1,
+        1,
+        zenpixels::SampleLayout::GRAYF32,
+        Unstoppable,
+    );
     assert!(matches!(
         result.as_ref().map_err(|e| e.error()),
         Err(BitmapError::UnsupportedVariant(..))
@@ -2024,7 +2680,14 @@ fn tga_encode_unsupported_layout() {
 #[test]
 fn detect_format_tga() {
     let pixels = vec![255u8, 0, 0, 0, 255, 0];
-    let encoded = encode_tga(&pixels, 2, 1, PixelLayout::Rgb8, Unstoppable).unwrap();
+    let encoded = crate::pixel_fixtures::encode_tga(
+        &pixels,
+        2,
+        1,
+        zenpixels::SampleLayout::RGB8,
+        Unstoppable,
+    )
+    .unwrap();
     assert_eq!(detect_format(&encoded), Some(ImageFormat::Tga));
 }
 
@@ -2032,11 +2695,21 @@ fn detect_format_tga() {
 #[test]
 fn tga_auto_detect_decode() {
     let pixels = vec![255u8, 0, 0, 0, 255, 0];
-    let encoded = encode_tga(&pixels, 2, 1, PixelLayout::Rgb8, Unstoppable).unwrap();
+    let encoded = crate::pixel_fixtures::encode_tga(
+        &pixels,
+        2,
+        1,
+        zenpixels::SampleLayout::RGB8,
+        Unstoppable,
+    )
+    .unwrap();
     // decode() should auto-detect TGA from header heuristics and dispatch
     let decoded = decode(&encoded, Unstoppable).unwrap();
-    assert_eq!(decoded.layout, PixelLayout::Rgb8);
-    assert_eq!(decoded.pixels(), &pixels[..]);
+    assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGB8);
+    assert_eq!(
+        decoded.as_view().as_contiguous_bytes().unwrap(),
+        &pixels[..]
+    );
 }
 
 // ── HDR roundtrip tests ────────────────────────────────────────────
@@ -2095,13 +2768,20 @@ fn hdr_roundtrip_rgbf32() {
         (0.75, 0.75, 0.75),
     ];
     let pixels = make_rgbf32_pixels(&values);
-    let encoded = encode_hdr(&pixels, 5, 2, PixelLayout::RgbF32, Unstoppable).unwrap();
+    let encoded = crate::pixel_fixtures::encode_hdr(
+        &pixels,
+        5,
+        2,
+        zenpixels::SampleLayout::RGBF32,
+        Unstoppable,
+    )
+    .unwrap();
     let decoded = decode_hdr(&encoded, Unstoppable).unwrap();
-    assert_eq!(decoded.width, 5);
-    assert_eq!(decoded.height, 2);
-    assert_eq!(decoded.layout, PixelLayout::RgbF32);
+    assert_eq!(decoded.width(), 5);
+    assert_eq!(decoded.height(), 2);
+    assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGBF32);
 
-    let result = read_rgbf32_pixels(decoded.pixels());
+    let result = read_rgbf32_pixels(decoded.as_view().as_contiguous_bytes().unwrap());
     for (i, (&(er, eg, eb), &(ar, ag, ab))) in values.iter().zip(result.iter()).enumerate() {
         if er == 0.0 && eg == 0.0 && eb == 0.0 {
             assert_eq!(ar, 0.0, "pixel {i} R");
@@ -2119,12 +2799,19 @@ fn hdr_roundtrip_rgbf32() {
 #[test]
 fn hdr_1x1() {
     let pixels = make_rgbf32_pixels(&[(1.0, 2.0, 3.0)]);
-    let encoded = encode_hdr(&pixels, 1, 1, PixelLayout::RgbF32, Unstoppable).unwrap();
+    let encoded = crate::pixel_fixtures::encode_hdr(
+        &pixels,
+        1,
+        1,
+        zenpixels::SampleLayout::RGBF32,
+        Unstoppable,
+    )
+    .unwrap();
     let decoded = decode_hdr(&encoded, Unstoppable).unwrap();
-    assert_eq!(decoded.width, 1);
-    assert_eq!(decoded.height, 1);
-    assert_eq!(decoded.layout, PixelLayout::RgbF32);
-    let result = read_rgbf32_pixels(decoded.pixels());
+    assert_eq!(decoded.width(), 1);
+    assert_eq!(decoded.height(), 1);
+    assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGBF32);
+    let result = read_rgbf32_pixels(decoded.as_view().as_contiguous_bytes().unwrap());
     assert_f32_close(result[0].0, 1.0, "R");
     assert_f32_close(result[0].1, 2.0, "G");
     assert_f32_close(result[0].2, 3.0, "B");
@@ -2140,12 +2827,19 @@ fn hdr_wide_image() {
         values.push((v, v * 0.5, v * 0.25));
     }
     let pixels = make_rgbf32_pixels(&values);
-    let encoded = encode_hdr(&pixels, 64, 2, PixelLayout::RgbF32, Unstoppable).unwrap();
+    let encoded = crate::pixel_fixtures::encode_hdr(
+        &pixels,
+        64,
+        2,
+        zenpixels::SampleLayout::RGBF32,
+        Unstoppable,
+    )
+    .unwrap();
     let decoded = decode_hdr(&encoded, Unstoppable).unwrap();
-    assert_eq!(decoded.width, 64);
-    assert_eq!(decoded.height, 2);
+    assert_eq!(decoded.width(), 64);
+    assert_eq!(decoded.height(), 2);
 
-    let result = read_rgbf32_pixels(decoded.pixels());
+    let result = read_rgbf32_pixels(decoded.as_view().as_contiguous_bytes().unwrap());
     assert_eq!(result.len(), 128);
     for (i, (&(er, eg, eb), &(ar, ag, ab))) in values.iter().zip(result.iter()).enumerate() {
         assert_f32_close(ar, er, &format!("pixel {i} R"));
@@ -2173,7 +2867,14 @@ fn hdr_decode_truncated() {
 #[test]
 fn hdr_limits_reject() {
     let pixels = make_rgbf32_pixels(&vec![(1.0, 1.0, 1.0); 100]);
-    let encoded = encode_hdr(&pixels, 10, 10, PixelLayout::RgbF32, Unstoppable).unwrap();
+    let encoded = crate::pixel_fixtures::encode_hdr(
+        &pixels,
+        10,
+        10,
+        zenpixels::SampleLayout::RGBF32,
+        Unstoppable,
+    )
+    .unwrap();
     let limits = Limits {
         max_pixels: Some(50),
         ..Default::default()
@@ -2189,7 +2890,14 @@ fn hdr_limits_reject() {
 #[test]
 fn detect_format_hdr() {
     let pixels = make_rgbf32_pixels(&[(1.0, 1.0, 1.0)]);
-    let encoded = encode_hdr(&pixels, 1, 1, PixelLayout::RgbF32, Unstoppable).unwrap();
+    let encoded = crate::pixel_fixtures::encode_hdr(
+        &pixels,
+        1,
+        1,
+        zenpixels::SampleLayout::RGBF32,
+        Unstoppable,
+    )
+    .unwrap();
     assert_eq!(detect_format(&encoded), Some(ImageFormat::Hdr));
 
     // Also test raw magic bytes
@@ -2207,11 +2915,18 @@ fn detect_format_hdr() {
 #[test]
 fn hdr_auto_detect_decode() {
     let pixels = make_rgbf32_pixels(&[(0.5, 1.0, 1.5)]);
-    let encoded = encode_hdr(&pixels, 1, 1, PixelLayout::RgbF32, Unstoppable).unwrap();
+    let encoded = crate::pixel_fixtures::encode_hdr(
+        &pixels,
+        1,
+        1,
+        zenpixels::SampleLayout::RGBF32,
+        Unstoppable,
+    )
+    .unwrap();
     // decode() should auto-detect HDR from magic and dispatch
     let decoded = decode(&encoded, Unstoppable).unwrap();
-    assert_eq!(decoded.layout, PixelLayout::RgbF32);
-    let result = read_rgbf32_pixels(decoded.pixels());
+    assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGBF32);
+    let result = read_rgbf32_pixels(decoded.as_view().as_contiguous_bytes().unwrap());
     assert_f32_close(result[0].0, 0.5, "R");
     assert_f32_close(result[0].1, 1.0, "G");
     assert_f32_close(result[0].2, 1.5, "B");
@@ -2222,10 +2937,17 @@ fn hdr_auto_detect_decode() {
 fn hdr_encode_rgb8() {
     // Test Rgb8 -> HDR -> decode roundtrip
     let rgb8_pixels = vec![255u8, 128, 64, 0, 0, 0, 200, 100, 50];
-    let encoded = encode_hdr(&rgb8_pixels, 3, 1, PixelLayout::Rgb8, Unstoppable).unwrap();
+    let encoded = crate::pixel_fixtures::encode_hdr(
+        &rgb8_pixels,
+        3,
+        1,
+        zenpixels::SampleLayout::RGB8,
+        Unstoppable,
+    )
+    .unwrap();
     let decoded = decode_hdr(&encoded, Unstoppable).unwrap();
-    assert_eq!(decoded.layout, PixelLayout::RgbF32);
-    let result = read_rgbf32_pixels(decoded.pixels());
+    assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGBF32);
+    let result = read_rgbf32_pixels(decoded.as_view().as_contiguous_bytes().unwrap());
 
     // First pixel: 255/255=1.0, 128/255~0.502, 64/255~0.251
     assert_f32_close(result[0].0, 1.0, "px0 R");
@@ -2246,7 +2968,13 @@ fn hdr_encode_rgb8() {
 #[cfg(feature = "hdr")]
 #[test]
 fn hdr_encode_unsupported_layout() {
-    let result = encode_hdr(&[0u8; 4], 1, 1, PixelLayout::Rgba8, Unstoppable);
+    let result = crate::pixel_fixtures::encode_hdr(
+        &[0u8; 4],
+        1,
+        1,
+        zenpixels::SampleLayout::RGBA8,
+        Unstoppable,
+    );
     assert!(matches!(
         result.as_ref().map_err(|e| e.error()),
         Err(BitmapError::UnsupportedVariant(..))
@@ -2265,14 +2993,27 @@ fn hdr_cancellation() {
 
     // Encode should cancel
     let pixels = make_rgbf32_pixels(&vec![(1.0, 1.0, 1.0); 100]);
-    let result = encode_hdr(&pixels, 10, 10, PixelLayout::RgbF32, AlreadyStopped);
+    let result = crate::pixel_fixtures::encode_hdr(
+        &pixels,
+        10,
+        10,
+        zenpixels::SampleLayout::RGBF32,
+        AlreadyStopped,
+    );
     assert!(matches!(
         result.as_ref().map_err(|e| e.error()),
         Err(BitmapError::Cancelled(_))
     ));
 
     // Decode should cancel (use a valid encoded file)
-    let encoded = encode_hdr(&pixels, 10, 10, PixelLayout::RgbF32, Unstoppable).unwrap();
+    let encoded = crate::pixel_fixtures::encode_hdr(
+        &pixels,
+        10,
+        10,
+        zenpixels::SampleLayout::RGBF32,
+        Unstoppable,
+    )
+    .unwrap();
     let result = decode_hdr(&encoded, AlreadyStopped);
     assert!(matches!(
         result.as_ref().map_err(|e| e.error()),
@@ -2295,10 +3036,17 @@ fn hdr_1000x1000_roundtrip() {
             p
         })
         .collect();
-    let encoded = encode_hdr(&pixels, w, h, PixelLayout::RgbF32, Unstoppable).unwrap();
+    let encoded = crate::pixel_fixtures::encode_hdr(
+        &pixels,
+        w,
+        h,
+        zenpixels::SampleLayout::RGBF32,
+        Unstoppable,
+    )
+    .unwrap();
     let decoded = decode_hdr(&encoded, Unstoppable).unwrap();
-    assert_eq!(decoded.width, w);
-    assert_eq!(decoded.height, h);
+    assert_eq!(decoded.width(), w);
+    assert_eq!(decoded.height(), h);
 }
 
 #[cfg(feature = "pnm")]
@@ -2331,9 +3079,9 @@ fn deep_pnm_limits_count_both_sample_bytes() {
 fn deep_pam_normalizes_all_channels_and_roundtrips() {
     for maxval in [256_u32, 1023, 4095, 65535] {
         for (channels, layout) in [
-            (1, PixelLayout::Gray16),
-            (3, PixelLayout::Rgb16),
-            (4, PixelLayout::Rgba16),
+            (1, zenpixels::SampleLayout::GRAY16),
+            (3, zenpixels::SampleLayout::RGB16),
+            (4, zenpixels::SampleLayout::RGBA16),
         ] {
             let values: Vec<u16> = (0..channels * 4)
                 .map(|i| (i * maxval / (channels * 4 - 1)) as u16)
@@ -2343,7 +3091,7 @@ fn deep_pam_normalizes_all_channels_and_roundtrips() {
                     .into_bytes();
             input.extend(values.iter().flat_map(|v| v.to_be_bytes()));
             let decoded = decode(&input, Unstoppable).unwrap();
-            assert_eq!(decoded.layout, layout);
+            assert_eq!(decoded.format().layout(), layout);
             let expected: Vec<u8> = values
                 .iter()
                 .flat_map(|v| {
@@ -2351,12 +3099,21 @@ fn deep_pam_normalizes_all_channels_and_roundtrips() {
                 })
                 .collect();
             assert_eq!(
-                decoded.pixels(),
+                decoded.as_view().as_contiguous_bytes().unwrap(),
                 expected,
                 "maxval={maxval} channels={channels}"
             );
-            let pam = encode_pam(decoded.pixels(), 2, 2, layout, Unstoppable).unwrap();
-            assert_eq!(decode(&pam, Unstoppable).unwrap().pixels(), expected);
+            let pam =
+                encode_pnm_variant(decoded.as_view(), zenbitmaps::PnmVariant::Pam, Unstoppable)
+                    .unwrap();
+            assert_eq!(
+                decode(&pam, Unstoppable)
+                    .unwrap()
+                    .as_view()
+                    .as_contiguous_bytes()
+                    .unwrap(),
+                expected
+            );
         }
     }
 }

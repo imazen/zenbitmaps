@@ -6,24 +6,23 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zenbitmaps.txt 77 lines (supported surface) | zenbitmaps.features.txt 435 added (features: all,bmp,dib-jpeg,dib-png,farbfeld,hdr,ico,imgref,inventory,pnm,qoi,rgb,simd,std,tga,zencodec) | zenbitmaps.internal.txt 34 lines (34 hidden + 0 excluded-feature)
+# files: zenbitmaps.txt 46 lines (supported surface) | zenbitmaps.features.txt 419 added (features: all,bmp,dib-jpeg,dib-png,farbfeld,hdr,ico,imgref,inventory,pnm,qoi,rgb,simd,std,tga,zencodec) | zenbitmaps.internal.txt 38 lines (38 hidden + 0 excluded-feature)
 
 ## summary
 #
 #   pub modules                                 1
-#   pub types (struct/enum/trait/alias)         7
-#   free functions                              3
-#   inherent methods                            9
-#   struct fields                              13
-#   enum variants                              34
+#   pub types (struct/enum/trait/alias)         5
+#   free functions                              4
+#   struct fields                               8
+#   enum variants                              20
 #   re-exports                                  3
-#   trait roster entries (type × trait)        27
-#   auto-trait-complete types                   6
+#   trait roster entries (type × trait)        19
+#   auto-trait-complete types                   4
 #
 # per-module pub lines:
-#   (root)                           70
+#   (root)                           41
 
-## items (70 lines)
+## items (41 lines)
 
 pub mod zenbitmaps
 pub use At
@@ -40,13 +39,11 @@ pub BitmapError::DimensionsTooLarge::height: u32
 pub BitmapError::DimensionsTooLarge::width: u32
 pub BitmapError::InvalidData(alloc::string::String)
 pub BitmapError::InvalidHeader(alloc::string::String)
-pub BitmapError::LayoutMismatch
-pub BitmapError::LayoutMismatch::actual: PixelLayout
-pub BitmapError::LayoutMismatch::expected: PixelLayout
 pub BitmapError::LimitExceeded(alloc::string::String)
 pub BitmapError::OutOfMemory(alloc::string::String)
 pub BitmapError::UnexpectedEof
 pub BitmapError::UnrecognizedFormat
+pub BitmapError::Unrepresentable(&'static str)
 pub BitmapError::UnsupportedVariant(UnsupportedKind, alloc::string::String)
 #[non_exhaustive] pub enum ImageFormat
 pub ImageFormat::Bmp
@@ -55,56 +52,27 @@ pub ImageFormat::Hdr
 pub ImageFormat::Pnm
 pub ImageFormat::Qoi
 pub ImageFormat::Tga
-#[non_exhaustive] pub enum PixelLayout
-pub PixelLayout::Bgr8
-pub PixelLayout::Bgra8
-pub PixelLayout::Bgrx8
-pub PixelLayout::Gray16
-pub PixelLayout::Gray8
-pub PixelLayout::GrayAlpha16
-pub PixelLayout::GrayAlpha8
-pub PixelLayout::GrayF32
-pub PixelLayout::Rgb16
-pub PixelLayout::Rgb8
-pub PixelLayout::RgbF32
-pub PixelLayout::Rgba16
-pub PixelLayout::Rgba8
-pub PixelLayout::XyzF32
-pub fn PixelLayout::bytes_per_pixel(&self) -> usize
-pub fn PixelLayout::channels(&self) -> usize
-pub fn PixelLayout::is_memory_compatible(&self, PixelLayout) -> bool
 #[non_exhaustive] pub enum UnsupportedKind
 pub UnsupportedKind::Feature
 pub UnsupportedKind::Type
-pub struct DecodeOutput<'a>
-pub DecodeOutput::height: u32
-pub DecodeOutput::layout: PixelLayout
-pub DecodeOutput::width: u32
-pub fn DecodeOutput<'a>::as_pixel_view(&self) -> core::result::Result<zenpixels::pixel::view::PixelView<'_>, whereat::at::At<zenpixels::pixel_ops::BufferError>>
-pub fn DecodeOutput<'a>::into_owned(self) -> DecodeOutput<'static>
-pub fn DecodeOutput<'a>::into_pixel_buf(self) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<zenpixels::pixel_ops::BufferError>>
-pub fn DecodeOutput<'a>::is_borrowed(&self) -> bool
-pub fn DecodeOutput<'a>::pixel_format(&self) -> zenpixels::color::PixelFormat
-pub fn DecodeOutput<'a>::pixels(&self) -> &[u8]
 pub struct Limits
 pub Limits::max_height: core::option::Option<u64>
 pub Limits::max_memory_bytes: core::option::Option<u64>
 pub Limits::max_pixels: core::option::Option<u64>
 pub Limits::max_width: core::option::Option<u64>
-pub fn decode(&[u8], impl enough::Stop) -> Result<DecodeOutput<'_>>
-pub fn decode_with_limits<'a>(&'a [u8], &'a Limits, impl enough::Stop) -> Result<DecodeOutput<'a>>
+pub fn decode(&[u8], impl enough::Stop) -> Result<zenpixels::pixel::PixelCow<'_>>
+pub fn decode_into(&[u8], zenpixels::pixel::view::PixelViewMut<'_>, impl enough::Stop) -> Result<()>
+pub fn decode_with_limits<'a>(&'a [u8], &Limits, impl enough::Stop) -> Result<zenpixels::pixel::PixelCow<'a>>
 pub fn detect_format(&[u8]) -> core::option::Option<ImageFormat>
 pub type Result<T> = core::result::Result<T, whereat::at::At<BitmapError>>
 
-## trait impls (6 types)
+## trait impls (4 types)
 
 BitmapError: Debug, Display, Error, From<enough::reason::StopReason>
-DecodeOutput<'a>: Clone, Debug
 ImageFormat: Clone, Copy, Debug, Eq, Hash, PartialEq
 Limits: Clone, Debug, Default, PartialEq
-PixelLayout: Clone, Copy, Debug, Eq, Hash, PartialEq
 UnsupportedKind: Clone, Copy, Debug, Eq, PartialEq
 
 ## auto traits
 
-6 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+4 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe

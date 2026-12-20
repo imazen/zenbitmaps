@@ -116,7 +116,7 @@ fn all_available_formats_accept_strided_fixtures_and_honor_contracts() {
         .flat_map(|v| v.to_ne_bytes())
         .collect();
         check(
-            HdrEncoderConfig::new(),
+            HdrEncoderConfig::new().with_sample_policy(zenbitmaps::HdrSamplePolicy::Quantize),
             HdrDecoderConfig::new(),
             PixelView::new(&bytes, 2, 2, 36, &formats::RGBF32_LINEAR).unwrap(),
         );
@@ -225,7 +225,10 @@ fn pnm_bgra_keeps_alpha_and_failed_rows_cannot_finish() {
     rows.push_rows(pixels()).unwrap();
     assert_eq!(rows.finish().unwrap().data(), whole.data());
     let raw = zenbitmaps::decode(whole.data(), enough::Unstoppable).unwrap();
-    assert_eq!(raw.pixels(), &[20, 80, 140, 42]);
+    assert_eq!(
+        raw.as_view().as_contiguous_bytes().unwrap(),
+        &[20, 80, 140, 42]
+    );
 
     let mut rows = cfg.job().row_encoder(&decl).unwrap();
     rows.push_rows(pixels()).unwrap();

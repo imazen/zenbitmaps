@@ -14,13 +14,15 @@
 #![cfg(all(feature = "pnm", feature = "farbfeld"))]
 #![cfg(all(feature = "zencodec", feature = "std"))]
 
+#[path = "support/pixels.rs"]
+mod pixel_fixtures;
+
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::borrow::Cow;
 use std::num::NonZeroU32;
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicUsize, Ordering};
 
 use enough::Unstoppable;
-use zenbitmaps::PixelLayout;
 #[cfg(any(feature = "hdr", feature = "tga"))]
 use zencodec::decode::StreamingDecode;
 use zencodec::decode::{
@@ -413,9 +415,15 @@ fn streaming_decoders_zero_steady_allocs_and_bounded_peak_ram() {
     let gray = noise((w * h) as usize, 1);
     let rgb = noise((w * h * 3) as usize, 2);
     let rgba = noise((w * h * 4) as usize, 3);
-    let pgm = zenbitmaps::encode_pgm(&gray, w, h, PixelLayout::Gray8, Unstoppable).unwrap();
-    let ppm = zenbitmaps::encode_ppm(&rgb, w, h, PixelLayout::Rgb8, Unstoppable).unwrap();
-    let pam = zenbitmaps::encode_pam(&rgba, w, h, PixelLayout::Rgba8, Unstoppable).unwrap();
+    let pgm =
+        crate::pixel_fixtures::encode_pgm(&gray, w, h, zenpixels::SampleLayout::GRAY8, Unstoppable)
+            .unwrap();
+    let ppm =
+        crate::pixel_fixtures::encode_ppm(&rgb, w, h, zenpixels::SampleLayout::RGB8, Unstoppable)
+            .unwrap();
+    let pam =
+        crate::pixel_fixtures::encode_pam(&rgba, w, h, zenpixels::SampleLayout::RGBA8, Unstoppable)
+            .unwrap();
 
     let mut p4 = format!("P4\n{w} {h}\n").into_bytes();
     p4.extend(noise((w as usize / 8) * h as usize, 4));
@@ -427,9 +435,23 @@ fn streaming_decoders_zero_steady_allocs_and_bounded_peak_ram() {
         .iter()
         .flat_map(|&v| (v as f32 / 255.0).to_ne_bytes())
         .collect();
-    let pfm = zenbitmaps::encode_pfm(&pfm_floats, w, h, PixelLayout::RgbF32, Unstoppable).unwrap();
+    let pfm = crate::pixel_fixtures::encode_pfm(
+        &pfm_floats,
+        w,
+        h,
+        zenpixels::SampleLayout::RGBF32,
+        Unstoppable,
+    )
+    .unwrap();
 
-    let ff = zenbitmaps::encode_farbfeld(&rgba, w, h, PixelLayout::Rgba8, Unstoppable).unwrap();
+    let ff = crate::pixel_fixtures::encode_farbfeld(
+        &rgba,
+        w,
+        h,
+        zenpixels::SampleLayout::RGBA8,
+        Unstoppable,
+    )
+    .unwrap();
 
     #[allow(clippy::type_complexity)]
     let check_zero = |name: &str,
@@ -505,8 +527,14 @@ fn streaming_decoders_zero_steady_allocs_and_bounded_peak_ram() {
 
     #[cfg(feature = "hdr")]
     {
-        let hdr =
-            zenbitmaps::encode_hdr(&pfm_floats, w, h, PixelLayout::RgbF32, Unstoppable).unwrap();
+        let hdr = crate::pixel_fixtures::encode_hdr(
+            &pfm_floats,
+            w,
+            h,
+            zenpixels::SampleLayout::RGBF32,
+            Unstoppable,
+        )
+        .unwrap();
         check_zero(
             "HDR RLE",
             measure_incremental_steady(zenbitmaps::HdrDecoderConfig::new(), &hdr, cap),
@@ -517,7 +545,14 @@ fn streaming_decoders_zero_steady_allocs_and_bounded_peak_ram() {
 
     #[cfg(feature = "qoi")]
     {
-        let qoi = zenbitmaps::encode_qoi(&rgba, w, h, PixelLayout::Rgba8, Unstoppable).unwrap();
+        let qoi = crate::pixel_fixtures::encode_qoi(
+            &rgba,
+            w,
+            h,
+            zenpixels::SampleLayout::RGBA8,
+            Unstoppable,
+        )
+        .unwrap();
         check_zero(
             "QOI RGBA",
             measure_incremental_steady(zenbitmaps::QoiDecoderConfig::new(), &qoi, cap),
@@ -586,7 +621,14 @@ fn streaming_decoders_zero_steady_allocs_and_bounded_peak_ram() {
     let frame_f32_rgba_bytes = (bw * bh * 16) as usize; // 4,194,304 B (4 MiB)
 
     // 2a. push_decoder peak RAM
-    let big_ppm = zenbitmaps::encode_ppm(&big_rgb, bw, bh, PixelLayout::Rgb8, Unstoppable).unwrap();
+    let big_ppm = crate::pixel_fixtures::encode_ppm(
+        &big_rgb,
+        bw,
+        bh,
+        zenpixels::SampleLayout::RGB8,
+        Unstoppable,
+    )
+    .unwrap();
     let (_, _, peak_ppm_push) = measure_allocs(|| {
         let mut sink = StripHashSink::new(16);
         zenbitmaps::PnmDecoderConfig::new()
@@ -627,8 +669,14 @@ fn streaming_decoders_zero_steady_allocs_and_bounded_peak_ram() {
             .iter()
             .flat_map(|&v| (v as f32 / 64.0).to_ne_bytes())
             .collect();
-        let big_hdr =
-            zenbitmaps::encode_hdr(&big_f32, bw, bh, PixelLayout::RgbF32, Unstoppable).unwrap();
+        let big_hdr = crate::pixel_fixtures::encode_hdr(
+            &big_f32,
+            bw,
+            bh,
+            zenpixels::SampleLayout::RGBF32,
+            Unstoppable,
+        )
+        .unwrap();
         let (_, _, peak_hdr_push) = measure_allocs(|| {
             let mut sink = StripHashSink::new(16);
             zenbitmaps::HdrDecoderConfig::new()
@@ -691,8 +739,14 @@ fn streaming_decoders_zero_steady_allocs_and_bounded_peak_ram() {
     // 2b. StillStreamPump transcode (QOI -> PNM) with drained output: O(strip) peak RAM!
     #[cfg(feature = "qoi")]
     {
-        let big_qoi =
-            zenbitmaps::encode_qoi(&big_rgba, bw, bh, PixelLayout::Rgba8, Unstoppable).unwrap();
+        let big_qoi = crate::pixel_fixtures::encode_qoi(
+            &big_rgba,
+            bw,
+            bh,
+            zenpixels::SampleLayout::RGBA8,
+            Unstoppable,
+        )
+        .unwrap();
         let mut total_out_bytes = 0usize;
         let (_, _, peak_pump) = measure_allocs(|| {
             let dec = zenbitmaps::QoiDecoderConfig::new()

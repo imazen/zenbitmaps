@@ -1,6 +1,9 @@
 //! Replay seed inputs from `fuzz/regression/` through every fuzz target
 //! entry point. Shared scaffolding lives in `zen-fuzz-regress`.
 
+#[path = "support/pixels.rs"]
+mod pixel_fixtures;
+
 use std::path::Path;
 use zenutils_fuzz::RegressionSuite;
 
@@ -66,65 +69,51 @@ fn fuzz_regression() {
             let _ = zenbitmaps::decode_farbfeld(input, enough::Unstoppable);
         })
         .target("roundtrip", |_input| {
-            // Mirror fuzz/fuzz_targets/fuzz_roundtrip.rs exactly, INCLUDING its
+            // Mirror the typed encoder paths in fuzz/fuzz_targets/fuzz_roundtrip.rs, INCLUDING the
             // pixel-equality asserts — a bare "does not panic" replay would not
             // catch a lossy roundtrip (e.g. zenbitmaps#10, where 16-bit ASCII
             // PPM decoded to a 6-byte "Rgb8" buffer that `encode_pam` truncated
             // back to 3 bytes). The asserts ARE the regression gate.
             #[cfg(feature = "pnm")]
             {
-                use zenbitmaps::{decode, encode_pam};
+                use zenbitmaps::decode;
                 if let Ok(decoded) = decode(_input, enough::Unstoppable)
-                    && let Ok(reencoded) = encode_pam(
-                        decoded.pixels(),
-                        decoded.width,
-                        decoded.height,
-                        decoded.layout,
+                    && let Ok(reencoded) = zenbitmaps::encode_pnm_variant(
+                        decoded.as_view(),
+                        zenbitmaps::PnmVariant::Pam,
                         enough::Unstoppable,
                     )
                 {
                     let decoded2 = decode(&reencoded, enough::Unstoppable)
                         .expect("re-encoded PAM must decode");
                     assert_eq!(
-                        decoded.pixels(),
-                        decoded2.pixels(),
+                        decoded.as_view().as_contiguous_bytes().unwrap(),
+                        decoded2.as_view().as_contiguous_bytes().unwrap(),
                         "PNM PAM roundtrip pixel mismatch"
                     );
-                    assert_eq!(decoded.width, decoded2.width);
-                    assert_eq!(decoded.height, decoded2.height);
+                    assert_eq!(decoded.width(), decoded2.width());
+                    assert_eq!(decoded.height(), decoded2.height());
                 }
             }
             #[cfg(feature = "bmp")]
             {
-                use zenbitmaps::{PixelLayout, decode_bmp, encode_bmp, encode_bmp_rgba};
+                use zenbitmaps::decode_bmp;
                 if let Ok(decoded) = decode_bmp(_input, enough::Unstoppable) {
-                    let reencoded = if decoded.layout == PixelLayout::Rgba8 {
-                        encode_bmp_rgba(
-                            decoded.pixels(),
-                            decoded.width,
-                            decoded.height,
-                            decoded.layout,
-                            enough::Unstoppable,
-                        )
-                    } else {
-                        encode_bmp(
-                            decoded.pixels(),
-                            decoded.width,
-                            decoded.height,
-                            decoded.layout,
-                            enough::Unstoppable,
-                        )
-                    };
+                    let reencoded = zenbitmaps::encode_bmp_view(
+                        decoded.as_view(),
+                        zenbitmaps::BmpRasterOptions::new(),
+                        enough::Unstoppable,
+                    );
                     if let Ok(reencoded) = reencoded {
                         let decoded2 = decode_bmp(&reencoded, enough::Unstoppable)
                             .expect("re-encoded BMP must decode");
                         assert_eq!(
-                            decoded.pixels(),
-                            decoded2.pixels(),
+                            decoded.as_view().as_contiguous_bytes().unwrap(),
+                            decoded2.as_view().as_contiguous_bytes().unwrap(),
                             "BMP roundtrip pixel mismatch"
                         );
-                        assert_eq!(decoded.width, decoded2.width);
-                        assert_eq!(decoded.height, decoded2.height);
+                        assert_eq!(decoded.width(), decoded2.width());
+                        assert_eq!(decoded.height(), decoded2.height());
                     }
                 }
             }

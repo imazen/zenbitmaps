@@ -67,6 +67,23 @@ pub(crate) fn encode_view(
         return Err(at!(BitmapError::DimensionsTooLarge { width, height }));
     }
     if format == &PixelFormat::GRAY8_SRGB {
+        if options.gray_encoding == super::variants::BmpGrayEncoding::Implicit {
+            let stride = (width as usize)
+                .checked_add(3)
+                .map(|n| n & !3)
+                .ok_or_else(|| at!(BitmapError::DimensionsTooLarge { width, height }))?;
+            stop.check().map_err(|r| at!(BitmapError::from(r)))?;
+            let (mut output, pixel_end) = start_bmp(width, height, stride, 8, None, false)?;
+            options.write_raster_fields(&mut output, height)?;
+            let offset = output.len();
+            output.resize(pixel_end, 0);
+            for (file_row, row) in output[offset..].chunks_exact_mut(stride).enumerate() {
+                stop.check().map_err(|r| at!(BitmapError::from(r)))?;
+                row[..width as usize]
+                    .copy_from_slice(view.row(options.source_y(file_row as u32, height)));
+            }
+            return Ok(output);
+        }
         let palette = PixelFormat::RGB8_SRGB;
         let palette = PixelView::from_bytes(&GRAY_PALETTE, 256, 1, &palette)
             .expect("the grayscale table contains 256 RGB entries");
@@ -84,18 +101,20 @@ pub(crate) fn encode_view(
             "BMP requires RGB8 or straight RGBA8 with sRGB or an RGB ICC profile".into()
         ))
     };
+    let padding = format == &PixelFormat::BGRX8_SRGB;
     let (bpp, swap) = match (format.layout(), format.alpha()) {
         (SampleLayout::RGB8, AlphaMode::None) => (3, true),
         (SampleLayout::BGR8, AlphaMode::None) => (3, false),
         (SampleLayout::RGBA8, AlphaMode::Straight) => (4, true),
         (SampleLayout::BGRA8, AlphaMode::Straight) => (4, false),
+        _ if padding => (4, false),
         _ => return Err(unsupported()),
     };
     let profile = match format.color() {
         ColorSpace::Icc {
             profile, intent, ..
         } => Some(EmbeddedProfile::new(profile, *intent).ok_or_else(unsupported)?),
-        color if color == &ColorSpace::SRGB || color == &ColorSpace::SRGB_ALPHA => None,
+        color if padding || color == &ColorSpace::SRGB || color == &ColorSpace::SRGB_ALPHA => None,
         _ => return Err(unsupported()),
     };
     stop.check()
@@ -120,6 +139,12 @@ pub(crate) fn encode_view(
         match (swap, bpp) {
             (true, 3) => crate::swizzle::bgr_to_rgb_into(src, dst),
             (true, 4) => crate::swizzle::swap_rb_4_into(src, dst),
+            _ if padding => {
+                dst.copy_from_slice(src);
+                for pixel in dst.as_chunks_mut::<4>().0 {
+                    pixel[3] = 255;
+                }
+            }
             _ => dst.copy_from_slice(src),
         }
     }

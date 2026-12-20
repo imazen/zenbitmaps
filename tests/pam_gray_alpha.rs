@@ -1,6 +1,9 @@
 #![cfg(feature = "pnm")]
+#[path = "support/pixels.rs"]
+mod pixel_fixtures;
+
 use enough::Unstoppable;
-use zenbitmaps::{PixelLayout, decode, encode_pam};
+use zenbitmaps::decode;
 #[cfg(feature = "zencodec")]
 use zenpixels::PixelFormat;
 use zenpixels::SampleLayout;
@@ -13,40 +16,46 @@ fn pam_preserves_standard_bilevel_alpha_and_deep_alpha_tuples() {
     for (file, layout, expected, samples) in [
         (
             &black_and_white[..],
-            PixelLayout::GrayAlpha8,
+            zenpixels::SampleLayout::GRAYA8,
             &[0, 0, 255, 255, 255, 0][..],
             SampleLayout::GRAYA8,
         ),
         (
             &gray_alpha[..],
-            PixelLayout::GrayAlpha16,
+            zenpixels::SampleLayout::GRAYA16,
             expected_u16.as_flattened(),
             SampleLayout::GRAYA16,
         ),
     ] {
         let decoded = decode(file, Unstoppable).unwrap();
-        let format = decoded.pixel_format();
-        assert_eq!(decoded.layout, layout);
+        let format = decoded.format();
         assert_eq!(format.layout(), samples);
         assert_eq!(format.alpha(), zenpixels::AlphaMode::Straight);
-        assert_eq!(decoded.pixels(), expected);
+        assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap(), expected);
 
-        let encoded = encode_pam(decoded.pixels(), 3, 1, layout, Unstoppable).unwrap();
+        let encoded = crate::pixel_fixtures::encode_pam(
+            decoded.as_view().as_contiguous_bytes().unwrap(),
+            3,
+            1,
+            layout,
+            Unstoppable,
+        )
+        .unwrap();
         assert!(
             encoded
                 .windows(b"TUPLTYPE GRAYSCALE_ALPHA".len())
                 .any(|bytes| bytes == b"TUPLTYPE GRAYSCALE_ALPHA")
         );
         let roundtrip = decode(&encoded, Unstoppable).unwrap();
-        assert_eq!(roundtrip.pixel_format(), format);
-        assert_eq!(roundtrip.pixels(), expected);
+        assert_eq!(roundtrip.format(), format);
+        assert_eq!(roundtrip.as_view().as_contiguous_bytes().unwrap(), expected);
         #[cfg(feature = "zencodec")]
         {
             use zenbitmaps::PnmEncoderConfig;
             use zencodec::encode::{
                 EncodeDeclaration, EncodeJob, Encoder, EncoderConfig, RowEncoder,
             };
-            let view = decoded.as_pixel_view().unwrap();
+            let view = decoded.as_view();
             let job = || PnmEncoderConfig::new().job();
             let direct = job().encoder().unwrap().encode(view.clone()).unwrap();
             let mut stream = job()
@@ -54,7 +63,7 @@ fn pam_preserves_standard_bilevel_alpha_and_deep_alpha_tuples() {
                 .unwrap();
             stream.push_rows(view).unwrap();
             assert_eq!(stream.finish().unwrap().data(), direct.data());
-            check_decode_paths(file, &format, expected);
+            check_decode_paths(file, format, expected);
         }
     }
 }
@@ -187,7 +196,14 @@ fn pam_header_whitespace_is_shared_by_display_and_code_decoders() {
         b"P7\nWIDTH\t2\nHEIGHT\t1\nDEPTH\t1\nMAXVAL\t255\nTUPLTYPE\tGRAYSCALE\nENDHDR\n\x45\x83";
     let info = zenbitmaps::inspect_pam(data).unwrap();
     assert_eq!(info.tuple_type(), "GRAYSCALE");
-    assert_eq!(decode(data, Unstoppable).unwrap().pixels(), &[0x45, 0x83]);
+    assert_eq!(
+        decode(data, Unstoppable)
+            .unwrap()
+            .as_view()
+            .as_contiguous_bytes()
+            .unwrap(),
+        &[0x45, 0x83]
+    );
     let (codes_info, codes) = zenbitmaps::decode_pam_codes(data, None, Unstoppable).unwrap();
     assert_eq!(codes_info, info);
     assert_eq!(codes.as_view().row(0), &[0x45, 0x83]);

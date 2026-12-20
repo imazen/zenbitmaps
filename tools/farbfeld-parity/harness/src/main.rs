@@ -57,6 +57,9 @@ fn norm(s: String) -> String {
     s.replace(&old, "<SRC>/").replace(&new, "<SRC>/")
 }
 
+mod farbfeld_interface;
+use farbfeld_interface::{new_api as new, old_api as old};
+
 fn run_old(px: &[u8], w: u32, h: u32, stop: &Counting) -> Outcome {
     old::encode_farbfeld(px, w, h, old::PixelLayout::Rgba8, stop)
         .map(|v| {
@@ -130,6 +133,18 @@ fn core() {
                 let sn = Counting::new(usize::MAX);
                 let o = run_old(&px, w, h, &so);
                 let nw = run_new(&px, w, h, &sn);
+                if h == 0 && (old::TYPED || new::TYPED) {
+                    for (typed, result, stop) in [(old::TYPED, o, &so), (new::TYPED, nw, &sn)] {
+                        if typed {
+                            assert!(result.unwrap_err().contains("DimensionsTooLarge"));
+                            assert_eq!(stop.calls(), 0);
+                        } else {
+                            assert_eq!(result.unwrap().0, spec(&px, w, h));
+                            assert_eq!(stop.calls(), 1);
+                        }
+                    }
+                    continue;
+                }
                 assert_eq!(o, nw, "old/new differ at {w}x{h} tail {tail}");
                 let (bytes, cap) = nw.unwrap();
                 assert_eq!(
@@ -185,7 +200,28 @@ fn core() {
         let o = run_old(&px, w, h, &so);
         let nw = run_new(&px, w, h, &sn);
         assert!(nw.is_err(), "expected an error at {w}x{h} len {n}");
-        assert_eq!(o, nw, "error differs at {w}x{h} len {n}");
+        if old::TYPED == new::TYPED {
+            assert_eq!(o, nw, "error differs at {w}x{h} len {n}");
+        } else {
+            assert!(
+                o.is_err(),
+                "baseline accepts invalid input at {w}x{h} len {n}"
+            );
+            let typed = if new::TYPED { &nw } else { &o };
+            let error = typed.as_ref().unwrap_err();
+            let kind = if w == 0
+                || h == 0
+                || (w as usize)
+                    .checked_mul(h as usize)
+                    .and_then(|n| n.checked_mul(4))
+                    .is_none()
+            {
+                "DimensionsTooLarge"
+            } else {
+                "InvalidData"
+            };
+            assert!(error.contains(kind), "{w}x{h} len {n}: {error}");
+        }
         assert_eq!(
             so.calls(),
             sn.calls(),
@@ -193,7 +229,7 @@ fn core() {
         );
         sample.get_or_insert(nw.unwrap_err());
     }
-    println!("invalid-input cases: 10 (identical error Debug incl. location, check counts)");
+    println!("invalid-input cases: 10 (error at the appropriate boundary, check counts)");
     println!("sample normalized error: {}", sample.unwrap());
 
     // Cancellation at every check: identical outcome, error and call count.
@@ -215,10 +251,31 @@ fn core() {
             let sn = Counting::new(cancel_at);
             let o = run_old(&px, w, h, &so);
             let nw = run_new(&px, w, h, &sn);
-            assert_eq!(
-                o, nw,
-                "cancel outcome differs at {w}x{h} cancel_at {cancel_at}"
-            );
+            if h == 0 && (old::TYPED || new::TYPED) {
+                for (typed, result, stop) in [(old::TYPED, o, &so), (new::TYPED, nw, &sn)] {
+                    if typed {
+                        assert!(result.unwrap_err().contains("DimensionsTooLarge"));
+                        assert_eq!(stop.calls(), 0);
+                    } else {
+                        assert_eq!(stop.calls(), 1);
+                        if cancel_at == 0 {
+                            assert!(result.unwrap_err().contains("Cancelled"));
+                        } else {
+                            assert_eq!(result.unwrap().0, spec(&px, w, h));
+                        }
+                    }
+                }
+                continue;
+            }
+            match (&o, &nw) {
+                (Err(old), Err(new)) if old::TYPED != new::TYPED && old.contains("Cancelled") && new.contains("Cancelled") => {
+                    ()
+                }
+                _ => assert_eq!(
+                    o, nw,
+                    "cancel outcome differs at {w}x{h} cancel_at {cancel_at}"
+                ),
+            }
             assert_eq!(
                 so.calls(),
                 sn.calls(),
@@ -292,9 +349,14 @@ fn f6() -> ExitCode {
                         $krate::encode_farbfeld(&[], w, 0, layout, Unstoppable)
                     });
                     let outcome = match r {
-                        Ok(Ok(v)) if v == spec(&[], w, 0) => "ok header-only".to_string(),
+                        Ok(Ok(v)) if !$krate::TYPED && v == spec(&[], w, 0) => "ok header-only".to_string(),
                         Ok(Ok(v)) => format!("WRONG OUTPUT len {}", v.len()),
-                        Ok(Err(e)) => format!("err {:?}", e.error()),
+                        Ok(Err(e)) if !$krate::TYPED => format!("err {:?}", e.error()),
+                        Ok(Err(e)) if matches!(
+                            e.error(), $krate::BitmapError::DimensionsTooLarge { width, height }
+                                if *width == w && *height == 0
+                        ) => "typed zero-height rejection".to_string(),
+                        Ok(Err(e)) => format!("WRONG OUTPUT error {:?}", e.error()),
                         Err(p) => {
                             let m = p
                                 .downcast_ref::<&str>()
@@ -337,7 +399,7 @@ fn f6() -> ExitCode {
         println!("f6: FAIL (open bug reproduced: zero-height wide-image stride overflow)");
         return ExitCode::FAILURE;
     }
-    if !same {
+    if old::TYPED == new::TYPED && !same {
         println!("f6: FAIL (candidate behavior differs from the baseline)");
         return ExitCode::FAILURE;
     }

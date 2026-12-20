@@ -403,6 +403,7 @@ impl zencodec::encode::Encoder for BmpEncoder {
     }
 
     fn encode(self, pixels: PixelView<'_>) -> Result<EncodeOutput, Self::Error> {
+        crate::require_display_order(&pixels).map_err(zencodec::CodecError::of)?;
         self.encode_slice(pixels)
     }
 }

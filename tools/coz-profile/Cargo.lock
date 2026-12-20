@@ -201,6 +201,7 @@ dependencies = [
  "coz",
  "enough",
  "zenbitmaps",
+ "zenpixels",
 ]
 
 [[package]]

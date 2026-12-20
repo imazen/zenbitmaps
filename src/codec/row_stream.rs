@@ -31,7 +31,7 @@ pub(crate) enum RowFile {
     #[cfg(feature = "farbfeld")]
     Farbfeld(PixelLayout),
     #[cfg(feature = "hdr")]
-    Hdr(crate::hdr::encode::HdrSamples),
+    Hdr(crate::hdr::encode::HdrSamples, crate::HdrSamplePolicy),
 }
 
 impl RowFile {
@@ -63,7 +63,7 @@ impl RowFile {
                 Ok(v)
             }
             #[cfg(feature = "hdr")]
-            Self::Hdr(samples) => {
+            Self::Hdr(samples, _) => {
                 let mut v = Vec::new();
                 let primaries = crate::hdr::encode::custom_primaries(format);
                 crate::hdr::encode::write_header(&mut v, width, height, samples, primaries);
@@ -96,15 +96,18 @@ impl RowFile {
                 crate::farbfeld::append_rows(pixels, width, rows, layout, out, stop)
             }
             #[cfg(feature = "hdr")]
-            Self::Hdr(layout) => crate::hdr::encode::append_rows_with_scratch(
-                pixels,
-                width,
-                rows,
-                layout,
-                rgbe_scratch,
-                out,
-                stop,
-            ),
+            Self::Hdr(layout, policy) => {
+                crate::hdr::encode::validate_packed_samples(pixels, layout, policy, stop)?;
+                crate::hdr::encode::append_rows_with_scratch(
+                    pixels,
+                    width,
+                    rows,
+                    layout,
+                    rgbe_scratch,
+                    out,
+                    stop,
+                )
+            }
         }
     }
 }
@@ -153,7 +156,7 @@ impl RowStream {
             .map_err(CodecError::of)?;
         #[cfg(feature = "hdr")]
         let rgbe_scratch = match file {
-            RowFile::Hdr(samples) => {
+            RowFile::Hdr(samples, _) => {
                 crate::hdr::encode::EncodeScratch::new(width as usize, height as usize, samples)
                     .map_err(CodecError::of)?
             }

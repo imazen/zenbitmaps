@@ -49,3 +49,8 @@ features now live on `zenpixels`.
 types. The façade enables only `pnm` on its default bitmap dependency.
 
 Dual-licensed under MIT or Apache-2.0.
+
+`PnmIntegerOptions` requires exact normalized samples by default. Use
+`PnmSamplePolicy::Round` for MAXVAL rounding, `PnmAlphaPolicy::Discard` for
+dropping straight alpha, and `PnmGrayPolicy::WeightedLuma` for intentional
+RGB8-to-PGM reduction. The exact-code APIs work directly with file codes.

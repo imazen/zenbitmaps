@@ -8,12 +8,14 @@
 
 pub(crate) mod decode;
 mod encode;
+pub(crate) use encode::encode_view;
 
 use crate::alloc_util::AllocPref;
 use crate::decode::DecodeOutput;
 use crate::error::BitmapError;
 use crate::limits::{self, Limits};
 use crate::pixel::PixelLayout;
+#[cfg(feature = "zencodec")]
 use alloc::vec::Vec;
 use enough::Stop;
 use whereat::at;
@@ -74,6 +76,7 @@ pub(crate) fn append_rows(
 }
 
 /// Encode pixels as farbfeld.
+#[cfg(feature = "zencodec")]
 pub(crate) fn encode(
     pixels: &[u8],
     width: u32,

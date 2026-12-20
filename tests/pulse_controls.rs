@@ -11,6 +11,10 @@
     feature = "hdr"
 ))]
 #![cfg(feature = "zencodec")]
+
+#[path = "support/pixels.rs"]
+mod pixel_fixtures;
+
 use std::borrow::Cow;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -243,7 +247,7 @@ fn every_format_polls_the_retained_and_borrowed_pulse() {
             .collect();
         check_format(
             "hdr",
-            HdrEncoderConfig::new(),
+            HdrEncoderConfig::new().with_sample_policy(zenbitmaps::HdrSamplePolicy::Quantize),
             HdrDecoderConfig::new(),
             PixelView::new(&floats, w, h, w as usize * 12, &formats::RGBF32_LINEAR).unwrap(),
         );
@@ -253,11 +257,11 @@ fn every_format_polls_the_retained_and_borrowed_pulse() {
 #[cfg(feature = "pnm")]
 #[test]
 fn negotiated_decode_polls_within_a_wide_row() {
-    let data = zenbitmaps::encode_ppm(
+    let data = crate::pixel_fixtures::encode_ppm(
         &vec![42; 12_000 * 3],
         12_000,
         1,
-        zenbitmaps::PixelLayout::Rgb8,
+        zenpixels::SampleLayout::RGB8,
         enough::Unstoppable,
     )
     .unwrap();

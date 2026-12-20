@@ -208,11 +208,24 @@ def main():
     harness = scratch / "harness"
     (harness / "src").mkdir(parents=True)
     manifest = (TOOL / "harness" / "Cargo.toml.in").read_text()
+    api = {}
     for side in ("old", "new"):
+        lib = (scratch / side / "src" / "lib.rs").read_text()
+        api[side] = "typed" if "pub fn encode_farbfeld(" not in lib else "raw"
         source = tomllib.loads((scratch / side / "Cargo.toml").read_text())
         if "farbfeld" in source.get("features", {}):
             path = f'path = "../{side}"'
             manifest = manifest.replace(path, path + ', features = ["farbfeld"]')
+    if "typed" in api.values():
+        manifest = manifest.replace(
+            "[dependencies]\n",
+            '[dependencies]\nzenpixels = { version = "0.6", default-features = false }\n'
+            'whereat = { version = "0.1.5", default-features = false }\n',
+        )
+    adapter = (TOOL.parent / "farbfeld-interface.rs").read_text()
+    for side, interface in api.items():
+        adapter += f"\nfarbfeld_interface!({side}_api, {side}, {interface});\n"
+    (harness / "src" / "farbfeld_interface.rs").write_text(adapter)
     (harness / "Cargo.toml").write_text(manifest)
     shutil.copyfile(TOOL / "harness" / "src" / "main.rs", harness / "src" / "main.rs")
     lock = scratch / "new" / "Cargo.lock"
@@ -233,7 +246,7 @@ def main():
         },
         "tool_sha256": {
             p: sha256(TOOL / p)
-            for p in ("run.py", "harness/Cargo.toml.in", "harness/src/main.rs")
+            for p in ("run.py", "harness/Cargo.toml.in", "harness/src/main.rs", "../farbfeld-interface.rs")
         },
         "host": {"machine": platform.machine(), "system": platform.system()},
         "rustc": capture(["rustc", "-vV"]),
