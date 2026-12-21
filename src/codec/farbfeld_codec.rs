@@ -85,8 +85,9 @@ impl zencodec::encode::EncoderConfig for FarbfeldEncoderConfig {
         image: &zencodec::estimate::ImageCharacteristics,
         compute: &zencodec::estimate::ComputeEnvironment,
     ) -> zencodec::estimate::ResourceEstimate {
-        // Raw RGBA16 farbfeld: output ≈ input (no entropy coding).
-        trivial_encode_resources(image, compute, 1.0)
+        // Raw RGBA16 farbfeld: 8 bytes/pixel plus the 16-byte header.
+        let frame = image.pixels().saturating_mul(8);
+        super::bitmap_encode_resources(image, compute, 1.0, frame.saturating_add(16), frame)
     }
 
     fn job(self) -> FarbfeldEncodeJob {
@@ -443,8 +444,7 @@ impl zencodec::decode::DecoderConfig for FarbfeldDecoderConfig {
         image: &zencodec::estimate::ImageCharacteristics,
         compute: &zencodec::estimate::ComputeEnvironment,
     ) -> zencodec::estimate::ResourceEstimate {
-        // Farbfeld working set ≈ output buffer only (serial, big-endian swap).
-        super::trivial_decode_resources(image, compute)
+        super::bitmap_decode_resources(image, compute, 8, u64::from(image.width()) * 8)
     }
 
     fn job<'a>(self) -> Self::Job<'a> {

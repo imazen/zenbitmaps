@@ -106,6 +106,107 @@ pub(crate) fn trivial_encode_resources(
         .at_cores(compute.cores())
 }
 
+/// Cold bitmap row sinks retain extra runtime pages beyond the live-allocation
+/// model.
+#[cfg(any(
+    feature = "pnm",
+    feature = "farbfeld",
+    feature = "bmp",
+    feature = "qoi",
+    feature = "tga",
+    feature = "hdr"
+))]
+pub(crate) const BITMAP_ENCODE_RUNTIME_ALLOWANCE: u64 = 1024 * 1024;
+
+#[cfg(any(
+    feature = "pnm",
+    feature = "farbfeld",
+    feature = "bmp",
+    feature = "qoi",
+    feature = "tga",
+    feature = "hdr"
+))]
+fn frame_buffer_floor(image: &zencodec::estimate::ImageCharacteristics) -> u64 {
+    image
+        .pixels()
+        .saturating_mul(image.pixel_format().layout().bytes_per_pixel().max(4) as u64)
+}
+
+#[cfg(any(
+    feature = "pnm",
+    feature = "farbfeld",
+    feature = "bmp",
+    feature = "qoi",
+    feature = "tga",
+    feature = "hdr"
+))]
+fn admission_peak(
+    estimate: &zencodec::estimate::ResourceEstimate,
+    image: &zencodec::estimate::ImageCharacteristics,
+) -> u64 {
+    let estimated = estimate.peak_memory_bytes_est().unwrap_or(0);
+    let maximum = estimate.peak_memory_bytes_max().unwrap_or(0);
+    estimated.max(maximum).max(frame_buffer_floor(image))
+}
+
+/// Shared `estimate_encode_resources` body with per-format conservative
+/// `peak_memory_bytes_max` bounds covering input, conversion/codec staging,
+/// output growth, and cold row-sink runtime pages.
+#[cfg(any(
+    feature = "pnm",
+    feature = "farbfeld",
+    feature = "bmp",
+    feature = "qoi",
+    feature = "tga",
+    feature = "hdr"
+))]
+pub(crate) fn bitmap_encode_resources(
+    image: &zencodec::estimate::ImageCharacteristics,
+    compute: &zencodec::estimate::ComputeEnvironment,
+    out_ratio: f64,
+    file_bytes: u64,
+    staging_bytes: u64,
+) -> zencodec::estimate::ResourceEstimate {
+    let base = trivial_encode_resources(image, compute, out_ratio);
+    // The pipeline can retain its packed input, a conversion, and a codec
+    // staging buffer together. Output can be kept by both the row encoder
+    // and its consumer, with an old allocation live when a Vec grows.
+    let bound = image
+        .uncompressed_frame_bytes()
+        .saturating_add(staging_bytes.saturating_mul(2))
+        .saturating_add(file_bytes.saturating_mul(6))
+        .max(admission_peak(&base, image))
+        .saturating_add(BITMAP_ENCODE_RUNTIME_ALLOWANCE);
+    base.with_peak_memory_bytes_max(bound)
+}
+
+/// Shared `estimate_decode_resources` body with per-format conservative
+/// `peak_memory_bytes_max` bounds covering the output frame, retained native
+/// rasters during layout negotiation, and per-format scratch buffers.
+#[cfg(any(
+    feature = "pnm",
+    feature = "farbfeld",
+    feature = "bmp",
+    feature = "qoi",
+    feature = "tga",
+    feature = "hdr"
+))]
+pub(crate) fn bitmap_decode_resources(
+    image: &zencodec::estimate::ImageCharacteristics,
+    compute: &zencodec::estimate::ComputeEnvironment,
+    native_pixel_bytes: u64,
+    scratch_bytes: u64,
+) -> zencodec::estimate::ResourceEstimate {
+    let base = trivial_decode_resources(image, compute);
+    // The native decoder can retain its raster while copying into a PixelBuf
+    // and negotiating a different output layout. The base model accounts for
+    // the output frame; add both native rasters and variable scratch.
+    let bound = admission_peak(&base, image)
+        .saturating_add(image.pixels().saturating_mul(native_pixel_bytes * 2))
+        .saturating_add(scratch_bytes);
+    base.with_peak_memory_bytes_max(bound)
+}
+
 /// Shared `estimate_decode_resources` body for the trivial bitmap decoders.
 ///
 /// PNM/BMP/farbfeld/HDR/TGA/QOI decode in a single serial pass whose working
@@ -3117,5 +3218,116 @@ mod bitmap_negotiate_tests {
         )
         .unwrap();
         assert_eq!(out_hdr.pixels().format().layout(), SampleLayout::RGBF32);
+    }
+
+    #[cfg(all(
+        feature = "pnm",
+        feature = "bmp",
+        feature = "farbfeld",
+        feature = "qoi",
+        feature = "tga",
+        feature = "hdr"
+    ))]
+    #[test]
+    fn bitmap_resource_estimate_bounds_match_format_working_sets() {
+        use zencodec::decode::DecoderConfig as _;
+        use zencodec::encode::EncoderConfig as _;
+        use zencodec::estimate::{ComputeEnvironment, ImageCharacteristics};
+
+        let image = ImageCharacteristics::new(1024, 768, PixelFormat::RGBA8_SRGB);
+        let env = ComputeEnvironment::conservative();
+        let px = image.pixels();
+        let w = u64::from(image.width());
+        let h = u64::from(image.height());
+        let input = image.uncompressed_frame_bytes();
+        let runtime = BITMAP_ENCODE_RUNTIME_ALLOWANCE;
+
+        // Encode bounds: input + 2 * staging + 6 * file + 1 MiB runtime allowance.
+        let pnm_enc = PnmEncoderConfig::new().estimate_encode_resources(&image, &env);
+        assert_eq!(
+            pnm_enc.peak_memory_bytes_max().unwrap(),
+            input + (px * 12) * 2 + (px * 12 + 128) * 6 + runtime
+        );
+
+        let bmp_enc = BmpEncoderConfig::new().estimate_encode_resources(&image, &env);
+        let bmp_file = px * 4 + h * 3 + 14 + 40 + 256 * 4;
+        assert_eq!(
+            bmp_enc.peak_memory_bytes_max().unwrap(),
+            input + (px * 4) * 2 + bmp_file * 6 + runtime
+        );
+
+        let ff_enc = FarbfeldEncoderConfig::new().estimate_encode_resources(&image, &env);
+        assert_eq!(
+            ff_enc.peak_memory_bytes_max().unwrap(),
+            input + (px * 8) * 2 + (px * 8 + 16) * 6 + runtime
+        );
+
+        let qoi_enc = QoiEncoderConfig::new().estimate_encode_resources(&image, &env);
+        let qoi_file = (px * 5 + 14 + 8).max(14 + 64 * 1024);
+        assert_eq!(
+            qoi_enc.peak_memory_bytes_max().unwrap(),
+            input + (px * 4) * 2 + qoi_file * 6 + runtime
+        );
+
+        let tga_enc = TgaEncoderConfig::new().estimate_encode_resources(&image, &env);
+        assert_eq!(
+            tga_enc.peak_memory_bytes_max().unwrap(),
+            input + (px * 4) * 2 + (px * 4 + 18) * 6 + runtime
+        );
+
+        let hdr_enc = HdrEncoderConfig::new().estimate_encode_resources(&image, &env);
+        let hdr_file = px * 8 + h * 4 + 64;
+        let hdr_staging = px * 12 + w * 4;
+        assert_eq!(
+            hdr_enc.peak_memory_bytes_max().unwrap(),
+            input + hdr_staging * 2 + hdr_file * 6 + runtime
+        );
+
+        // Decode bounds: trivial_max + 2 * native_pixel_bytes * px + scratch.
+        let base_dec = trivial_decode_resources(&image, &env)
+            .peak_memory_bytes_max()
+            .unwrap();
+        assert_eq!(
+            PnmDecoderConfig::new()
+                .estimate_decode_resources(&image, &env)
+                .peak_memory_bytes_max()
+                .unwrap(),
+            base_dec + px * 16 * 2 + w * 16
+        );
+        assert_eq!(
+            BmpDecoderConfig::new()
+                .estimate_decode_resources(&image, &env)
+                .peak_memory_bytes_max()
+                .unwrap(),
+            base_dec + px * 8 * 2
+        );
+        assert_eq!(
+            FarbfeldDecoderConfig::new()
+                .estimate_decode_resources(&image, &env)
+                .peak_memory_bytes_max()
+                .unwrap(),
+            base_dec + px * 8 * 2 + w * 8
+        );
+        assert_eq!(
+            QoiDecoderConfig::new()
+                .estimate_decode_resources(&image, &env)
+                .peak_memory_bytes_max()
+                .unwrap(),
+            base_dec + px * 4 * 2 + w * 4
+        );
+        assert_eq!(
+            TgaDecoderConfig::new()
+                .estimate_decode_resources(&image, &env)
+                .peak_memory_bytes_max()
+                .unwrap(),
+            base_dec + px * 4 * 2 + u64::from(u16::MAX) * 4 + w * 4
+        );
+        assert_eq!(
+            HdrDecoderConfig::new()
+                .estimate_decode_resources(&image, &env)
+                .peak_memory_bytes_max()
+                .unwrap(),
+            base_dec + px * 16 * 2 + w * 16
+        );
     }
 }
