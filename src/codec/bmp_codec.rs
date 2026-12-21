@@ -98,8 +98,12 @@ impl zencodec::encode::EncoderConfig for BmpEncoderConfig {
         image: &zencodec::estimate::ImageCharacteristics,
         compute: &zencodec::estimate::ComputeEnvironment,
     ) -> zencodec::estimate::ResourceEstimate {
-        // Uncompressed 24/32-bit BMP: output ≈ input (plus a small fixed header).
-        trivial_encode_resources(image, compute, 1.0)
+        // Keep DWORD-aligned file rows and room for the 256-entry palette.
+        let frame = image.pixels().saturating_mul(4);
+        let file = frame
+            .saturating_add(u64::from(image.height()) * 3)
+            .saturating_add(14 + 40 + 256 * 4);
+        super::bitmap_encode_resources(image, compute, 1.0, file, frame)
     }
 
     fn job(self) -> BmpEncodeJob {
@@ -675,7 +679,7 @@ impl zencodec::decode::DecoderConfig for BmpDecoderConfig {
         image: &zencodec::estimate::ImageCharacteristics,
         compute: &zencodec::estimate::ComputeEnvironment,
     ) -> zencodec::estimate::ResourceEstimate {
-        super::trivial_decode_resources(image, compute)
+        super::bitmap_decode_resources(image, compute, 8, 0)
     }
 
     fn job<'a>(self) -> Self::Job<'a> {

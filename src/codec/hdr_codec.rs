@@ -78,9 +78,18 @@ impl zencodec::encode::EncoderConfig for HdrEncoderConfig {
         image: &zencodec::estimate::ImageCharacteristics,
         compute: &zencodec::estimate::ComputeEnvironment,
     ) -> zencodec::estimate::ResourceEstimate {
-        // Radiance RGBE (4 bytes/pixel): treat output ≈ input as a structural
-        // upper bound (any RLE run-encoding only ever shrinks it).
-        trivial_encode_resources(image, compute, 1.0)
+        // Four RGBE planes can each emit a literal-control byte per sample.
+        // Every RLE scanline also has its four-byte marker.
+        let file = image
+            .pixels()
+            .saturating_mul(8)
+            .saturating_add(u64::from(image.height()) * 4)
+            .saturating_add(64);
+        let staging = image
+            .pixels()
+            .saturating_mul(12)
+            .saturating_add(u64::from(image.width()) * 4);
+        super::bitmap_encode_resources(image, compute, 1.0, file, staging)
     }
 
     fn job(self) -> HdrEncodeJob {
@@ -584,8 +593,8 @@ impl zencodec::decode::DecoderConfig for HdrDecoderConfig {
         image: &zencodec::estimate::ImageCharacteristics,
         compute: &zencodec::estimate::ComputeEnvironment,
     ) -> zencodec::estimate::ResourceEstimate {
-        // HDR working set ≈ output f32 buffer + one bounded RLE scanline (serial).
-        super::trivial_decode_resources(image, compute)
+        // The raw RGBF32 raster is promoted to RGBAF32 for PixelBuf.
+        super::bitmap_decode_resources(image, compute, 16, u64::from(image.width()) * 16)
     }
 
     fn job<'a>(self) -> Self::Job<'a> {

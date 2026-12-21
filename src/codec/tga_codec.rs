@@ -144,7 +144,14 @@ impl zencodec::encode::EncoderConfig for TgaEncoderConfig {
             TgaCompression::Uncompressed => 1.0,
             TgaCompression::RunLength => 2.0,
         };
-        trivial_encode_resources(image, compute, output_ratio)
+        let frame = image.pixels().saturating_mul(4);
+        super::bitmap_encode_resources(
+            image,
+            compute,
+            output_ratio,
+            frame.saturating_add(18),
+            frame,
+        )
     }
 
     fn job(self) -> TgaEncodeJob {
@@ -591,7 +598,13 @@ impl zencodec::decode::DecoderConfig for TgaDecoderConfig {
         image: &zencodec::estimate::ImageCharacteristics,
         compute: &zencodec::estimate::ComputeEnvironment,
     ) -> zencodec::estimate::ResourceEstimate {
-        super::trivial_decode_resources(image, compute)
+        // The color-map count is a u16 and entries use up to four bytes.
+        super::bitmap_decode_resources(
+            image,
+            compute,
+            4,
+            u64::from(u16::MAX) * 4 + u64::from(image.width()) * 4,
+        )
     }
 
     fn job<'a>(self) -> Self::Job<'a> {

@@ -122,7 +122,16 @@ impl zencodec::encode::EncoderConfig for PnmEncoderConfig {
             Some(PnmVariant::PlainPbm) => 2.0,
             _ => 1.0,
         };
-        trivial_encode_resources(image, compute, output_ratio)
+        // A PFM can hold three 32-bit channels; the binary PAM header needs at
+        // most 128 bytes even with ten-digit dimensions.
+        let frame = image.pixels().saturating_mul(12);
+        super::bitmap_encode_resources(
+            image,
+            compute,
+            output_ratio,
+            frame.saturating_add(128),
+            frame,
+        )
     }
 
     fn job(self) -> PnmEncodeJob {
@@ -710,8 +719,7 @@ impl zencodec::decode::DecoderConfig for PnmDecoderConfig {
         image: &zencodec::estimate::ImageCharacteristics,
         compute: &zencodec::estimate::ComputeEnvironment,
     ) -> zencodec::estimate::ResourceEstimate {
-        // PNM working set ≈ output buffer only (serial, no entropy coder).
-        super::trivial_decode_resources(image, compute)
+        super::bitmap_decode_resources(image, compute, 16, u64::from(image.width()) * 16)
     }
 
     fn job<'a>(self) -> Self::Job<'a> {

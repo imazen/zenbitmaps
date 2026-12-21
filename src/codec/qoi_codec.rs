@@ -115,10 +115,14 @@ impl zencodec::encode::EncoderConfig for QoiEncoderConfig {
         image: &zencodec::estimate::ImageCharacteristics,
         compute: &zencodec::estimate::ComputeEnvironment,
     ) -> zencodec::estimate::ResourceEstimate {
-        // QOI runs/indices/diffs compress typical content; ~0.6× is a coarse
-        // structural guess (worst case is still bounded by input + a small
-        // per-pixel overhead, but typical output is smaller than the raw input).
-        trivial_encode_resources(image, compute, 0.6)
+        // Worst case is the five-byte RGBA opcode per pixel; the row encoder
+        // also preallocates 64 KiB after its 14-byte header.
+        let file = image
+            .pixels()
+            .saturating_mul(5)
+            .saturating_add(14 + 8)
+            .max(14 + 64 * 1024);
+        super::bitmap_encode_resources(image, compute, 0.6, file, image.pixels().saturating_mul(4))
     }
 
     fn job(self) -> QoiEncodeJob {
@@ -960,8 +964,7 @@ impl zencodec::decode::DecoderConfig for QoiDecoderConfig {
         image: &zencodec::estimate::ImageCharacteristics,
         compute: &zencodec::estimate::ComputeEnvironment,
     ) -> zencodec::estimate::ResourceEstimate {
-        // QOI working set ≈ output buffer only (serial; runs decode in place).
-        super::trivial_decode_resources(image, compute)
+        super::bitmap_decode_resources(image, compute, 4, u64::from(image.width()) * 4)
     }
 
     fn job<'a>(self) -> Self::Job<'a> {
