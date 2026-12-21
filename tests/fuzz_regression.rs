@@ -106,29 +106,91 @@ fn fuzz_regression() {
             }
             #[cfg(feature = "bmp")]
             {
-                use zenbitmaps::{BmpDecoderConfig, BmpEncoderConfig, decode_bmp, encode_bmp};
-                if let Ok(decoded) =
-                    decode_bmp(_input, &BmpDecoderConfig::new(), enough::Unstoppable)
-                {
-                    let reencoded = encode_bmp(
-                        decoded.as_view(),
-                        &BmpEncoderConfig::new(),
-                        enough::Unstoppable,
-                    );
-                    if let Ok(reencoded) = reencoded {
-                        let decoded2 =
-                            decode_bmp(&reencoded, &BmpDecoderConfig::new(), enough::Unstoppable)
-                                .expect("re-encoded BMP must decode");
-                        assert_eq!(
-                            decoded.as_view().as_contiguous_bytes().unwrap(),
-                            decoded2.as_view().as_contiguous_bytes().unwrap(),
-                            "BMP roundtrip pixel mismatch"
-                        );
-                        assert_eq!(decoded.width(), decoded2.width());
-                        assert_eq!(decoded.height(), decoded2.height());
-                    }
-                }
+                assert_bmp_roundtrip(_input);
             }
         })
         .run();
+}
+
+#[cfg(feature = "bmp")]
+fn assert_bmp_roundtrip(input: &[u8]) {
+    use zenbitmaps::{
+        BmpDecoderConfig, BmpEncoderConfig, bmp::BmpGrayEncoding, decode_bmp, encode_bmp,
+    };
+
+    let Ok(decoded) = decode_bmp(input, &BmpDecoderConfig::new(), enough::Unstoppable) else {
+        return;
+    };
+    let Ok(reencoded) = encode_bmp(
+        decoded.as_view(),
+        &BmpEncoderConfig::new(),
+        enough::Unstoppable,
+    ) else {
+        return;
+    };
+    let decoded2 = decode_bmp(&reencoded, &BmpDecoderConfig::new(), enough::Unstoppable)
+        .expect("re-encoded BMP must decode");
+
+    assert_eq!(decoded.width(), decoded2.width());
+    assert_eq!(decoded.height(), decoded2.height());
+    let src = decoded.as_view().as_contiguous_bytes().unwrap();
+    let dst = decoded2.as_view().as_contiguous_bytes().unwrap();
+
+    if decoded.format().layout().bytes_per_pixel() == 1 {
+        assert_eq!(decoded2.format().layout().bytes_per_pixel(), 3);
+        assert_eq!(dst.len(), src.len() * 3);
+        let (pixels, rem) = dst.as_chunks::<3>();
+        assert!(rem.is_empty());
+        for (&y, rgb) in src.iter().zip(pixels) {
+            assert_eq!(rgb, &[y, y, y], "BMP palette gray roundtrip pixel mismatch");
+        }
+
+        let implicit = encode_bmp(
+            decoded.as_view(),
+            &BmpEncoderConfig::new().with_gray_encoding(BmpGrayEncoding::Implicit),
+            enough::Unstoppable,
+        )
+        .expect("implicit Gray8 BMP encode must succeed");
+        let decoded_implicit = decode_bmp(&implicit, &BmpDecoderConfig::new(), enough::Unstoppable)
+            .expect("re-encoded implicit Gray8 BMP must decode");
+        assert_eq!(decoded.format(), decoded_implicit.format());
+        assert_eq!(
+            src,
+            decoded_implicit.as_view().as_contiguous_bytes().unwrap(),
+            "BMP implicit gray roundtrip pixel mismatch"
+        );
+        assert_eq!(decoded.width(), decoded_implicit.width());
+        assert_eq!(decoded.height(), decoded_implicit.height());
+    } else {
+        assert_eq!(src, dst, "BMP roundtrip pixel mismatch");
+    }
+}
+
+#[cfg(feature = "bmp")]
+#[test]
+fn bmp_implicit_gray8_roundtrip_regression() {
+    // Minimal 3x2 8-bit implicit-gray BMP (bfOffBits = 54, biClrUsed = 0):
+    // reproduces the fuzz_roundtrip crash where `decode_bmp` returns Gray8,
+    // default `encode_bmp` writes an identity RGB palette (decodes as RGB8),
+    // and `BmpGrayEncoding::Implicit` roundtrips back to Gray8 byte-for-byte.
+    let mut bmp = Vec::with_capacity(54 + 8);
+    bmp.extend_from_slice(b"BM");
+    bmp.extend_from_slice(&62u32.to_le_bytes()); // file size
+    bmp.extend_from_slice(&0u32.to_le_bytes()); // reserved
+    bmp.extend_from_slice(&54u32.to_le_bytes()); // bfOffBits (no palette)
+    bmp.extend_from_slice(&40u32.to_le_bytes()); // BITMAPINFOHEADER
+    bmp.extend_from_slice(&3i32.to_le_bytes()); // width = 3
+    bmp.extend_from_slice(&2i32.to_le_bytes()); // height = 2 (bottom-up)
+    bmp.extend_from_slice(&1u16.to_le_bytes()); // planes = 1
+    bmp.extend_from_slice(&8u16.to_le_bytes()); // bpp = 8
+    bmp.extend_from_slice(&0u32.to_le_bytes()); // BI_RGB
+    bmp.extend_from_slice(&8u32.to_le_bytes()); // image size (2 * 4-byte padded rows)
+    bmp.extend_from_slice(&2835i32.to_le_bytes());
+    bmp.extend_from_slice(&2835i32.to_le_bytes());
+    bmp.extend_from_slice(&0u32.to_le_bytes()); // biClrUsed = 0 (implicit gray)
+    bmp.extend_from_slice(&0u32.to_le_bytes()); // biClrImportant
+    bmp.extend_from_slice(&[10, 128, 250, 0]); // bottom row + pad
+    bmp.extend_from_slice(&[0, 147, 195, 0]); // top row + pad
+
+    assert_bmp_roundtrip(&bmp);
 }

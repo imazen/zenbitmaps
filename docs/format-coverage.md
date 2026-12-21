@@ -1,130 +1,178 @@
-# Format conformance coverage
+# Format Support Matrices & Conformance Coverage
 
-Each valid file variant needs an independent fixture or reference-tool check.
-For each writer, check the emitted header and metadata and compare the decoded
-samples with a reference reader. For a variant shared by the whole-buffer and
-row APIs, compare samples and color interpretation on both paths. Keep
-malformed-input cases separate so rejecting an invalid file does not count as
-coverage for a valid variant.
+Every supported format variant is verified against independent reference readers,
+checked-in fixtures, or conformance tests comparing direct, one-shot `zencodec`,
+incremental/streaming, and row-encoder paths. See the
+[reference fixture inventory](../tests/fixtures/README.md#format-variant-artifacts)
+for artifact provenance and oracles, and measure source coverage with
+`cargo llvm-cov --locked --all-features`.
 
-The [reference fixture inventory](../tests/fixtures/README.md#format-variant-artifacts)
-records the origin and oracle for each checked-in artifact. The conformance
-suites also generate fixtures for the supported combinations of axes, rows,
-packing, policies and feature flags. Run the full suite and measure Rust source
-coverage with `cargo llvm-cov --locked --all-features`.
+## Cross-format overview
 
-## BMP and DIB
+| Format | Feature | Decode | Encode | Streaming / Row IO (`zencodec`) | Color & Metadata | Inventory |
+| --- | --- | --- | --- | --- | --- | --- |
+| **PNM / PAM / PFM** | `pnm` | P1–P7, Pf/PF (zero-copy borrow for binary P5/P6/P7 `MAXVAL=255`) | P1–P7, Pf/PF (arbitrary `MAXVAL`, binary sequences) | Incremental + push decode (strip for binary PNM, byte-range for PFM); true streaming `RowEncoder` (P1–P7), buffered `RowEncoder` (PFM) | `PnmTransfer` (sRGB, BT.709, linear, unknown); linear f32 PFM with scale & endianness | Yes |
+| **Farbfeld** | `farbfeld` | Big-endian RGBA16 (preserves RGB under zero alpha) | RGBA16 (lossless widening from 8-bit sRGB RGB/RGBA/BGR/BGRA/BGRX/Gray) | Incremental + push decode (bounded strips); true streaming `RowEncoder` | Full-range sRGB, straight alpha | Yes |
+| **BMP / DIB** | `bmp` (+ `dib-png`, `dib-jpeg`) | 1/2/4/8/16/24/32-bit, OS/2 v1/v2 & arrays, RLE4/RLE8/RLE24, Huffman 1D, bitfields (to 16-bit/ch), `BI_PNG`, `BI_JPEG` | 1/2/4/8-bit indexed, Gray8 (`Palette` / `Implicit`), 16/24/32-bit, bitfields, RLE4/RLE8/RLE24, Huffman 1D, OS/2 arrays, `BI_PNG`/`BI_JPEG` wrappers | Incremental + push decode (uncompressed byte-range/strip; `BI_PNG`/`BI_JPEG` supported); buffered `RowEncoder` | V5 embedded ICC, linked ICC & calibrated RGB inspection/resolution, DPI, top-down/bottom-up | Yes |
+| **ICO** | `ico` | PNG and classic DIB + AND-mask entries (`Largest`, `Index`, `BestFit`, multi-entry `Ico`, lazy `IcoCollectionConfig`) | PNG RGBA8 (default) or classic 32-bit DIB; multi-entry PNG, indexed, RGB24, RGBA8, bitfields | Incremental + push decode; buffered `RowEncoder`; lazy `DynReadAt` `Collection` | Preserves PNG/V5 ICC, CICP, and non-zero RGB under zero alpha | Yes |
+| **QOI** | `qoi` | RGB8, RGBA8 (`strict: true` default; opt-in permissive) | RGB8, RGBA8, BGR8, BGRA8, BGRX8 | Pull streaming, incremental, and push decode (bounded strips); true streaming `QoiRowEncoder` | sRGB and linear-sRGB transfer signaling | Yes |
+| **TGA** | `tga` | Uncompressed & RLE truecolor (15/16/24/32-bit), Gray8/GrayAlpha8, 8/16-bit indexed, 4 origins, 2/4-way interleave | Uncompressed & RLE truecolor, Gray8/GrayAlpha8, 8/16-bit indexed, 4 origins, 2/4-way interleave | Pull streaming, incremental, and push decode (strip/range for uncompressed; `with_extension_color(false)` streams before EOF); buffered `RowEncoder` | TGA 2.0 gamma & alpha association (default-on), aspect, author, text, scanline table, color correction, postage stamp, developer directory | Yes |
+| **Radiance HDR** | `hdr` | RGBE & XYZE; flat, adaptive RLE, and legacy repeat RLE; all 8 axis orders | RGBE & XYZE; flat or adaptive RLE; all 8 axis orders | Pull streaming, incremental, and push decode (top-down `-Y +X` strips); true streaming `RowEncoder` (`-Y +X`, other axes buffer) | Cumulative `EXPOSURE`, `COLORCORR` in declared/supplied RGB frame, `PRIMARIES`, `PIXASPECT`, `VIEW` | Yes |
 
-Present: Windows and OS/2 header parsing, supported indexed and truecolor
-layouts, bitfields, RLE4/RLE8, both vertical orientations, and V5 embedded RGB ICC
-read and write. Writers emit uncompressed RGB, RGBA, or the legacy palette-free
-grayscale variant.
+All seven formats enforce `max_width`, `max_height`, `max_pixels` (default 120 MP on decode), peak live `max_memory_bytes` (default 1 GiB on decode; retained frame + scratch/compaction + output on encode), and cooperative cancellation (`enough::Stop` / `zencodec::Pulse`).
 
-- [x] Read and write calibrated V4/V5 RGB endpoints, gamma, and intent. Preserve
-  linked ICC names and support caller-provided profile resolution.
-- [x] Read and write OS/2 v2 RLE24 and validate it against Deark.
-- [x] Accept OS/2 headers shortened at complete field boundaries.
-- [x] Read and write OS/2 Huffman 1D and verify it against Deark.
-- [x] Read and write arrays of OS/2 bitmap members, preserving display sizes.
-- [x] Write Windows indexed files with explicit palettes, 1/2/4/8-bit
-  indices, RLE4/RLE8, packed bitfields, top-down rows and resolution.
+---
+
+## BMP and DIB (`bmp`, `dib-png`, `dib-jpeg`)
+
+### Headers and containers
+
+| Feature | Decode | Encode | Notes / API |
+| --- | --- | --- | --- |
+| Windows `BITMAPINFOHEADER` (40 B) | Yes | Yes | Default 8/24-bit and indexed/RLE output |
+| Windows V2 (52 B) / V3 (56 B) | Yes | Via `bmp` bitfields | RGB / RGBA bitfield masks |
+| Windows V4 (108 B) | Yes | Yes | Default 32-bit straight-alpha output (`BI_BITFIELDS` + sRGB) and calibrated RGB |
+| Windows V5 (124 B) | Yes | Yes | Embedded RGB ICC (`PROFILE_EMBEDDED`) and linked ICC references (`PROFILE_LINKED`) |
+| OS/2 v1 `BITMAPCOREHEADER` (12 B) | Yes | Via `bmp` | 3-byte BGR palette entries; shortened OS/2 v2 headers accepted at complete field boundaries |
+| OS/2 v2 (64 B) & shortened variants | Yes | Yes | Including RLE24 and Huffman 1D (`ccitt`) |
+| OS/2 Bitmap Array (`BA`) | Yes | Yes | `bmp::BmpArray` / `bmp::encode_array` preserving display sizes |
+| Standalone GDI DIB (no 14 B file header) | Yes | Yes | `dib::decode_dib`, `dib::compressed_dib_header`, `dib::wrap_bmp` (`dib-png` / `dib-jpeg`) |
+
+### Bit depths, compression, and pixel options
+
+| Feature | Decode | Encode | Notes |
+| --- | --- | --- | --- |
+| 1 / 2 / 4 / 8-bit indexed (`BI_RGB`) | Yes | Yes | `bmp::encode_indexed` (`BmpIndexEncoding`: Indexed1/2/4/8, Rle4, Rle8) |
+| 8-bit grayscale (`GRAY8_SRGB`) | Yes (implicit ramp) | Yes | `BmpGrayEncoding::Palette` (default, 256-entry identity RGB palette; decodes as `RGB8_SRGB`) or `BmpGrayEncoding::Implicit` (palette-free; decodes as `GRAY8_SRGB`) |
+| 16-bit RGB / RGBA (`BI_RGB` 555 & `BI_BITFIELDS`) | Yes | Yes | `bmp::encode_bitfields` for packed 16-bit and 32-bit layouts |
+| 24-bit RGB / BGR (`BI_RGB`) | Yes | Yes | `bmp::decode_native` returns BGR/BGRA without swizzle |
+| 32-bit RGBA / BGRA / BGRX (`BI_RGB`, `BI_BITFIELDS`, `BI_ALPHABITFIELDS`) | Yes | Yes | Validates stored alpha on `AlphaMode::Opaque` |
+| Wide bitfields (>8 bits/channel, e.g. 10:10:10:2, 11:11:10) | Yes (`Rgba16`) | Yes (`bmp::encode_bitfields`) | Masks >16 bits/channel rejected (`UnsupportedVariant`) |
+| Windows `BI_RLE8` / `BI_RLE4` | Yes | Yes | Bottom-up required by spec; palette-free RLE8 decodes as grayscale; RLE amplification bomb guard active |
+| OS/2 `RLE24` | Yes | Yes | Validated against Deark |
+| OS/2 Huffman 1D (`ccitt`) | Yes | Yes | Pure safe-Rust T.4 via `ccitt`; validated against Deark |
+| `BI_PNG` (`dib-png` feature) | Yes | Yes (`dib::wrap_bmp`) | Full `BmpDecoderConfig` probe/decode/push/incremental/inventory support; preserves payload and outer V5 ICC |
+| `BI_JPEG` (`dib-jpeg` feature) | Yes (8-bit gray & RGB) | Yes (`dib::wrap_bmp`) | Full `BmpDecoderConfig` probe/decode/push/incremental/inventory support; non-8-bit/CMYK JPEG frames rejected |
+| Top-down & bottom-up row order | Yes | Yes | `BmpEncoderConfig::with_top_down` |
+| Physical resolution (DPI / `pels_per_meter`) | Yes (`bmp::probe`) | Yes | `BmpEncoderConfig::with_pels_per_meter` |
+| Embedded ICC, linked ICC, calibrated RGB | Yes | Yes | `bmp::inspect_color_reference`, `bmp::decode_resolving_color`, `dib::decode_dib_resolving_color` |
+| Permissiveness levels | Yes | — | `BmpPermissiveness`: `Strict`, `Standard` (default), `Permissive` |
+| `zencodec` streaming & row IO | Incremental + push | Buffered `RowEncoder` | Uncompressed BMP supports byte-range/strip incremental decode; RLE/Huffman need full input; pull `streaming_decoder` not implemented |
 
 References: [Windows bitmap headers](https://learn.microsoft.com/en-us/windows/win32/gdi/bitmap-header-types),
 [bitmap storage](https://learn.microsoft.com/en-us/windows/win32/gdi/bitmap-storage),
-and [V5 header fields](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-bitmapv5header).
+[V5 header fields](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-bitmapv5header).
 
-## Windows icons and compressed DIBs
+---
 
-Present: multi-image ICO with PNG and bitmap decode, AND-mask transparency,
-and RGBA8 PNG encode. Windows BI_PNG and 8-bit grayscale/RGB BI_JPEG payloads
-decode to typed zenpixels with payload ICC profiles and can be wrapped as
-separate GDI DIB headers or BMP files.
+## Windows ICO (`ico`)
 
-- [x] Write classic ICO bitmap entries with AND masks and embedded ICC.
-- [x] Write indexed, 24-bit RGB and wide-bitfield ICO entries with AND masks
-  and check the encoded sample representation against reference readers.
-- [x] Preserve embedded BMP V5 outer ICC profiles on compressed payloads.
-- [x] Read and write calibrated RGB and linked outer color on compressed DIBs,
-  with caller-controlled ICC resolution.
+`ico` enables both `dib-png` and `dib-jpeg` plus `zencodec`. Dimensions are limited to 1–256 pixels per side by the ICO directory format.
 
-## Netpbm and PFM
+| Feature | Decode | Encode | Notes / API |
+| --- | --- | --- | --- |
+| PNG entries (`\x89PNG` payload) | Yes | Yes (default) | `IcoEntryFormat::Png`; preserves ICC, CICP, and non-zero RGB under zero alpha |
+| Classic 32-bit DIB + AND mask | Yes | Yes | `IcoEntryFormat::Bitmap` on `IcoEncoderConfig` or `ico::encode_entries` |
+| Classic 1/4/8-bit indexed, 24-bit RGB, packed bitfields | Yes | Yes | Multi-entry `ico::encode_entries` with AND-mask generation & embedded V5 ICC |
+| Single-image selection | Yes | Yes | `IcoDecoderConfig` with `IcoEntrySelection::Largest` (default), `Index(u16)`, or `BestFit { width, height }` |
+| Multi-image directory access | Yes | Yes | Direct `ico::Ico::parse` / `ico::encode_entries`; `zencodec` `IcoCollectionConfig` (`CollectionFactory` / `Collection` with lazy `DynReadAt` reads) |
+| `zencodec` delivery & inventory | Incremental + push | Buffered `RowEncoder` | Pull `streaming_decoder` not implemented; structural directory + entry `inventory` supported |
+| Windows CUR (`type == 2`, hotspots) | No | No | Rejected as `UnrecognizedFormat` (ICO `type == 1` only) |
 
-Present: P1–P7 and Pf/PF decode, P1–P7 and little-endian PFM encode.
-Integer samples decode to full range. Existing integer PNM APIs use the
-sRGB convention.
+---
 
-- [x] Select arbitrary MAXVAL on encode and expose exact source codes for P1 through P7.
-- [x] Inspect arbitrary PAM tuple names and repeated TUPLTYPE values, and
-  read and write exact sample codes in generic zenpixels layouts through 255
-  channels. Recognized grayscale and RGB alpha tuples also have display paths.
-- [x] Read and write PAM depths beyond the interleaved layout capacity using
-  one-channel zenpixels rows of exact codes.
-- [x] Read and write binary multi-image sequences and select BT.709, sRGB, or linear transfer explicitly.
-- [x] Write either PFM byte order and non-unit scales in the historical
-  zenbitmaps or Netpbm convention. Validate the Netpbm writer and reader with
-  `pamtopfm` and `pfmtopam`.
+## Netpbm and PFM (`pnm`)
+
+Built directly into `zenbitmaps` under the `pnm` feature. The `zenpnm` crate is
+a PNM/PFM-only façade re-exporting this exact same implementation.
+
+| Variant | Bit depths / samples | Decode | Encode | Streaming / Row IO | Notes |
+| --- | --- | --- | --- | --- | --- |
+| `P1` PBM (ASCII) | 1-bit bilevel | Yes | Yes | Full-input decode; streaming `RowEncoder` | Polarity and row wrapping exact |
+| `P4` PBM (binary) | 1-bit packed | Yes | Yes | Bounded-strip incremental/push decode; streaming `RowEncoder` | Multi-image binary sequences supported |
+| `P2` PGM (ASCII) | `MAXVAL` 1–65535 (8/16-bit) | Yes | Yes | Full-input decode; streaming `RowEncoder` | Normalizes to full-range U8/U16; exact codes via `pnm::decode_codes` |
+| `P5` PGM (binary) | `MAXVAL` 1–65535 (8/16-bit) | Yes (zero-copy at `255`) | Yes | Bounded-strip incremental/push decode; streaming `RowEncoder` | `PixelCow::Borrowed` when `MAXVAL == 255`; binary sequences supported |
+| `P3` PPM (ASCII) | `MAXVAL` 1–65535 (8/16-bit) | Yes | Yes | Full-input decode; streaming `RowEncoder` | Normalizes to full-range U8/U16; exact codes via `pnm::decode_codes` |
+| `P6` PPM (binary) | `MAXVAL` 1–65535 (8/16-bit) | Yes (zero-copy at `255`) | Yes | Bounded-strip incremental/push decode; streaming `RowEncoder` | `PixelCow::Borrowed` when `MAXVAL == 255`; binary sequences supported |
+| `P7` PAM (standard tuples) | `MAXVAL` 1–65535 (8/16-bit, 1–4 ch) | Yes (zero-copy at `255`) | Yes | Bounded-strip incremental/push decode; streaming `RowEncoder` | Gray, GrayAlpha, RGB, RGBA (`PixelCow::Borrowed` at `MAXVAL == 255`); binary sequences supported |
+| `P7` PAM (arbitrary / wide tuples) | 1–255+ channels, custom `TUPLTYPE` | Yes | Yes | Direct API (`pnm` module) | `pnm::inspect_pam`, `pnm::decode_pam_codes`, `pnm::decode_pam_next_codes`, `pnm::encode_pam_codes` |
+| `Pf` / `PF` PFM | 32-bit float (GrayF32 / RgbF32) | Yes | Yes | Byte-range incremental/push decode; buffered `RowEncoder` | Bottom-up normalized to top-down; LE/BE (`PfmByteOrder`); historical or Netpbm scale (`PfmScaleConvention`); validated with `pamtopfm`/`pfmtopam` |
+
+### PNM options and policies
+
+| Option / Policy | Default | Opt-in values | Behavior |
+| --- | --- | --- | --- |
+| `PnmTransfer` | `Srgb` | `Bt709`, `Linear`, `Unknown` | Integer PNM transfer interpretation (PFM is always linear) |
+| `PnmSamplePolicy` | `Exact` | `Round` | Rejects lossy `MAXVAL` quantization unless `Round` is selected |
+| `PnmAlphaPolicy` | `Reject` | `Discard` | Rejects dropping straight alpha for PGM/PPM unless `Discard` is selected |
+| `PnmGrayPolicy` | `Reject` | `WeightedLuma` | Rejects RGB8-to-PGM reduction unless `WeightedLuma` (BT.601) is selected |
+| Multi-image sequences | — | `pnm::decode_next` / `pnm::append_frame` | Binary P4/P5/P6/P7 sequences |
+| Input layouts on encode | — | RGB8, BGR8, BGRX8, RGBA8, BGRA8, Gray8, GrayAlpha8, Gray16, GrayAlpha16, Rgb16, Rgba16, GrayF32, RgbF32 | Direct & streaming preserve declared layout; one-shot `zencodec` may apply lossless dead-lane compaction unless variant is pinned |
 
 References: [PBM](https://netpbm.sourceforge.net/doc/pbm.html),
 [PGM](https://netpbm.sourceforge.net/doc/pgm.html),
 [PPM](https://netpbm.sourceforge.net/doc/ppm.html),
 [PAM](https://netpbm.sourceforge.net/doc/pam.html),
-and [PFM](https://netpbm.sourceforge.net/doc/pfm.html).
+[PFM](https://netpbm.sourceforge.net/doc/pfm.html).
 
-## TGA
+---
 
-Present: uncompressed and RLE truecolor, grayscale and color-map decode,
-including all four origins, grayscale with alpha, and 16-bit palette
-indices. The writer emits raw or run-length encoded RGB, RGBA, gray, or gray
-with alpha.
-The typed raster decoder and opt-in zencodec extension mode retain exact
-stored samples and attach extension gamma and alpha association.
+## TGA (`tga`)
 
-- [x] Read the TGA 2.0 extension and honor gamma and alpha association.
-- [x] Write v2 gamma, pixel aspect and alpha association.
-- [x] Read and write developer data, color corrections, postage stamps, scanline
-  tables and author fields.
-- [x] Write raw and RLE palette files and packed truecolor variants with
-  all four origins. Support both 8-bit and 16-bit palette indices.
-- [x] Read and write legacy two-way and four-way TGA interleave.
+| Feature | Decode | Encode | Notes |
+| --- | --- | --- | --- |
+| Truecolor (15 / 16 / 24 / 32-bit) | Yes | Yes | Raw and RLE; 16-bit ARGB1555 validates stored opacity; BGR/BGRA direct-copy encode |
+| Grayscale (8-bit Gray8 & 16-bit GrayAlpha8) | Yes | Yes | Raw and RLE |
+| Color-mapped / indexed (8-bit & 16-bit indices) | Yes | Yes | Raw and RLE via `tga::encode_indexed` (15/16/24/32-bit palette entries) |
+| All 4 pixel origins | Yes | Yes | Bottom-left, bottom-right, top-left, top-right (`TgaOrigin`) |
+| Legacy 2-way & 4-way scanline interleave | Yes | Yes | `TgaInterleave`; rejected with TGA 2.0 footer per spec |
+| TGA 2.0 extension color (gamma & alpha association) | Yes (default-on) | Yes | `TgaDecoderConfig::with_extension_color(true)` is default; `with_extension_color(false)` opts into TGA 1.0 streaming before EOF |
+| TGA 2.0 auxiliary metadata | Yes | Yes | Author, extension text, pixel aspect, gamma, scanline table, color-correction table, postage stamp, developer directory (`tga` module + `TgaEncoderConfig`) |
+| `zencodec` delivery & inventory | Pull streaming, incremental, push | Buffered `RowEncoder` | Uncompressed streams in strips/ranges when extension color is disabled; RLE/interleave buffer as needed; `inventory` supported |
 
 Reference: [Truevision TGA 2.0 specification](https://raw.githubusercontent.com/DEAKSoftware/Truevision-TGA/master/truevision-tga.pdf).
 
-## Radiance picture
+---
 
-Present: RGBE and XYZE, flat and both Radiance run-length decoders, every valid axis order
-and direction, and exposure normalization. The writer emits RGBE or XYZE
-from the matching native sample format.
+## Radiance HDR (`hdr`)
 
-- [x] Write RGBE exposure, RGB COLORCORR, pixel aspect and camera view. The
-  zenpixels writer carries explicit RGB primaries and writes scalar exposure
-  in XYZE. The decoder reverses chained RGB color correction and exposure.
-- [x] Select flat or scanline-RLE output and either axis order or direction.
-- [x] Reverse XYZE color correction in the declared or supplied RGB frame,
-  and preserve that frame on write.
-- [x] Verify legacy repeat digits against Radiance 6.0.4.
+| Feature | Decode | Encode | Notes |
+| --- | --- | --- | --- |
+| `32-bit_rle_rgbe` (`RGBF32_LINEAR`) | Yes | Yes | IEEE 754 bit conversion (no `libm`, no `unsafe`, optional `simd`) |
+| `32-bit_rle_xyze` (CIE XYZ f32) | Yes | Yes | Reverses and preserves `COLORCORR` in declared/supplied RGB frame |
+| Compression (flat, adaptive RLE, legacy repeat RLE) | Yes (all 3) | Flat & adaptive RLE | Legacy repeat digits verified against Radiance 6.0.4 |
+| All 8 axis orders & directions (`-Y +X`, `+Y +X`, etc.) | Yes | Yes | `HdrOrientation` |
+| Header metadata (`EXPOSURE`, `COLORCORR`, `PRIMARIES`, `PIXASPECT`, `VIEW`) | Yes | Yes | Cumulative `EXPOSURE` and RGB `COLORCORR` reversed on decode; explicit primaries preserved (BT.709/D65 default) |
+| Quantization policy (`HdrSamplePolicy`) | — | `Exact` (default) / `Quantize` | Rejects lossy RGBE/XYZE quantization by default; negative/NaN/Inf/overflow rejected under both |
+| Input layouts on encode | — | `RGBF32_LINEAR`, `BGRF32_LINEAR`, `XYZ_F32`, plus sRGB8 linearization on `zencodec` | Direct `encode_hdr` requires matching float format |
+| `zencodec` delivery & inventory | Pull streaming, incremental, push | Streaming `RowEncoder` (`-Y +X`) / buffered (other axes) | Top-down `-Y +X` streams in bounded strips; other axes require whole frame; `inventory` supported |
 
 Reference: [Radiance file formats](https://floyd.lbl.gov/radiance/refer/filefmts.pdf).
 
-## QOI
+---
 
-Present: RGB and RGBA, all chunk operations, sRGB and linear transfer flags
-on decode and typed zencodec encode. The byte encoder emits sRGB. Existing
-tests compare exact one-shot and row-encoded bytes and independent RGBA
-samples.
+## QOI (`qoi`)
 
-- [x] Support both transfer flags in the standalone zenpixels writer. Verify
-  all six opcodes and both transfer flags against the upstream reference.
-- [x] Validate the exact pixel count and end marker in opt-in strict decode,
-  including streaming and incremental delivery.
+Vendored safe-Rust core from [rapid-qoi](https://github.com/zakarumych/rapid-qoi).
+
+| Feature | Decode | Encode | Notes |
+| --- | --- | --- | --- |
+| Pixel layouts | `RGB8`, `RGBA8` | `RGB8`, `RGBA8`, `BGR8`, `BGRA8`, `BGRX8` | Preserves full 4-channel decoder state for RGB output; validates opacity on `AlphaMode::Opaque` |
+| Color transfer | sRGB & linear-sRGB | sRGB & linear-sRGB | Header `colorspace` byte (`0` = sRGB, `1` = linear RGB, alpha always linear/straight) |
+| All 6 QOI opcodes (`RGB`, `RGBA`, `INDEX`, `DIFF`, `LUMA`, `RUN`) | Yes | Yes | Verified against upstream reference |
+| End-marker & exact-length validation | `strict: true` (default) | Always valid 8-byte trailer | `QoiDecoderConfig::with_strict(false)` or `DecodePolicy::strict(false)` opts into permissive decode |
+| `zencodec` delivery & inventory | Pull streaming, incremental, push | True streaming `QoiRowEncoder` | Bounded-strip streaming decode; exact capped output allocation under `max_memory_bytes`; `inventory` supported |
 
 Reference: [QOI specification](https://qoiformat.org/qoi-specification.pdf).
 
-## Farbfeld
+---
 
-Present: big-endian RGBA16 read and write, including row IO, and an external
-fixture with nonzero RGB at zero alpha.
+## Farbfeld (`farbfeld`)
 
-- [x] Verify exact RGBA16 read and write interoperability with farbfeld 4
-  for padded views, boundary sizes and truncated inputs.
+| Feature | Decode | Encode | Notes |
+| --- | --- | --- | --- |
+| Big-endian 16-bit RGBA (`RGBA16_SRGB`) | Yes | Yes | Preserves non-zero RGB samples under zero alpha; verified against farbfeld 4 |
+| 8-bit sRGB input widening | — | Yes | Lossless `v * 257` widening for `RGBA8`, `BGRA8`, `RGB8`, `BGR8`, `BGRX8`, `GRAY8` sRGB |
+| `zencodec` delivery & inventory | Incremental + push | True streaming `RowEncoder` | Bounded-strip incremental decode; pull `streaming_decoder` not implemented; `inventory` supported |
 
 Reference: [farbfeld format](https://tools.suckless.org/farbfeld/).

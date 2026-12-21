@@ -16,9 +16,6 @@ zenpixels rasters with resource limits and cooperative cancellation.
 
 ## Quick start
 
-The [zenpnm package](https://github.com/imazen/zenbitmaps/tree/main/crates/zenpnm) exposes the same typed codec for
-applications that use Netpbm or PFM.
-
 ```toml
 [dependencies]
 zenbitmaps = { version = "0.3", features = ["pnm"] }
@@ -128,66 +125,17 @@ match detect_format(&data) {
 
 ## Supported formats
 
-| Format | Feature | Decode | Encode | Detection |
-|--------|---------|--------|--------|-----------|
-| **PNM** (PBM/PGM/PPM/PAM/PFM) | `pnm` | P1–P7, Pf/PF | P1–P7, Pf/PF | `P1`-`P7`/`Pf`/`PF` magic |
-| **Farbfeld** | `farbfeld` | ✓ | ✓ | `farbfeld` magic |
-| **BMP** | `bmp` | Indexed, truecolor, bitfields, Windows RLE, OS/2 RLE24 and Huffman | Indexed, RGB/RGBA, packed bitfields, Windows and OS/2 compression | `BM` magic |
-| **ICO** | `ico` | PNG and classic bitmap entries | RGBA8 PNG, indexed, RGB24, RGBA8 and bitfield entries | ICO directory |
-| **QOI** | `qoi` | ✓ | ✓ | `qoif` magic |
-| **TGA** | `tga` | ✓ | ✓ | header heuristic + v2 footer |
-| **Radiance HDR** | `hdr` | ✓ | ✓ | `#?RADIANCE` / `#?RGBE` |
+| Format | Feature | Decode | Encode | Streaming / Row IO (`zencodec`) | Color, Metadata & Inventory |
+| --- | --- | --- | --- | --- | --- |
+| **PNM / PAM / PFM** | `pnm` | P1–P7, Pf/PF (zero-copy borrow for binary P5/P6/P7 `MAXVAL=255`) | P1–P7, Pf/PF, arbitrary `MAXVAL`, binary sequences, wide PAM codes | Strip/range incremental & push decode; streaming `RowEncoder` (P1–P7), buffered (PFM) | `PnmTransfer` (sRGB/BT.709/linear/unknown), PFM endianness & scale, inventory |
+| **Farbfeld** | `farbfeld` | Big-endian RGBA16 (preserves RGB under zero alpha) | RGBA16 (exact widening from 8-bit sRGB) | Strip incremental & push decode; streaming `RowEncoder` | Full-range sRGB, straight alpha, inventory |
+| **BMP / DIB** | `bmp` (+ `dib-png`, `dib-jpeg`) | 1/2/4/8/16/24/32-bit, OS/2 v1/v2 & arrays, RLE4/8/24, Huffman 1D (`ccitt`), bitfields (to 16-bit/ch), `BI_PNG`, `BI_JPEG` | Indexed, Gray8 (`Palette`/`Implicit`), 16/24/32-bit, bitfields, RLE4/8/24, Huffman 1D, OS/2 arrays, `BI_PNG`/`BI_JPEG` wrappers | Uncompressed strip/range incremental & push decode (`BI_PNG`/`BI_JPEG` supported); buffered `RowEncoder` | V5 embedded/linked ICC, calibrated RGB, DPI, top-down/bottom-up, `BmpPermissiveness`, `bmp::decode_native`, inventory |
+| **ICO** | `ico` | PNG and classic DIB + AND-mask (`Largest`/`Index`/`BestFit`, multi-entry `Ico`, lazy `IcoCollectionConfig`) | PNG RGBA8 (default) or classic 32-bit DIB; multi-entry PNG, indexed, RGB24, RGBA8, bitfields | Incremental & push decode; buffered `RowEncoder`; lazy `DynReadAt` `Collection` | Preserves PNG/V5 ICC, CICP, and RGB under zero alpha; inventory (ICO `type=1`; CUR unsupported) |
+| **QOI** | `qoi` | RGB8, RGBA8 (`strict: true` default; opt-in permissive) | RGB8, RGBA8, BGR8, BGRA8, BGRX8 | Pull streaming, incremental, & push decode; streaming `QoiRowEncoder` | sRGB and linear-sRGB transfer, vendored `rapid-qoi` core, inventory |
+| **TGA** | `tga` | Raw & RLE truecolor (15/16/24/32-bit), Gray8/GrayAlpha8, 8/16-bit indexed, 4 origins, 2/4-way interleave | Raw & RLE truecolor, Gray8/GrayAlpha8, 8/16-bit indexed, 4 origins, 2/4-way interleave | Pull streaming, incremental, & push decode (`with_extension_color(false)` streams before EOF); buffered `RowEncoder` | TGA 2.0 gamma & alpha association (default-on), aspect, author, text, scanline/color tables, stamp, developer dir, inventory |
+| **Radiance HDR** | `hdr` | RGBE & XYZE; flat, adaptive RLE, & legacy repeat RLE; all 8 axis orders | RGBE & XYZE; flat or adaptive RLE; all 8 axis orders | Pull streaming, incremental, & push decode (`-Y +X` strips); streaming `RowEncoder` (`-Y +X`, other axes buffer) | Cumulative `EXPOSURE`, `COLORCORR` in RGB frame, `PRIMARIES`, `PIXASPECT`, `VIEW`, `HdrSamplePolicy::Exact`/Quantize, inventory |
 
-See [format conformance coverage](https://github.com/imazen/zenbitmaps/blob/main/docs/format-coverage.md) for implementation
-and reference-test status by variant.
-
-**PNM family** (`pnm` feature):
-- P1 (PBM ASCII), P4 (PBM binary) — 1-bit black/white
-- P2 (PGM ASCII), P5 (PGM binary) — grayscale, 8-bit and 16-bit
-- P3 (PPM ASCII), P6 (PPM binary) — RGB, 8-bit and 16-bit
-- P7 (PAM) — standard display tuples and arbitrary exact-code tuples, 8-bit and 16-bit
-- PFM — floating-point grayscale and RGB (32-bit per channel)
-- Integer PNM supports explicit BT.709, sRGB and linear transfer. PFM samples are linear.
-- Decode and encode: P1–P7 and Pf/PF
-- Magic: `P1`-`P7`/`Pf`/`PF`
-
-**Farbfeld** (`farbfeld` feature):
-- RGBA 16-bit per channel, big-endian
-- Magic: `farbfeld`
-
-**BMP** (`bmp` feature):
-- All standard bit depths: 1, 2, 4, 8, 16, 24, 32
-- Storage includes uncompressed, RLE4, RLE8, bitfields, OS/2 RLE24 and Huffman 1D.
-- `BmpArray` reads OS/2 bitmap arrays. `bmp::encode_array` writes arrays of RGB images.
-- Palette expansion, bottom-up/top-down, grayscale detection
-- `BmpPermissiveness` levels: Strict, Standard (default), Permissive (via `BmpDecoderConfig::with_permissiveness`)
-- Native byte order decoding via `bmp::decode_native()` (skips BGR→RGB swizzle)
-- Embedded V5 ICC profiles travel with the samples. Inspect calibrated and linked color with `bmp::inspect_color_reference`, and supply an ICC profile with `bmp::decode_resolving_color`.
-- OS/2 Huffman 1D uses [ccitt](https://crates.io/crates/ccitt), a pure safe-Rust T.4 codec. The `bmp` feature enables it.
-- `BmpEncoderConfig` supports RGB/RGBA/BGR/BGRA/BGRX/Gray8, density settings, both orientations, and active RGB ICC profiles in V5 output. Specialized indexed, bitfields, calibrated/linked color, and OS/2 writers live in `bmp`.
-- Magic: `BM`
-
-**QOI** (`qoi` feature, vendored core from [rapid-qoi](https://github.com/zakarumych/rapid-qoi)):
-- RGB8, RGBA8, BGR8, BGRA8, and BGRX8, lossless
-- `encode_qoi` / `QoiEncoderConfig` write linear or sRGB transfer signaling. `decode_qoi` / `QoiDecoderConfig` validate the exact raster and 8-byte end marker by default (`with_strict(false)` opts into permissive decoding).
-- Row-level streaming and incremental decode via `streaming_decoder` / `incremental_decoder` (`zencodec` feature)
-- Streaming encode via `push_rows`/`finish`
-- Magic: `qoif`
-
-**TGA** (`tga` feature):
-- Read and write raw and RLE truecolor, grayscale and indexed images.
-- Truecolor (15/16/24/32-bit), Gray8 and GrayAlpha8, and 8- or 16-bit palette indices
-- All four origins and legacy two-way and four-way scanline interleave
-- `decode_tga` / `TgaDecoderConfig` attach TGA 2.0 gamma and alpha association by default (`with_extension_color(false)` opts into TGA 1.0 streaming before EOF). Extension and developer APIs in `tga` retain auxiliary data, including color-correction tables and thumbnails.
-- Uncompressed scanlines decode directly into display order, with fused BGR/BGRA swizzling
-- Detection: header heuristic (TGA has no magic bytes)
-
-**Radiance HDR** (`hdr` feature):
-- RGBE and XYZE with flat and run-length storage. The decoder also accepts legacy repeat runs. Both axis orders and directions are available.
-- `decode_hdr` / `HdrDecoderConfig` deliver linear RGB or photometric XYZ. They reverse exposure and apply XYZ color correction in the declared or supplied RGB primaries.
-- RGBE↔f32 via IEEE 754 bit manipulation (no libm, no unsafe)
-- `encode_hdr` / `HdrEncoderConfig` select file orientation, compression, sample quantization policy, and write exposure, RGB correction, view, and aspect metadata.
-- Magic: `#?RADIANCE` / `#?RGBE`
+For complete per-variant matrices (headers, bit depths, compressions, origins, policies, streaming boundaries, and explicit non-goals), see [format support matrices](https://github.com/imazen/zenbitmaps/blob/main/docs/format-coverage.md).
 
 ## Windows icons and compressed DIBs
 
@@ -286,13 +234,16 @@ let decoded = decode_with_limits(data, &limits, Unstoppable)?;
   `max_pixels` is **width × height**; `max_memory_bytes` is in **bytes**. A
   breach returns `BitmapError::LimitExceeded`. Dimension/pixel limits are checked
   against the header *before* allocating, so a crafted header is rejected cheaply.
-- `max_memory_bytes` caps the decoded buffer. A 16-bit PGM counts two bytes
-  per sample and a PFM counts four. The limit applies to the raster rather than
-  the input slice.
-- **There is always a default cap.** Even plain `decode()` (no `_with_limits`)
-  applies `DEFAULT_MAX_MEMORY_BYTES` (**1 GiB**) when you don't set
-  `max_memory_bytes`, so a malicious header can't request an unbounded allocation.
-  Set `max_memory_bytes: Some(n)` to raise or lower it for your workload.
+- `max_memory_bytes` caps the decoded output buffer and, on encode, peak live
+  heap memory (retained frame, scratch/compaction, and encoded output). A 16-bit
+  PGM counts two bytes per sample and a PFM counts four. The decode limit applies
+  to the raster rather than the input slice.
+- **There are always default decode caps.** Even plain `decode()` (no
+  `_with_limits`) applies `DEFAULT_MAX_MEMORY_BYTES` (**1 GiB**) and
+  `DEFAULT_MAX_PIXELS` (**120 MP**) when you don't set `max_memory_bytes` or
+  `max_pixels`, so a malicious header can't request an unbounded allocation.
+  Set `max_memory_bytes: Some(n)` or `max_pixels: Some(n)` to raise or lower
+  either for your workload.
 - The **zero-copy borrowed path is not subject to `max_memory_bytes`** (it
   allocates nothing — it returns a slice into your input), but it is still
   gated by `max_width`/`max_height`/`max_pixels`. So for untrusted input, set the
@@ -322,7 +273,7 @@ let status = match decode(webp_or_bmp_bytes, Unstoppable) {
         BitmapError::DimensionsTooLarge { .. }
         | BitmapError::LimitExceeded(_) => 413,        // Payload Too Large
         BitmapError::UnrecognizedFormat
-        | BitmapError::UnsupportedVariant(_) => 415,   // Unsupported Media Type
+        | BitmapError::UnsupportedVariant(_, _) => 415, // Unsupported Media Type
         // (with `--features zencodec`, also map `BitmapError::UnsupportedOperation(_) => 415`)
         BitmapError::Cancelled(_) => 499,              // client closed request
         // malformed input: InvalidHeader, InvalidData, UnexpectedEof, ...
@@ -429,7 +380,7 @@ and ICO support add `zenpng` or `zenjpeg` as described above.
 
 ## AI-Generated Code Notice
 
-Developed with Claude (Anthropic). Not all code manually reviewed. Review critical paths before production use.
+Developed with AI coding assistance. Not all code has been manually line-reviewed; review critical paths before production use.
 
 ## License & Support
 **Imazen-Supported:** Tier 1 — Core Production · **API (Semver):** Evolving

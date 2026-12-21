@@ -4,15 +4,16 @@
 
 All notable changes to this project will be documented in this file.
 
-## [0.3.0] - 2026-12-19
+## [0.3.0] - 2026-12-21
 
 ### Upgrading from 0.2
 
 - Enable `pnm` for Netpbm and PFM, or `farbfeld` for farbfeld. `all` includes
   both. Format detection recognizes their signatures with either feature
   disabled and decode reports the required feature.
-- Use `zenpnm 0.2` for a Netpbm- and PFM-only API. It uses the same typed
-  implementation as `zenbitmaps` and enables `pnm` automatically.
+- `zenpnm 0.2` is a PNM/PFM-only façade re-exporting the exact same `pnm`
+  codec code from `zenbitmaps` (Netpbm and PFM remain built directly into
+  `zenbitmaps` under the `pnm` feature).
 - The zencodec adapters honor lossless output preferences across whole-image,
   incremental and streaming decode. They preserve the source color descriptor
   and account for converted buffers in the memory limit.
@@ -80,12 +81,14 @@ All notable changes to this project will be documented in this file.
 
 - Decode uncompressed 24-bit and 32-bit TGA in strips for both left origins,
   with cancellation checks every 16 rows.
-- Enforce `max_memory_bytes` across encode and decode paths, layout-aware
-  opacity validation (including packed `ARGB1555`), exact Radiance header
-  decimal roundtrip in `Exact` mode, display-order checks on buffered PFM/HDR
-  row encoders, and accurate CICP/ICC propagation in `ImageInfo`. Reject
-  unsupported packing, color, range, and alpha before encoding; a failed row
-  push invalidates the encoder.
+- Enforce peak live `max_memory_bytes` across encode and decode paths (including
+  retained frame buffers, streaming/compaction scratch, and auxiliary outputs),
+  tighten per-format encode/decode resource estimate bounds in `zencodec`
+  planners, layout-aware opacity validation (including packed `ARGB1555`), exact
+  Radiance header decimal roundtrip in `Exact` mode, display-order checks on
+  buffered PFM/HDR row encoders, and accurate CICP/ICC propagation in
+  `ImageInfo`. Reject unsupported packing, color, range, and alpha before
+  encoding; a failed row push invalidates the encoder.
 - Preserve DIB boundaries and external alpha masks. Decode palette-free RLE8
   as grayscale and reject unsupported RLE depth combinations.
 - Add independent reference artifacts for native samples, color metadata and
