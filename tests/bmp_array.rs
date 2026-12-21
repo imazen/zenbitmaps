@@ -1,6 +1,6 @@
 #![cfg(feature = "bmp")]
 
-use zenbitmaps::{BmpArray, Unstoppable, encode_bmp_array};
+use zenbitmaps::{BmpArray, Unstoppable, bmp};
 use zenpixels::{PixelFormat, PixelView};
 
 #[test]
@@ -18,7 +18,7 @@ fn os2_array_keeps_members_and_display_attributes() {
             (640, 480),
         ),
     ];
-    let bytes = encode_bmp_array(&images, Unstoppable).unwrap();
+    let bytes = bmp::encode_array(&images, Unstoppable).unwrap();
     let array = BmpArray::parse(&bytes, Unstoppable).unwrap();
     assert_eq!(array.entries().len(), 2);
     assert_eq!(array.entries()[0].display_size(), (0, 0));

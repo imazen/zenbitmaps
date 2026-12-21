@@ -125,7 +125,7 @@ fn every_rgbe_exponent_decodes_exactly() {
     }
     for payload in [&pixels, &rle] {
         let hdr = build_hdr(257, 1, payload);
-        let output = decode_hdr(&hdr, Unstoppable).unwrap();
+        let output = decode_hdr(&hdr, &HdrDecoderConfig::new(), Unstoppable).unwrap();
         assert!(
             output.as_view().as_contiguous_bytes().unwrap() == expected,
             "RGBE differs from exact power-of-two scaling"
@@ -146,7 +146,7 @@ fn rgbe_precision_unit_values() {
     ];
     for &(r, g, b) in cases {
         let hdr = build_hdr_from_f32(1, 1, &[(r, g, b)]);
-        let decoded = decode_hdr(&hdr, Unstoppable).unwrap();
+        let decoded = decode_hdr(&hdr, &HdrDecoderConfig::new(), Unstoppable).unwrap();
         let (dr, dg, db) = pixel_f32(decoded.as_view().as_contiguous_bytes().unwrap(), 0);
         assert_f32_close(dr, r, 0.02, &alloc::format!("R of ({r},{g},{b})"));
         assert_f32_close(dg, g, 0.02, &alloc::format!("G of ({r},{g},{b})"));
@@ -165,7 +165,7 @@ fn rgbe_precision_hdr_values() {
     ];
     for &(r, g, b) in cases {
         let hdr = build_hdr_from_f32(1, 1, &[(r, g, b)]);
-        let decoded = decode_hdr(&hdr, Unstoppable).unwrap();
+        let decoded = decode_hdr(&hdr, &HdrDecoderConfig::new(), Unstoppable).unwrap();
         let (dr, dg, db) = pixel_f32(decoded.as_view().as_contiguous_bytes().unwrap(), 0);
         assert_f32_close(dr, r, 0.02, &alloc::format!("R of ({r},{g},{b})"));
         assert_f32_close(dg, g, 0.02, &alloc::format!("G of ({r},{g},{b})"));
@@ -183,7 +183,7 @@ fn rgbe_precision_low_values() {
     ];
     for &(r, g, b) in cases {
         let hdr = build_hdr_from_f32(1, 1, &[(r, g, b)]);
-        let decoded = decode_hdr(&hdr, Unstoppable).unwrap();
+        let decoded = decode_hdr(&hdr, &HdrDecoderConfig::new(), Unstoppable).unwrap();
         let (dr, dg, db) = pixel_f32(decoded.as_view().as_contiguous_bytes().unwrap(), 0);
         // Lower precision for small values (RGBE has ~1% relative error)
         assert_f32_close(dr, r, 0.05, &alloc::format!("R of ({r},{g},{b})"));
@@ -195,7 +195,7 @@ fn rgbe_precision_low_values() {
 #[test]
 fn rgbe_black_pixel() {
     let hdr = build_hdr_from_f32(1, 1, &[(0.0, 0.0, 0.0)]);
-    let decoded = decode_hdr(&hdr, Unstoppable).unwrap();
+    let decoded = decode_hdr(&hdr, &HdrDecoderConfig::new(), Unstoppable).unwrap();
     let (r, g, b) = pixel_f32(decoded.as_view().as_contiguous_bytes().unwrap(), 0);
     assert_eq!(r, 0.0);
     assert_eq!(g, 0.0);
@@ -209,7 +209,7 @@ fn rgbe_black_pixel() {
 #[test]
 fn header_radiance_magic() {
     let hdr = build_hdr_from_f32(1, 1, &[(1.0, 1.0, 1.0)]);
-    assert!(decode_hdr(&hdr, Unstoppable).is_ok());
+    assert!(decode_hdr(&hdr, &HdrDecoderConfig::new(), Unstoppable).is_ok());
 }
 
 #[test]
@@ -220,7 +220,7 @@ fn header_rgbe_magic() {
     buf.extend_from_slice(b"\n");
     buf.extend_from_slice(b"-Y 1 +X 1\n");
     buf.extend_from_slice(&f32_to_rgbe(0.5, 0.5, 0.5));
-    let decoded = decode_hdr(&buf, Unstoppable).unwrap();
+    let decoded = decode_hdr(&buf, &HdrDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.width(), 1);
     assert_eq!(decoded.height(), 1);
 }
@@ -238,7 +238,7 @@ fn header_with_extra_fields() {
     buf.extend_from_slice(b"-Y 1 +X 2\n");
     buf.extend_from_slice(&f32_to_rgbe(1.0, 0.0, 0.0));
     buf.extend_from_slice(&f32_to_rgbe(0.0, 1.0, 0.0));
-    let decoded = decode_hdr(&buf, Unstoppable).unwrap();
+    let decoded = decode_hdr(&buf, &HdrDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.width(), 2);
     assert_eq!(decoded.height(), 1);
 }
@@ -246,13 +246,13 @@ fn header_with_extra_fields() {
 #[test]
 fn header_wrong_magic() {
     let buf = b"#?UNKNOWN\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 1\n\x00\x00\x00\x00";
-    assert!(decode_hdr(buf, Unstoppable).is_err());
+    assert!(decode_hdr(buf, &HdrDecoderConfig::new(), Unstoppable).is_err());
 }
 
 #[test]
 fn header_missing_resolution() {
     let buf = b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n";
-    assert!(decode_hdr(buf, Unstoppable).is_err());
+    assert!(decode_hdr(buf, &HdrDecoderConfig::new(), Unstoppable).is_err());
 }
 
 #[test]
@@ -261,7 +261,7 @@ fn header_bad_resolution_format() {
     buf.extend_from_slice(b"#?RADIANCE\n\n");
     buf.extend_from_slice(b"+Y 1 -Y 1\n"); // repeated axis
     buf.extend_from_slice(&[0; 4]);
-    assert!(decode_hdr(&buf, Unstoppable).is_err());
+    assert!(decode_hdr(&buf, &HdrDecoderConfig::new(), Unstoppable).is_err());
 }
 
 #[test]
@@ -269,7 +269,7 @@ fn header_non_numeric_dimensions() {
     let mut buf = Vec::new();
     buf.extend_from_slice(b"#?RADIANCE\n\n");
     buf.extend_from_slice(b"-Y abc +X 10\n");
-    assert!(decode_hdr(&buf, Unstoppable).is_err());
+    assert!(decode_hdr(&buf, &HdrDecoderConfig::new(), Unstoppable).is_err());
 }
 
 // ══════════════════════════════════════════════════════════════════════
@@ -279,7 +279,7 @@ fn header_non_numeric_dimensions() {
 #[test]
 fn flat_1x1() {
     let hdr = build_hdr_from_f32(1, 1, &[(0.75, 0.5, 0.25)]);
-    let decoded = decode_hdr(&hdr, Unstoppable).unwrap();
+    let decoded = decode_hdr(&hdr, &HdrDecoderConfig::new(), Unstoppable).unwrap();
     let (r, g, b) = pixel_f32(decoded.as_view().as_contiguous_bytes().unwrap(), 0);
     assert_f32_close(r, 0.75, 0.02, "R");
     assert_f32_close(g, 0.5, 0.02, "G");
@@ -298,7 +298,7 @@ fn flat_3x2() {
         (0.0, 0.0, 0.0),
     ];
     let hdr = build_hdr_from_f32(3, 2, &pixels);
-    let decoded = decode_hdr(&hdr, Unstoppable).unwrap();
+    let decoded = decode_hdr(&hdr, &HdrDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.width(), 3);
     assert_eq!(decoded.height(), 2);
     for (i, &(er, eg, eb)) in pixels.iter().enumerate() {
@@ -314,7 +314,7 @@ fn flat_7x1() {
     // 7 pixels → flat path (< 8)
     let pixels: Vec<(f32, f32, f32)> = (0..7).map(|i| (i as f32 * 0.1, 0.5, 1.0)).collect();
     let hdr = build_hdr_from_f32(7, 1, &pixels);
-    let decoded = decode_hdr(&hdr, Unstoppable).unwrap();
+    let decoded = decode_hdr(&hdr, &HdrDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.width(), 7);
 }
 
@@ -344,7 +344,7 @@ fn rle_roundtrip_8x1() {
         Unstoppable,
     )
     .unwrap();
-    let decoded = decode_hdr(&encoded, Unstoppable).unwrap();
+    let decoded = decode_hdr(&encoded, &HdrDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.width(), 8);
     // Verify each pixel is close
     for i in 0..8 {
@@ -375,7 +375,7 @@ fn rle_roundtrip_uniform_scanline() {
         Unstoppable,
     )
     .unwrap();
-    let decoded = decode_hdr(&encoded, Unstoppable).unwrap();
+    let decoded = decode_hdr(&encoded, &HdrDecoderConfig::new(), Unstoppable).unwrap();
     for i in 0..16 {
         let (r, g, b) = pixel_f32(decoded.as_view().as_contiguous_bytes().unwrap(), i);
         assert_f32_close(r, 1.0, 0.02, &alloc::format!("px{i} R"));
@@ -407,7 +407,7 @@ fn rle_roundtrip_varied_scanline() {
         Unstoppable,
     )
     .unwrap();
-    let decoded = decode_hdr(&encoded, Unstoppable).unwrap();
+    let decoded = decode_hdr(&encoded, &HdrDecoderConfig::new(), Unstoppable).unwrap();
     for i in 0..10 {
         let (r, g, b) = pixel_f32(decoded.as_view().as_contiguous_bytes().unwrap(), i);
         let er = (i as f32 + 1.0) * 0.1;
@@ -440,7 +440,7 @@ fn rle_roundtrip_multi_row() {
         Unstoppable,
     )
     .unwrap();
-    let decoded = decode_hdr(&encoded, Unstoppable).unwrap();
+    let decoded = decode_hdr(&encoded, &HdrDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.width(), 10);
     assert_eq!(decoded.height(), 5);
     // Spot check a few pixels
@@ -472,7 +472,7 @@ fn rle_roundtrip_large() {
         Unstoppable,
     )
     .unwrap();
-    let decoded = decode_hdr(&encoded, Unstoppable).unwrap();
+    let decoded = decode_hdr(&encoded, &HdrDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.width(), 100);
     assert_eq!(decoded.height(), 50);
     // Verify the encoded file starts with the right header
@@ -496,7 +496,7 @@ fn rle_all_runs() {
         pixel_data.push(val);
     }
     let hdr = build_hdr(8, 1, &pixel_data);
-    let decoded = decode_hdr(&hdr, Unstoppable).unwrap();
+    let decoded = decode_hdr(&hdr, &HdrDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.width(), 8);
     for i in 0..8 {
         let (r, g, b) = pixel_f32(decoded.as_view().as_contiguous_bytes().unwrap(), i);
@@ -521,7 +521,7 @@ fn rle_all_literals() {
         }
     }
     let hdr = build_hdr(8, 1, &pixel_data);
-    let decoded = decode_hdr(&hdr, Unstoppable).unwrap();
+    let decoded = decode_hdr(&hdr, &HdrDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.width(), 8);
 }
 
@@ -546,7 +546,7 @@ fn rle_mixed_runs_and_literals() {
         }
     }
     let hdr = build_hdr(10, 1, &pixel_data);
-    let decoded = decode_hdr(&hdr, Unstoppable).unwrap();
+    let decoded = decode_hdr(&hdr, &HdrDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.width(), 10);
     // First 4 pixels should be ~(1, 1, 1)
     for i in 0..4 {
@@ -569,7 +569,7 @@ fn rle_run_overflows_scanline() {
     pixel_data.push(128 + 10); // run of 10 > 8
     pixel_data.push(42);
     let hdr = build_hdr(8, 1, &pixel_data);
-    assert!(decode_hdr(&hdr, Unstoppable).is_err());
+    assert!(decode_hdr(&hdr, &HdrDecoderConfig::new(), Unstoppable).is_err());
 }
 
 #[test]
@@ -580,7 +580,7 @@ fn rle_literal_overflows_scanline() {
     pixel_data.push(10); // literal of 10 > 8
     pixel_data.extend_from_slice(&[0; 10]);
     let hdr = build_hdr(8, 1, &pixel_data);
-    assert!(decode_hdr(&hdr, Unstoppable).is_err());
+    assert!(decode_hdr(&hdr, &HdrDecoderConfig::new(), Unstoppable).is_err());
 }
 
 #[test]
@@ -589,7 +589,7 @@ fn rle_width_mismatch() {
     let mut pixel_data = Vec::new();
     pixel_data.extend_from_slice(&[2, 2, 0, 10]); // marker says width=10
     let hdr = build_hdr(8, 1, &pixel_data); // header says width=8
-    assert!(decode_hdr(&hdr, Unstoppable).is_err());
+    assert!(decode_hdr(&hdr, &HdrDecoderConfig::new(), Unstoppable).is_err());
 }
 
 #[test]
@@ -599,7 +599,7 @@ fn rle_truncated_data() {
     pixel_data.push(128 + 8); // run of 8
     // Missing the value byte
     let hdr = build_hdr(8, 1, &pixel_data);
-    assert!(decode_hdr(&hdr, Unstoppable).is_err());
+    assert!(decode_hdr(&hdr, &HdrDecoderConfig::new(), Unstoppable).is_err());
 }
 
 #[test]
@@ -609,7 +609,7 @@ fn rle_zero_length_literal() {
     pixel_data.extend_from_slice(&[2, 2, 0, 8]);
     pixel_data.push(0); // literal of 0 — invalid
     let hdr = build_hdr(8, 1, &pixel_data);
-    assert!(decode_hdr(&hdr, Unstoppable).is_err());
+    assert!(decode_hdr(&hdr, &HdrDecoderConfig::new(), Unstoppable).is_err());
 }
 
 // ══════════════════════════════════════════════════════════════════════
@@ -627,7 +627,7 @@ fn encode_rgb8_roundtrip() {
         Unstoppable,
     )
     .unwrap();
-    let decoded = decode_hdr(&encoded, Unstoppable).unwrap();
+    let decoded = decode_hdr(&encoded, &HdrDecoderConfig::new(), Unstoppable).unwrap();
     let (r, g, b) = pixel_f32(decoded.as_view().as_contiguous_bytes().unwrap(), 0);
     assert_f32_close(r, 1.0, 0.02, "red R");
     assert_f32_close(g, 0.0, 0.02, "red G");
@@ -648,7 +648,7 @@ fn encode_rgb8_black() {
         Unstoppable,
     )
     .unwrap();
-    let decoded = decode_hdr(&encoded, Unstoppable).unwrap();
+    let decoded = decode_hdr(&encoded, &HdrDecoderConfig::new(), Unstoppable).unwrap();
     let (r, g, b) = pixel_f32(decoded.as_view().as_contiguous_bytes().unwrap(), 0);
     assert_eq!(r, 0.0);
     assert_eq!(g, 0.0);
@@ -666,7 +666,14 @@ fn limits_max_width_hdr() {
         max_width: Some(50),
         ..Default::default()
     };
-    assert!(decode_hdr_with_limits(&hdr, &limits, Unstoppable).is_err());
+    assert!(
+        decode_hdr(
+            &hdr,
+            &HdrDecoderConfig::new().with_limits(limits),
+            Unstoppable
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -676,7 +683,14 @@ fn limits_max_height_hdr() {
         max_height: Some(50),
         ..Default::default()
     };
-    assert!(decode_hdr_with_limits(&hdr, &limits, Unstoppable).is_err());
+    assert!(
+        decode_hdr(
+            &hdr,
+            &HdrDecoderConfig::new().with_limits(limits),
+            Unstoppable
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -686,7 +700,14 @@ fn limits_max_memory_hdr() {
         max_memory_bytes: Some(10), // 9 pixels * 12 bytes = 108, way over 10
         ..Default::default()
     };
-    assert!(decode_hdr_with_limits(&hdr, &limits, Unstoppable).is_err());
+    assert!(
+        decode_hdr(
+            &hdr,
+            &HdrDecoderConfig::new().with_limits(limits),
+            Unstoppable
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -700,7 +721,7 @@ fn cancellation_decode_hdr() {
 
     let hdr = build_hdr_from_f32(1, 32, &vec![(1.0, 0.5, 0.25); 32]);
     assert!(matches!(
-        decode_hdr(&hdr, AlreadyStopped)
+        decode_hdr(&hdr, &HdrDecoderConfig::new(), AlreadyStopped)
             .as_ref()
             .map_err(|e| e.error()),
         Err(BitmapError::Cancelled(_))
@@ -792,7 +813,7 @@ const XYZE: &[u8] = b"#?RADIANCE\nFORMAT=32-bit_rle_xyze\n\n-Y 1 +X 1\n\x80\x40\
 fn xyz_samples_are_not_decoded_as_rgb() {
     use zenpixels::{AlphaMode, ColorSpace, DiffuseWhite, SampleLayout, WhitePoint};
 
-    let decoded = decode_hdr(XYZE, Unstoppable).unwrap();
+    let decoded = decode_hdr(XYZE, &HdrDecoderConfig::new(), Unstoppable).unwrap();
     let format = decoded.format();
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::XYZF32);
     assert_eq!(format.layout(), SampleLayout::XYZF32);
@@ -806,14 +827,14 @@ fn xyz_samples_are_not_decoded_as_rgb() {
         expected.as_flattened()
     );
 
-    let file = encode_hdr_view(decoded.as_view(), HdrWriteOptions::new(), Unstoppable).unwrap();
+    let file = encode_hdr(decoded.as_view(), &HdrEncoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(file, XYZE);
     let exposed = [
         &b"#?RADIANCE\nEXPOSURE=2\nFORMAT=32-bit_rle_xyze\n\n-Y 1 +X 1\n"[..],
         &XYZE[XYZE.len() - 4..],
     ]
     .concat();
-    let exposed = decode_hdr(&exposed, Unstoppable).unwrap();
+    let exposed = decode_hdr(&exposed, &HdrDecoderConfig::new(), Unstoppable).unwrap();
     let expected = expected.map(|sample| (f32::from_ne_bytes(sample) / 2.0).to_ne_bytes());
     assert_eq!(
         exposed.as_view().as_contiguous_bytes().unwrap(),
@@ -825,7 +846,7 @@ fn xyz_samples_are_not_decoded_as_rgb() {
 #[test]
 fn unsupported_hdr_color_format_is_rejected() {
     let file = b"#?RADIANCE\nFORMAT=32-bit_rle_cmyk\n\n-Y 1 +X 1\n\x80\x40\x20\x81";
-    let error = decode_hdr(file, Unstoppable).unwrap_err();
+    let error = decode_hdr(file, &HdrDecoderConfig::new(), Unstoppable).unwrap_err();
     assert!(matches!(error.error(), BitmapError::UnsupportedVariant(..)));
 }
 
@@ -837,7 +858,7 @@ fn zencodec_xyze_retains_xyz_through_preflight_decode_and_encode() {
     use zencodec::encode::{EncodeDeclaration, EncodeJob, Encoder, EncoderConfig, RowEncoder};
     use zencodec_io::{CollectSink, drive_from_slice};
 
-    let native = decode_hdr(XYZE, Unstoppable).unwrap();
+    let native = decode_hdr(XYZE, &HdrDecoderConfig::new(), Unstoppable).unwrap();
     let format = native.format().clone();
     let job = || HdrDecoderConfig::new().job();
     assert_eq!(job().output_info(XYZE).unwrap().native_format, format);
@@ -887,7 +908,7 @@ fn every_resolution_order_decodes_to_identical_display_samples() {
         [8, 16, 64, 130],
     ];
     let standard = build_hdr(3, 2, canonical.as_flattened());
-    let expected = decode_hdr(&standard, Unstoppable).unwrap();
+    let expected = decode_hdr(&standard, &HdrDecoderConfig::new(), Unstoppable).unwrap();
     for (resolution, order) in [
         ("-Y 2 +X 3", [0, 1, 2, 3, 4, 5]),
         ("-Y 2 -X 3", [2, 1, 0, 5, 4, 3]),
@@ -903,7 +924,7 @@ fn every_resolution_order_decodes_to_identical_display_samples() {
             order.map(|i| canonical[i]).as_flattened(),
         ]
         .concat();
-        let decoded = decode_hdr(&file, Unstoppable).unwrap();
+        let decoded = decode_hdr(&file, &HdrDecoderConfig::new(), Unstoppable).unwrap();
         assert_eq!((decoded.width(), decoded.height()), (3, 2), "{resolution}");
         assert_eq!(
             decoded.as_view().as_contiguous_bytes().unwrap(),
@@ -930,9 +951,9 @@ fn column_rle_uses_height_as_the_encoded_scanline_length() {
         }
     }
     let standard = build_hdr(2, 9, &raw);
-    let expected = decode_hdr(&standard, Unstoppable).unwrap();
+    let expected = decode_hdr(&standard, &HdrDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(
-        decode_hdr(&file, Unstoppable)
+        decode_hdr(&file, &HdrDecoderConfig::new(), Unstoppable)
             .unwrap()
             .as_view()
             .as_contiguous_bytes()
@@ -994,7 +1015,7 @@ fn rgbe_preserves_custom_primaries_and_reverses_color_correction() {
     use zenpixels::{AlphaMode, ColorSpace, CustomPrimaries, SignalRange, Transfer};
     let primaries =
         CustomPrimaries::new((0.68, 0.32), (0.265, 0.69), (0.15, 0.06), (0.3127, 0.329)).unwrap();
-    let decoded = decode_hdr(CORRECTED_P3, Unstoppable).unwrap();
+    let decoded = decode_hdr(CORRECTED_P3, &HdrDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(
         decoded.format().color(),
         &ColorSpace::rgb_custom(
@@ -1029,7 +1050,7 @@ fn hdr_rejects_invalid_primaries_and_color_correction() {
             &[128, 64, 32, 129],
         ]
         .concat();
-        assert!(decode_hdr(&file, Unstoppable).is_err());
+        assert!(decode_hdr(&file, &HdrDecoderConfig::new(), Unstoppable).is_err());
     }
 }
 
@@ -1041,7 +1062,7 @@ fn zencodec_keeps_custom_rgbe_color_through_every_path() {
     use zencodec::encode::{EncodeDeclaration, EncodeJob, Encoder, EncoderConfig, RowEncoder};
     use zencodec_io::{CollectSink, drive_from_slice};
 
-    let native = decode_hdr(CORRECTED_P3, Unstoppable).unwrap();
+    let native = decode_hdr(CORRECTED_P3, &HdrDecoderConfig::new(), Unstoppable).unwrap();
     let format = native.format().clone();
     let job = || HdrDecoderConfig::new().job();
     assert_eq!(
@@ -1089,7 +1110,7 @@ fn zencodec_keeps_custom_rgbe_color_through_every_path() {
         .unwrap();
     rows.push_rows(view).unwrap();
     assert_eq!(rows.finish().unwrap().data(), output.data());
-    let decoded = decode_hdr(output.data(), Unstoppable).unwrap();
+    let decoded = decode_hdr(output.data(), &HdrDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.format(), &format);
     assert_eq!(
         decoded.as_view().as_contiguous_bytes().unwrap(),
@@ -1102,7 +1123,7 @@ fn rgbe_keeps_declared_rounded_white_point() {
     use zenpixels::ColorSpace;
 
     let file = b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\nPRIMARIES=0.64 0.33 0.30 0.60 0.15 0.06 0.313 0.329\n\n-Y 1 +X 1\n\x80\x40\x20\x81";
-    let image = decode_hdr(file, Unstoppable).unwrap();
+    let image = decode_hdr(file, &HdrDecoderConfig::new(), Unstoppable).unwrap();
     let format = image.format();
     let ColorSpace::RgbCustom { primaries, .. } = format.color() else {
         panic!("expected the declared white point")
@@ -1120,21 +1141,28 @@ fn legacy_rgbe_expands_repeat_digits_and_rejects_overruns() {
     let wide = b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 257\n\x80\x40\x20\x81\x01\x01\x01\0\x01\x01\x01\x01";
     for (width, file) in [(3, &short[..]), (257, &wide[..])] {
         let expected = REPEATED_RGBE.map(f32::to_ne_bytes);
-        let decoded = decode_hdr(file, Unstoppable).unwrap();
+        let decoded = decode_hdr(file, &HdrDecoderConfig::new(), Unstoppable).unwrap();
         assert_eq!(decoded.width(), width);
         assert_eq!(
             decoded.as_view().as_contiguous_bytes().unwrap(),
             expected.as_flattened().repeat(width as usize)
         );
-        assert!(decode_hdr(&file[..file.len() - 1], Unstoppable).is_err());
+        assert!(
+            decode_hdr(
+                &file[..file.len() - 1],
+                &HdrDecoderConfig::new(),
+                Unstoppable
+            )
+            .is_err()
+        );
     }
     let mut overflow = short.to_vec();
     *overflow.last_mut().unwrap() = 3;
-    assert!(decode_hdr(&overflow, Unstoppable).is_err());
+    assert!(decode_hdr(&overflow, &HdrDecoderConfig::new(), Unstoppable).is_err());
     let mut no_literal = short.to_vec();
     let first = no_literal.len() - 8;
     no_literal[first..first + 4].copy_from_slice(&[1, 1, 1, 1]);
-    assert!(decode_hdr(&no_literal, Unstoppable).is_err());
+    assert!(decode_hdr(&no_literal, &HdrDecoderConfig::new(), Unstoppable).is_err());
 }
 
 #[cfg(feature = "zencodec")]
@@ -1175,7 +1203,7 @@ fn legacy_rgbe_matches_pull_push_and_inventory() {
 
 #[test]
 fn configured_hdr_writer_preserves_samples_in_both_file_orders() {
-    use zenbitmaps::{HdrCompression, HdrSamplePolicy, HdrWriteOptions, encode_hdr_view};
+    use zenbitmaps::{HdrCompression, HdrEncoderConfig, HdrSamplePolicy, encode_hdr};
     use zenpixels::{PixelFormat, PixelView};
 
     let samples: Vec<[u8; 4]> = (0..9 * 8)
@@ -1183,14 +1211,15 @@ fn configured_hdr_writer_preserves_samples_in_both_file_orders() {
         .collect();
     let format = PixelFormat::RGBF32_LINEAR;
     let view = PixelView::from_bytes(samples.as_flattened(), 9, 8, &format).unwrap();
-    let base = HdrWriteOptions::new().with_sample_policy(HdrSamplePolicy::Quantize);
-    let default = encode_hdr_view(view.clone(), base, Unstoppable).unwrap();
-    let expected = decode_hdr(&default, Unstoppable).unwrap();
+    let base = HdrEncoderConfig::new().with_sample_policy(HdrSamplePolicy::Quantize);
+    let default = encode_hdr(view.clone(), &base, Unstoppable).unwrap();
+    let expected = decode_hdr(&default, &HdrDecoderConfig::new(), Unstoppable).unwrap();
     for column_major in [false, true] {
         for reverse_x in [false, true] {
             for reverse_y in [false, true] {
                 for compression in [HdrCompression::Flat, HdrCompression::RunLength] {
-                    let options = base
+                    let config = base
+                        .clone()
                         .with_column_major(column_major)
                         .with_reverse_x(reverse_x)
                         .with_reverse_y(reverse_y)
@@ -1199,8 +1228,8 @@ fn configured_hdr_writer_preserves_samples_in_both_file_orders() {
                         .with_color_correction([0.5; 3])
                         .with_view("-vtv -vh 60 -vv 40")
                         .with_pixel_aspect_ratio(1.25);
-                    let file = encode_hdr_view(view.clone(), options, Unstoppable).unwrap();
-                    let decoded = decode_hdr(&file, Unstoppable).unwrap();
+                    let file = encode_hdr(view.clone(), &config, Unstoppable).unwrap();
+                    let decoded = decode_hdr(&file, &HdrDecoderConfig::new(), Unstoppable).unwrap();
                     assert_eq!(
                         decoded.as_view().as_contiguous_bytes().unwrap(),
                         expected.as_view().as_contiguous_bytes().unwrap()
@@ -1219,22 +1248,27 @@ fn xyze_reverses_color_correction_in_the_original_rgb_basis() {
     let p3 =
         CustomPrimaries::new((0.68, 0.32), (0.265, 0.69), (0.15, 0.06), (0.3127, 0.329)).unwrap();
     let read_options = HdrReadOptions::new().with_rgb_primaries(p3);
-    let decoded = decode_hdr_raster(data, read_options, None, Unstoppable).unwrap();
+    let decoded = decode_hdr(
+        data,
+        &HdrDecoderConfig::new().with_read_options(read_options),
+        Unstoppable,
+    )
+    .unwrap();
     assert_eq!(decoded.format().layout(), SampleLayout::XYZF32);
     // Independent double-precision matrix evaluation, rounded once to f32.
     let samples = [1106430326, 1104366613, 1074764331].map(u32::to_ne_bytes);
     assert_eq!(decoded.as_view().row(0), samples.as_flattened());
-    assert!(decode_hdr_raster(data, HdrReadOptions::new(), None, Unstoppable).is_err());
+    assert!(decode_hdr(data, &HdrDecoderConfig::new(), Unstoppable).is_err());
 
-    let write_options = HdrWriteOptions::new()
+    let enc_cfg = HdrEncoderConfig::new()
         .with_sample_policy(zenbitmaps::HdrSamplePolicy::Quantize)
         .with_xyze_rgb_primaries(p3)
         .with_exposure(2.0)
         .with_color_correction([2.0, 2.0, 16.0]);
-    let encoded = encode_hdr_view(decoded.as_view(), write_options, Unstoppable).unwrap();
+    let encoded = encode_hdr(decoded.as_view(), &enc_cfg, Unstoppable).unwrap();
     assert!(encoded.windows(10).any(|bytes| bytes == b"PRIMARIES="));
     assert_eq!(encoded[encoded.len() - 4..], [129, 108, 47, 136]);
-    assert!(decode_hdr(&encoded, Unstoppable).is_ok());
+    assert!(decode_hdr(&encoded, &HdrDecoderConfig::new(), Unstoppable).is_ok());
 
     #[cfg(feature = "zencodec")]
     {
@@ -1275,11 +1309,10 @@ fn rgb_primaries_override_is_only_used_for_untagged_radiance() {
     )
     .unwrap();
     let untagged = build_hdr(1, 1, &[128, 64, 32, 128]);
-    let base = decode_hdr_raster(&untagged, HdrReadOptions::new(), None, Unstoppable).unwrap();
-    let configured = decode_hdr_raster(
+    let base = decode_hdr(&untagged, &HdrDecoderConfig::new(), Unstoppable).unwrap();
+    let configured = decode_hdr(
         &untagged,
-        HdrReadOptions::new().with_rgb_primaries(rgb),
-        None,
+        &HdrDecoderConfig::new().with_read_options(HdrReadOptions::new().with_rgb_primaries(rgb)),
         Unstoppable,
     )
     .unwrap();

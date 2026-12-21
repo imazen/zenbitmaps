@@ -44,6 +44,8 @@ static PNM_ENCODE_FORMATS: &[PixelFormat] = &[
     PixelFormat::RGB16_SRGB,
     PixelFormat::RGBA16_SRGB,
     PixelFormat::RGB8_SRGB,
+    PixelFormat::BGR8_SRGB,
+    PixelFormat::BGRX8_SRGB,
     PixelFormat::RGBA8_SRGB,
     PixelFormat::GRAY8_SRGB,
     PixelFormat::GRAYA8_SRGB,
@@ -73,79 +75,15 @@ static PNM_DECODE_FORMATS: &[PixelFormat] = &[
 
 // ── PnmEncoderConfig ─────────────────────────────────────────────────
 
-/// Encoding configuration for PNM formats.
-///
-/// Implements [`zencodec::encode::EncoderConfig`] for the PNM family.
-/// Default output: PPM for RGB, PGM for Gray, PAM for RGBA, PFM for float.
-#[derive(Clone, Debug)]
-pub struct PnmEncoderConfig {
-    variant: Option<PnmVariant>,
-    pfm_options: crate::PfmOptions,
-    integer_options: crate::PnmIntegerOptions,
-    limits: ResourceLimits,
-    decode_complexity: Option<zencodec::encode::DecodeComplexity>,
-}
+pub use crate::pnm::{PnmDecoderConfig, PnmEncoderConfig};
 
-impl Default for PnmEncoderConfig {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl PnmEncoderConfig {
-    /// Create a new PNM encoder config with default settings.
-    pub fn new() -> Self {
-        Self {
-            variant: None,
-            pfm_options: crate::PfmOptions::new(),
-            integer_options: crate::PnmIntegerOptions::new(),
-            limits: ResourceLimits::none(),
-            decode_complexity: None,
-        }
-    }
-
-    /// Write an explicit plain or packed PNM variant.
-    ///
-    /// PBM requires bilevel grayscale. PGM requires grayscale. PPM requires RGB.
-    pub fn with_variant(mut self, variant: PnmVariant) -> Self {
-        self.variant = Some(variant);
-        self
-    }
-
-    /// Set the byte order and sample scale for PFM output.
-    pub fn with_pfm_options(mut self, options: crate::PfmOptions) -> Self {
-        self.pfm_options = options;
-        self
-    }
-
-    /// Set MAXVAL and the required color transfer for integer output.
-    pub fn with_integer_options(mut self, options: crate::PnmIntegerOptions) -> Self {
-        self.integer_options = options;
-        self
-    }
-
-    fn variant_writer(
-        &self,
-        format: &PixelFormat,
-    ) -> Result<Option<VariantWriter>, At<zencodec::CodecError>> {
-        let variant = self.variant.or_else(|| {
-            if self.integer_options == crate::PnmIntegerOptions::new() || format.sample().is_float()
-            {
-                return None;
-            }
-            Some(match format.order() {
-                ChannelOrder::Gray => PnmVariant::BinaryPgm,
-                ChannelOrder::Rgb => PnmVariant::BinaryPpm,
-                _ => PnmVariant::Pam,
-            })
-        });
-        variant
-            .map(|variant| {
-                VariantWriter::with_options(variant, format, self.integer_options)
-                    .ok_or_else(|| PnmEncoder::reject(zencodec::UnsupportedOperation::PixelFormat))
-            })
-            .transpose()
-    }
+fn pnm_variant_writer(
+    config: &PnmEncoderConfig,
+    format: &PixelFormat,
+) -> Result<Option<VariantWriter>, At<zencodec::CodecError>> {
+    config
+        .explicit_variant_writer(format)
+        .ok_or_else(|| PnmEncoder::reject(zencodec::UnsupportedOperation::PixelFormat))
 }
 
 impl zencodec::encode::EncoderConfig for PnmEncoderConfig {
@@ -207,35 +145,56 @@ pub struct PnmEncodeJob {
 
 impl PnmEncodeJob {
     fn effective_limits(&self) -> Option<Limits> {
-        self.limits.as_ref().map(convert_limits).or_else(|| {
-            let l = &self.config.limits;
-            if l.max_pixels.is_some()
-                || l.max_memory_bytes.is_some()
-                || l.max_width.is_some()
-                || l.max_height.is_some()
-            {
-                Some(convert_limits(l))
-            } else {
-                None
-            }
-        })
+        self.limits
+            .as_ref()
+            .map(convert_limits)
+            .or_else(|| self.config.limits.clone())
     }
 
     fn build_plan(&self, decl: &EncodeDeclaration) -> Result<EncodePlan, At<zencodec::CodecError>> {
         let limits = self.effective_limits();
         super::validate_encode_declaration(decl, limits.as_ref(), &self.pulse)?;
         let desc = &decl.pixel_format;
-        let explicit = self.config.variant_writer(desc)?;
+        let explicit = pnm_variant_writer(&self.config, desc)?;
         if explicit.is_none() {
             super::validate_encode_format(desc, PNM_ENCODE_FORMATS)?;
         }
         let plan = if explicit.is_some() || super::row_stream::pnm_file(desc).is_some() {
+            // Streaming PNM emits header + at least one row.
+            let min_row = (decl.width as usize)
+                .checked_mul(desc.layout().bytes_per_pixel())
+                .and_then(|n| n.checked_add(9))
+                .ok_or_else(|| {
+                    At::<zencodec::CodecError>::from(BitmapError::DimensionsTooLarge {
+                        width: decl.width,
+                        height: decl.height,
+                    })
+                })?;
+            crate::limits::check_encode_memory(min_row, limits.as_ref())
+                .map_err(zencodec::CodecError::of)?;
             EncodePlan::rows(OutputTiming::streaming(0))
                 .with_retention(InputRetention::bounded_strip(0))
         } else if matches!(
             (desc.layout().sample(), desc.layout().order()),
             (SampleType::F32, ChannelOrder::Rgb | ChannelOrder::Gray)
         ) {
+            let frame_bytes = (decl.width as usize)
+                .checked_mul(decl.height as usize)
+                .and_then(|px| px.checked_mul(desc.layout().bytes_per_pixel()))
+                .ok_or_else(|| {
+                    At::<zencodec::CodecError>::from(BitmapError::DimensionsTooLarge {
+                        width: decl.width,
+                        height: decl.height,
+                    })
+                })?;
+            let min_out =
+                crate::pnm::estimate_encode_min_bytes(decl.width, decl.height, desc, &self.config)
+                    .map_err(zencodec::CodecError::of)?;
+            crate::limits::check_encode_memory(
+                frame_bytes.saturating_add(min_out),
+                limits.as_ref(),
+            )
+            .map_err(zencodec::CodecError::of)?;
             EncodePlan::rows(OutputTiming::AT_FINISH).with_retention(InputRetention::FullFrame)
         } else {
             return Err(PnmEncoder::reject(
@@ -264,13 +223,36 @@ impl zencodec::encode::EncodeJob for PnmEncodeJob {
         self
     }
 
+    fn try_set_policy(
+        &mut self,
+        policy: zencodec::encode::EncodePolicy,
+    ) -> Result<(), zencodec::UnsupportedOperation> {
+        super::admit_color_encode_policy(policy).map(|_| ())
+    }
+
+    fn try_set_metadata_policy(
+        &mut self,
+        meta: Metadata,
+        policy: zencodec::MetadataPolicy,
+    ) -> Result<(), zencodec::encode::BoxedError> {
+        let transfer = match self.config.integer_options.transfer() {
+            crate::PnmTransfer::Srgb => 13,
+            crate::PnmTransfer::Bt709 => 1,
+            crate::PnmTransfer::Linear => 8,
+        };
+        let allowed = [zencodec::Cicp::new(1, transfer, 0, true)];
+        super::admit_carrier_free_metadata_policy_with_cicp(meta, policy, &allowed)
+    }
+
     fn with_limits(mut self, limits: ResourceLimits) -> Self {
         self.limits = Some(limits);
         self
     }
 
     fn resource_limits(&self) -> Option<ResourceLimits> {
-        self.limits.or(Some(self.config.limits))
+        self.limits
+            .or_else(|| self.config.limits.as_ref().map(limits_to_resource_limits))
+            .or(Some(ResourceLimits::none()))
     }
 
     fn plan_encode(
@@ -293,9 +275,7 @@ impl zencodec::encode::EncodeJob for PnmEncodeJob {
         let plan = self.build_plan(declaration)?;
         let limits = self.effective_limits();
         let desc = declaration.pixel_format.clone();
-        let file = self
-            .config
-            .variant_writer(&desc)?
+        let file = pnm_variant_writer(&self.config, &desc)?
             .map(super::row_stream::RowFile::PnmVariant)
             .or_else(|| super::row_stream::pnm_file(&desc));
         let stream = match file {
@@ -347,29 +327,80 @@ pub struct PnmEncoder {
 
 impl PnmEncoder {
     fn effective_limits(&self) -> Option<Limits> {
-        self.limits.as_ref().map(convert_limits).or_else(|| {
-            let l = &self.config.limits;
-            if l.max_pixels.is_some()
-                || l.max_memory_bytes.is_some()
-                || l.max_width.is_some()
-                || l.max_height.is_some()
-            {
-                Some(convert_limits(l))
-            } else {
-                None
-            }
-        })
+        self.limits
+            .as_ref()
+            .map(convert_limits)
+            .or_else(|| self.config.limits.clone())
+    }
+
+    /// Encode tightly packed 8-bit sRGB RGB bytes (`3 * width * height`, opaque).
+    ///
+    /// Validates non-zero dimensions, exact length, and overflow, then routes through
+    /// this encoder's config, policy, limits, and pulse.
+    pub fn encode_rgb8_srgb(
+        self,
+        bytes: &[u8],
+        width: u32,
+        height: u32,
+    ) -> Result<EncodeOutput, At<zencodec::CodecError>> {
+        let view = crate::pixel::packed_byte_view(bytes, width, height, PixelFormat::RGB8_SRGB)
+            .map_err(zencodec::CodecError::of)?;
+        zencodec::encode::Encoder::encode(self, view)
+    }
+
+    /// Encode tightly packed 8-bit sRGB straight-alpha RGBA bytes (`4 * width * height`).
+    ///
+    /// Validates non-zero dimensions, exact length, and overflow, then routes through
+    /// this encoder's config, policy, limits, and pulse.
+    pub fn encode_rgba8_srgb(
+        self,
+        bytes: &[u8],
+        width: u32,
+        height: u32,
+    ) -> Result<EncodeOutput, At<zencodec::CodecError>> {
+        let view = crate::pixel::packed_byte_view(bytes, width, height, PixelFormat::RGBA8_SRGB)
+            .map_err(zencodec::CodecError::of)?;
+        zencodec::encode::Encoder::encode(self, view)
+    }
+
+    /// Encode tightly packed 8-bit sRGB Gray bytes (`width * height`, opaque).
+    ///
+    /// Validates non-zero dimensions, exact length, and overflow, then routes through
+    /// this encoder's config, policy, limits, and pulse.
+    pub fn encode_gray8_srgb(
+        self,
+        bytes: &[u8],
+        width: u32,
+        height: u32,
+    ) -> Result<EncodeOutput, At<zencodec::CodecError>> {
+        let view = crate::pixel::packed_byte_view(bytes, width, height, PixelFormat::GRAY8_SRGB)
+            .map_err(zencodec::CodecError::of)?;
+        zencodec::encode::Encoder::encode(self, view)
     }
 
     fn encode_inner(self, pixels: PixelView<'_>) -> Result<EncodeOutput, At<zencodec::CodecError>> {
-        if let Some(writer) = self.config.variant_writer(pixels.format())? {
-            if let Some(limits) = self.effective_limits() {
-                limits
-                    .check(pixels.width(), pixels.height())
+        if let Some(writer) = pnm_variant_writer(&self.config, pixels.format())? {
+            let limits = self.effective_limits();
+            if let Some(lim) = &limits {
+                lim.check(pixels.width(), pixels.height())
+                    .map_err(zencodec::CodecError::of)?;
+                let min_bytes = crate::pnm::estimate_encode_min_bytes(
+                    pixels.width(),
+                    pixels.height(),
+                    pixels.format(),
+                    &self.config,
+                )
+                .map_err(zencodec::CodecError::of)?;
+                crate::limits::check_encode_memory(min_bytes, Some(lim))
                     .map_err(zencodec::CodecError::of)?;
             }
+            if !writer.discards_alpha() {
+                super::validate_encode_opacity(&pixels, &self.pulse)?;
+            }
             let encoded = writer
-                .encode(pixels, &self.pulse)
+                .encode_with_limits(pixels, limits.as_ref(), &self.pulse)
+                .map_err(zencodec::CodecError::of)?;
+            crate::limits::check_encode_memory(encoded.len(), limits.as_ref())
                 .map_err(zencodec::CodecError::of)?;
             return Ok(EncodeOutput::new(encoded, ImageFormat::Pnm));
         }
@@ -379,14 +410,46 @@ impl PnmEncoder {
         // narrowing target is encodable and the reduction is always safe.
         super::validate_encode_format(pixels.format(), PNM_ENCODE_FORMATS)?;
         super::validate_encode_opacity(&pixels, &self.pulse)?;
-        let reduced = super::reduce_for_raw_encode(&pixels, |format| {
-            super::validate_encode_format(format, PNM_ENCODE_FORMATS).is_ok()
-        });
+        let limits = self.effective_limits();
+        let min_floor = (pixels.width() as usize)
+            .checked_mul(pixels.height() as usize)
+            .and_then(|n| n.checked_add(9))
+            .ok_or_else(|| {
+                At::<zencodec::CodecError>::from(BitmapError::DimensionsTooLarge {
+                    width: pixels.width(),
+                    height: pixels.height(),
+                })
+            })?;
+        if let Some(ref lim) = limits {
+            lim.check(pixels.width(), pixels.height())
+                .map_err(zencodec::CodecError::of)?;
+            // Reject impossible memory caps before allocating a narrowed buffer.
+            crate::limits::check_encode_memory(min_floor, Some(lim))
+                .map_err(zencodec::CodecError::of)?;
+        }
+        let pfm_only = self.config.variant == Some(PnmVariant::Pfm);
+        let reduced =
+            super::reduce_for_raw_encode_bounded(&pixels, limits.as_ref(), min_floor, |format| {
+                (!pfm_only || format.sample().is_float())
+                    && super::validate_encode_format(format, PNM_ENCODE_FORMATS).is_ok()
+            });
 
         // The reduced buffer and caller view have independent borrow lifetimes.
         // Dispatch separately instead of unifying the invariant raster lifetimes.
         match reduced {
-            Some(buf) => self.encode_native_pixels(buf.as_view()),
+            Some(buf) => {
+                let held = buf.held_bytes();
+                let mut config = self.config;
+                let (rem_limits, rem_cfg) =
+                    super::deduct_encode_memory(self.limits, config.limits.take(), held)?;
+                config.limits = rem_cfg;
+                let sub = PnmEncoder {
+                    config,
+                    limits: rem_limits,
+                    pulse: self.pulse,
+                };
+                sub.encode_native_pixels(buf.as_view())
+            }
             None => self.encode_native_pixels(pixels),
         }
     }
@@ -400,8 +463,13 @@ impl PnmEncoder {
         let w = pixels.width();
         let h = pixels.height();
 
-        if let Some(limits) = self.effective_limits() {
-            limits.check(w, h).map_err(zencodec::CodecError::of)?;
+        let limits = self.effective_limits();
+        if let Some(lim) = &limits {
+            lim.check(w, h).map_err(zencodec::CodecError::of)?;
+            let min_bytes = crate::pnm::estimate_encode_min_bytes(w, h, desc, &self.config)
+                .map_err(zencodec::CodecError::of)?;
+            crate::limits::check_encode_memory(min_bytes, Some(lim))
+                .map_err(zencodec::CodecError::of)?;
         }
 
         use super::row_stream::RowFile;
@@ -416,12 +484,18 @@ impl PnmEncoder {
             _ => return Err(Self::reject(zencodec::UnsupportedOperation::PixelFormat)),
         };
         let encoded = if format == pnm::PnmFormat::Pfm {
-            pnm::pfm::encode_view(pixels, self.config.pfm_options, stop)
+            pnm::pfm::encode_view_with_limits(
+                pixels,
+                self.config.pfm_options,
+                limits.as_ref(),
+                stop,
+            )
         } else {
-            let bytes = super::contiguous_bytes(&pixels)?;
-            pnm::encode(&bytes, w, h, layout, format, stop)
+            pnm::encode::encode_native_view_bounded(pixels, layout, format, limits.as_ref(), stop)
         }
         .map_err(zencodec::CodecError::of)?;
+        crate::limits::check_encode_memory(encoded.len(), limits.as_ref())
+            .map_err(zencodec::CodecError::of)?;
         Ok(EncodeOutput::new(encoded, ImageFormat::Pnm))
     }
 }
@@ -519,12 +593,14 @@ impl zencodec::encode::RowEncoder for PnmRowEncoder {
                         .into());
                     }
                     let row_bytes = *width as usize * descriptor.layout().bytes_per_pixel();
-                    data.try_reserve(row_bytes * rows.height() as usize)
-                        .map_err(|_| {
-                            At::<zencodec::CodecError>::from(BitmapError::OutOfMemory(
-                                "PFM rows".into(),
-                            ))
-                        })?;
+                    if data.is_empty() {
+                        data.try_reserve_exact(row_bytes * *declared as usize)
+                            .map_err(|_| {
+                                At::<zencodec::CodecError>::from(BitmapError::OutOfMemory(
+                                    "PFM rows".into(),
+                                ))
+                            })?;
+                    }
                     for y in 0..rows.height() {
                         data.extend_from_slice(&rows.row(y)[..row_bytes]);
                     }
@@ -591,9 +667,16 @@ impl zencodec::encode::RowEncoder for PnmRowEncoder {
                     PixelView::new(&data, width, rows, row_bytes, &descriptor).map_err(|e| {
                         At::<zencodec::CodecError>::from(BitmapError::InvalidData(e.to_string()))
                     })?;
+                let mut config = self.config;
+                let (rem_limits, rem_cfg_limits) = super::deduct_encode_memory(
+                    self.limits,
+                    config.limits.take(),
+                    data.capacity(),
+                )?;
+                config.limits = rem_cfg_limits;
                 let enc = PnmEncoder {
-                    config: self.config,
-                    limits: self.limits,
+                    config,
+                    limits: rem_limits,
                     pulse: self.pulse,
                 };
                 enc.encode_inner(slice)?
@@ -605,45 +688,6 @@ impl zencodec::encode::RowEncoder for PnmRowEncoder {
 }
 
 // ── PnmDecoderConfig ─────────────────────────────────────────────────
-
-/// Decoding configuration for PNM formats.
-///
-/// Implements [`zencodec::decode::DecoderConfig`] for the PNM family.
-#[derive(Clone, Debug)]
-pub struct PnmDecoderConfig {
-    limits: Option<Limits>,
-    pfm_convention: crate::PfmScaleConvention,
-    integer_transfer: crate::PnmTransfer,
-}
-
-impl Default for PnmDecoderConfig {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl PnmDecoderConfig {
-    /// Create a new PNM decoder config with default settings.
-    pub fn new() -> Self {
-        Self {
-            limits: None,
-            pfm_convention: crate::PfmScaleConvention::default(),
-            integer_transfer: crate::PnmTransfer::default(),
-        }
-    }
-
-    /// Select how PFM scale affects decoded floats.
-    pub fn with_pfm_scale_convention(mut self, convention: crate::PfmScaleConvention) -> Self {
-        self.pfm_convention = convention;
-        self
-    }
-
-    /// Interpret integer Netpbm samples without changing their codes.
-    pub fn with_integer_transfer(mut self, transfer: crate::PnmTransfer) -> Self {
-        self.integer_transfer = transfer;
-        self
-    }
-}
 
 impl zencodec::decode::DecoderConfig for PnmDecoderConfig {
     type Error = At<zencodec::CodecError>;

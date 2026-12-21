@@ -30,7 +30,6 @@ bytemuck = { version = "1.25.2", default-features = false, features = ["extern_c
 ccitt = { version = "0.1.0", default-features = false, optional = true }
 # Core (always available)
 enough = "0.4.5"
-linear-srgb = { version = "0.7.1", default-features = false, optional = true }
 imgref = { version = "1.12.3", default-features = false, optional = true }
 rgb = { version = "0.8.53", default-features = false, features = ["as-bytes"], optional = true }
 thiserror = { version = "2.0.21", default-features = false }
@@ -93,7 +92,7 @@ rgb = ["dep:rgb", "zenpixels/rgb"] # RGB8, RGBA8 etc. typed pixel encode/decode
 imgref = ["dep:imgref", "zenpixels/imgref", "rgb"] # ImgVec/ImgRef 2D buffer support (implies rgb)
 
 # zencodec trait integration
-zencodec = ["dep:zencodec", "dep:zenpixels-convert", "dep:linear-srgb", "imgref", "rgb"]
+zencodec = ["dep:zencodec", "dep:zenpixels-convert"]
 
 # zennode node definitions (EncodeBmp schema with RIAPI keys)
 # Disabled until zennode is published to crates.io

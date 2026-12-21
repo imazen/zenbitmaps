@@ -212,7 +212,7 @@ fn flat_bmp_roundtrip() {
         Unstoppable,
     )
     .unwrap();
-    let decoded = decode_bmp(&encoded, Unstoppable).unwrap();
+    let decoded = decode_bmp(&encoded, &BmpDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(
         decoded.as_view().as_contiguous_bytes().unwrap(),
         &pixels[..]
@@ -232,7 +232,7 @@ fn flat_bmp_rgba_roundtrip() {
         Unstoppable,
     )
     .unwrap();
-    let decoded = decode_bmp(&encoded, Unstoppable).unwrap();
+    let decoded = decode_bmp(&encoded, &BmpDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(
         decoded.as_view().as_contiguous_bytes().unwrap(),
         &pixels[..]
@@ -389,7 +389,7 @@ fn bmp_encode_from_bgra_roundtrip() {
     let encoded =
         crate::pixel_fixtures::encode_bmp(&bgra, 5, 4, zenpixels::SampleLayout::BGRA8, Unstoppable)
             .unwrap();
-    let decoded = decode_bmp(&encoded, Unstoppable).unwrap();
+    let decoded = decode_bmp(&encoded, &BmpDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGBA8);
     // Verify BGRA→RGBA conversion happened
     for i in 0..(5 * 4) {
@@ -429,7 +429,7 @@ fn bmp_native_decode_bgra_roundtrip() {
     let encoded =
         crate::pixel_fixtures::encode_bmp(&bgra, 5, 4, zenpixels::SampleLayout::BGRA8, Unstoppable)
             .unwrap();
-    let decoded = decode_bmp_native(&encoded, Unstoppable).unwrap();
+    let decoded = bmp::decode_native(&encoded, None, Unstoppable).unwrap();
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::BGRA8);
     // Should be identical to input — no channel swizzle
     assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap(), &bgra[..]);
@@ -443,7 +443,7 @@ fn bmp_native_decode_bgr_roundtrip() {
     let encoded =
         crate::pixel_fixtures::encode_bmp(&bgr, 6, 3, zenpixels::SampleLayout::BGR8, Unstoppable)
             .unwrap();
-    let decoded = decode_bmp_native(&encoded, Unstoppable).unwrap();
+    let decoded = bmp::decode_native(&encoded, None, Unstoppable).unwrap();
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::BGR8);
     assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap(), &bgr[..]);
 }
@@ -458,7 +458,7 @@ fn bmp_encode_from_bgrx_roundtrip() {
     let encoded =
         crate::pixel_fixtures::encode_bmp(&bgrx, 5, 4, zenpixels::SampleLayout::BGRX8, Unstoppable)
             .unwrap();
-    let decoded = decode_bmp(&encoded, Unstoppable).unwrap();
+    let decoded = decode_bmp(&encoded, &BmpDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGBA8);
     for i in 0..20 {
         let b = bgrx[i * 4];
@@ -527,7 +527,7 @@ fn single_pixel_bmp() {
         Unstoppable,
     )
     .unwrap();
-    let decoded = decode_bmp(&encoded, Unstoppable).unwrap();
+    let decoded = decode_bmp(&encoded, &BmpDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(
         decoded.as_view().as_contiguous_bytes().unwrap(),
         &[255, 0, 128]
@@ -586,7 +586,7 @@ fn bmp_odd_width_padding() {
         Unstoppable,
     )
     .unwrap();
-    let decoded = decode_bmp(&encoded, Unstoppable).unwrap();
+    let decoded = decode_bmp(&encoded, &BmpDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(
         decoded.as_view().as_contiguous_bytes().unwrap(),
         &pixels[..]
@@ -605,7 +605,7 @@ fn bmp_width_1_padding() {
         Unstoppable,
     )
     .unwrap();
-    let decoded = decode_bmp(&encoded, Unstoppable).unwrap();
+    let decoded = decode_bmp(&encoded, &BmpDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(
         decoded.as_view().as_contiguous_bytes().unwrap(),
         &pixels[..]
@@ -665,7 +665,14 @@ fn limits_max_memory_bmp() {
         max_memory_bytes: Some(1),
         ..Default::default()
     };
-    assert!(decode_bmp_with_limits(&encoded, &limits, Unstoppable).is_err());
+    assert!(
+        decode_bmp(
+            &encoded,
+            &BmpDecoderConfig::new().with_limits(limits),
+            Unstoppable
+        )
+        .is_err()
+    );
 }
 
 // ── Farbfeld roundtrips ──────────────────────────────────────────────
@@ -697,7 +704,7 @@ fn farbfeld_rgba16_roundtrip() {
     .unwrap();
     assert_eq!(&encoded[0..8], b"farbfeld");
 
-    let decoded = decode_farbfeld(&encoded, Unstoppable).unwrap();
+    let decoded = decode_farbfeld(&encoded, &FarbfeldDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGBA16);
     assert_eq!(decoded.width(), w);
     assert_eq!(decoded.height(), h);
@@ -758,7 +765,7 @@ fn farbfeld_from_rgb8() {
     // Should be 16 header + 2 * 8 = 32 bytes total
     assert_eq!(encoded.len(), 32);
 
-    let decoded = decode_farbfeld(&encoded, Unstoppable).unwrap();
+    let decoded = decode_farbfeld(&encoded, &FarbfeldDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGBA16);
     // Check first pixel: R=65535, G=0, B=0, A=65535
     let r = u16::from_ne_bytes([
@@ -795,7 +802,7 @@ fn farbfeld_from_gray8() {
         Unstoppable,
     )
     .unwrap();
-    let decoded = decode_farbfeld(&encoded, Unstoppable).unwrap();
+    let decoded = decode_farbfeld(&encoded, &FarbfeldDecoderConfig::new(), Unstoppable).unwrap();
     // Gray8 128 → RGBA16: all channels = 128*257 = 32896, alpha=65535
     let r = u16::from_ne_bytes([
         decoded.as_view().as_contiguous_bytes().unwrap()[0],
@@ -825,7 +832,14 @@ fn farbfeld_limits_reject() {
         max_memory_bytes: Some(1),
         ..Default::default()
     };
-    assert!(decode_farbfeld_with_limits(&encoded, &limits, Unstoppable).is_err());
+    assert!(
+        decode_farbfeld(
+            &encoded,
+            &FarbfeldDecoderConfig::new().with_limits(limits),
+            Unstoppable
+        )
+        .is_err()
+    );
 }
 
 // ── BMP auto-detection ──────────────────────────────────────────────
@@ -883,8 +897,8 @@ mod bmp_fixtures {
 
     fn assert_fixture(name: &str, expected_layout: zenpixels::SampleLayout) {
         let data = fixture(name);
-        let decoded =
-            decode_bmp(&data, Unstoppable).unwrap_or_else(|e| panic!("{name}: decode failed: {e}"));
+        let decoded = decode_bmp(&data, &BmpDecoderConfig::new(), Unstoppable)
+            .unwrap_or_else(|e| panic!("{name}: decode failed: {e}"));
         assert!(decoded.width() > 0, "{name}: zero width");
         assert!(decoded.height() > 0, "{name}: zero height");
         assert_eq!(
@@ -1003,9 +1017,9 @@ fn decode_external_ppm_if_available() {
     if let Ok(data) = std::fs::read(path) {
         let decoded = decode(&data, Unstoppable).unwrap();
         assert!(decoded.width() > 0);
-        let reencoded = zenbitmaps::encode_pnm_variant(
+        let reencoded = zenbitmaps::encode_pnm(
             decoded.as_view(),
-            zenbitmaps::PnmVariant::BinaryPpm,
+            &zenbitmaps::PnmEncoderConfig::new().with_variant(zenbitmaps::PnmVariant::BinaryPpm),
             Unstoppable,
         )
         .unwrap();
@@ -1029,11 +1043,11 @@ fn decode_external_bmp_if_available() {
     .join("test-assets/sunflower.bmp");
     let path = path_buf.to_str().unwrap();
     if let Ok(data) = std::fs::read(path) {
-        let decoded = decode_bmp(&data, Unstoppable).unwrap();
+        let decoded = decode_bmp(&data, &BmpDecoderConfig::new(), Unstoppable).unwrap();
         assert!(decoded.width() > 0);
         let reencoded =
-            encode_bmp_view(decoded.as_view(), BmpRasterOptions::new(), Unstoppable).unwrap();
-        let decoded2 = decode_bmp(&reencoded, Unstoppable).unwrap();
+            encode_bmp(decoded.as_view(), &BmpEncoderConfig::new(), Unstoppable).unwrap();
+        let decoded2 = decode_bmp(&reencoded, &BmpDecoderConfig::new(), Unstoppable).unwrap();
         assert_eq!(
             decoded.as_view().as_contiguous_bytes().unwrap(),
             decoded2.as_view().as_contiguous_bytes().unwrap()
@@ -1083,7 +1097,7 @@ mod bmp_corpus {
         let mut failures = Vec::new();
         for path in &files {
             let data = std::fs::read(path).unwrap();
-            if let Err(e) = decode_bmp(&data, Unstoppable) {
+            if let Err(e) = decode_bmp(&data, &BmpDecoderConfig::new(), Unstoppable) {
                 failures.push(format!("{}: {e}", file_name(path)));
             }
         }
@@ -1108,7 +1122,11 @@ mod bmp_corpus {
         let mut failures = Vec::new();
         for path in &files {
             let data = std::fs::read(path).unwrap();
-            if let Err(e) = decode_bmp_permissive(&data, BmpPermissiveness::Strict, Unstoppable) {
+            if let Err(e) = decode_bmp(
+                &data,
+                &BmpDecoderConfig::new().with_permissiveness(BmpPermissiveness::Strict),
+                Unstoppable,
+            ) {
                 failures.push(format!("{}: {e}", file_name(path)));
             }
         }
@@ -1133,8 +1151,11 @@ mod bmp_corpus {
         let mut failures = Vec::new();
         for path in &files {
             let data = std::fs::read(path).unwrap();
-            if let Err(e) = decode_bmp_permissive(&data, BmpPermissiveness::Permissive, Unstoppable)
-            {
+            if let Err(e) = decode_bmp(
+                &data,
+                &BmpDecoderConfig::new().with_permissiveness(BmpPermissiveness::Permissive),
+                Unstoppable,
+            ) {
                 failures.push(format!("{}: {e}", file_name(path)));
             }
         }
@@ -1185,7 +1206,7 @@ mod bmp_corpus {
             let name = file_name(path);
             let expected_fail = expected_failures.contains(&name.as_str());
 
-            match decode_bmp(&data, Unstoppable) {
+            match decode_bmp(&data, &BmpDecoderConfig::new(), Unstoppable) {
                 Ok(_) => {
                     pass += 1;
                     if expected_fail {
@@ -1241,7 +1262,11 @@ mod bmp_corpus {
             let name = file_name(path);
             let expected_fail = expected_permissive_failures.contains(&name.as_str());
 
-            match decode_bmp_permissive(&data, BmpPermissiveness::Permissive, Unstoppable) {
+            match decode_bmp(
+                &data,
+                &BmpDecoderConfig::new().with_permissiveness(BmpPermissiveness::Permissive),
+                Unstoppable,
+            ) {
                 Ok(_) => {
                     pass += 1;
                 }
@@ -1290,7 +1315,7 @@ mod bmp_corpus {
             let data = std::fs::read(path).unwrap();
             let name = file_name(path);
 
-            match decode_bmp(&data, Unstoppable) {
+            match decode_bmp(&data, &BmpDecoderConfig::new(), Unstoppable) {
                 Ok(_) => {
                     pass += 1;
                     if !acceptable_passes.contains(&name.as_str()) {
@@ -1328,7 +1353,13 @@ mod bmp_corpus {
             let data = std::fs::read(path).unwrap();
             let name = file_name(path);
 
-            if decode_bmp_permissive(&data, BmpPermissiveness::Strict, Unstoppable).is_ok() {
+            if decode_bmp(
+                &data,
+                &BmpDecoderConfig::new().with_permissiveness(BmpPermissiveness::Strict),
+                Unstoppable,
+            )
+            .is_ok()
+            {
                 unexpected_passes.push(name);
             }
         }
@@ -1372,7 +1403,13 @@ mod bmp_corpus {
                 let data = data.clone();
                 let limits = limits.clone();
                 if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    let _ = decode_bmp_permissive_with_limits(&data, level, &limits, Unstoppable);
+                    let _ = decode_bmp(
+                        &data,
+                        &BmpDecoderConfig::new()
+                            .with_permissiveness(level)
+                            .with_limits(limits),
+                        Unstoppable,
+                    );
                 }))
                 .is_err()
                 {

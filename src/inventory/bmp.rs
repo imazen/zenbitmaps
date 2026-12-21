@@ -223,20 +223,36 @@ pub(crate) fn walk(
         "V4/V5 colour declaration; calibrated endpoints and gamma are not applied".to_string();
 
     let mut fields: Vec<Field> = Vec::new();
+    #[cfg(any(feature = "dib-png", feature = "dib-jpeg"))]
+    let embedded_info = crate::dib::inspect_embedded_bmp_inventory(data);
+    let is_active_embedded = {
+        #[cfg(any(feature = "dib-png", feature = "dib-jpeg"))]
+        {
+            embedded_info
+                .as_ref()
+                .is_some_and(|r| r.as_ref().is_ok_and(|e| e.enabled))
+        }
+        #[cfg(not(any(feature = "dib-png", feature = "dib-jpeg")))]
+        {
+            false
+        }
+    };
     if os2 || ihsize == 16 {
         fields.push(field(4, 12, "geometry", Disposition::Structure));
     } else {
         fields.push(field(4, 16, "geometry", Disposition::Structure));
         fields.push(Field {
-            detail: Some(
+            detail: Some(if is_active_embedded {
+                "embedded compressed payload size in bytes".into()
+            } else {
                 "only checked against the geometry in Strict mode, and only for uncompressed RGB"
-                    .into(),
-            ),
+                    .into()
+            }),
             ..field(
                 20,
                 4,
                 "image-size",
-                if strict && comp_raw == 0 && width > 0 {
+                if is_active_embedded || (strict && comp_raw == 0 && width > 0) {
                     Disposition::Structure
                 } else {
                     Disposition::Dropped
@@ -329,7 +345,7 @@ pub(crate) fn walk(
         14..dib_end,
         Disposition::Structure,
     );
-    if let Some(d) = &reject_detail {
+    if !is_active_embedded && let Some(d) = &reject_detail {
         dib = dib.with_detail(d.clone());
     }
     let dib_id = inv.push(None, dib)?;
@@ -350,6 +366,105 @@ pub(crate) fn walk(
         }
         inv.push(Some(dib_id), p)?;
     }
+
+    #[cfg(any(feature = "dib-png", feature = "dib-jpeg"))]
+    if let Some(Ok(emb)) = embedded_info
+        && emb.enabled
+    {
+        struct PulseStop<'a>(&'a dyn zencodec::Pulse);
+        impl enough::Stop for PulseStop<'_> {
+            fn check(&self) -> Result<(), enough::StopReason> {
+                self.0.check()
+            }
+        }
+        let label_name = match emb.compression {
+            crate::dib::Compression::Png => "embedded-png",
+            crate::dib::Compression::Jpeg => "embedded-jpeg",
+        };
+        let walk_stop = PulseStop(control.pulse());
+        let probe_res = crate::dib::probe_embedded_bmp(data, limits, &walk_stop);
+        if probe_res.is_err() {
+            let _ = control.check();
+        }
+        let payload_end = emb.pixel_start.saturating_add(emb.payload_len).min(len);
+        if emb.pixel_start < payload_end {
+            let truncated = emb.pixel_start.saturating_add(emb.payload_len) > len;
+            let (disp, detail) = if truncated {
+                (
+                    Disposition::Malformed,
+                    Some("embedded compressed payload is truncated".to_string()),
+                )
+            } else if let Err(ref e) = probe_res {
+                (Disposition::Malformed, Some(e.error().to_string()))
+            } else {
+                (Disposition::ImageData, None)
+            };
+            let mut p = Part::new(
+                PartKind::Block,
+                PartTag::Name(label_name.into()),
+                emb.pixel_start..payload_end,
+                disp,
+            );
+            if let Some(d) = detail {
+                p = p.with_detail(d);
+            }
+            if claimed.try_claim(&(emb.pixel_start..payload_end)) {
+                inv.push(None, p)?;
+            }
+        }
+        if let Some(pr) = emb.profile_range
+            && let Some(mut r) = clip(pr.start, pr.end.saturating_sub(pr.start), len)
+        {
+            let retained_len = probe_res.as_ref().ok().and_then(|o| {
+                o.as_ref().and_then(|p| match p.pixel_format.color() {
+                    zenpixels::ColorSpace::Icc { profile, .. } => Some(profile.len() as u64),
+                    _ => None,
+                })
+            });
+            let active = retained_len.is_some();
+            if let Some(active_len) = retained_len {
+                r.end = (r.start + active_len).min(r.end);
+            }
+            let mut p = Part::new(
+                PartKind::Block,
+                PartTag::Name("icc-profile".into()),
+                r.clone(),
+                if active {
+                    Disposition::Metadata(MetadataKind::Icc)
+                } else {
+                    Disposition::Skipped
+                },
+            );
+            p = if active {
+                p.with_detail("embedded ICC profile retained with the decoded samples")
+            } else {
+                p.with_detail("embedded ICC profile could not be retained")
+            };
+            if claimed.try_claim(&r) {
+                inv.push(None, p)?;
+                if active {
+                    for id in inv.children(Some(dib_id)) {
+                        if let Some(field) = inv.get(id)
+                            && matches!(field.range().start, 70 | 122 | 126 | 130)
+                        {
+                            inv.set_disposition(id, Disposition::Structure);
+                            inv.set_detail(id, "used to interpret the embedded ICC profile");
+                        }
+                    }
+                }
+            }
+        }
+        let body_end = claimed.end();
+        fill_top_level_holes(&mut inv, 0..body_end, |_| {
+            (
+                Disposition::Skipped,
+                Some("padding between BMP container parts".into()),
+            )
+        })?;
+        trailer(&mut inv, body_end, None)?;
+        return Ok(inv);
+    }
+
     // Same shape as the other walkers: a file the decoder rejects keeps its
     // header and the rest is Malformed.
     let trace = match trace {

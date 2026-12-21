@@ -211,12 +211,17 @@ def main():
     api = {}
     for side in ("old", "new"):
         lib = (scratch / side / "src" / "lib.rs").read_text()
-        api[side] = "typed" if "pub fn encode_farbfeld(" not in lib else "raw"
+        if "pub fn encode_farbfeld_view(" in lib:
+            api[side] = "typed"
+        elif "FarbfeldEncoderConfig" in lib and "pub fn encode_farbfeld(" in lib:
+            api[side] = "config"
+        else:
+            api[side] = "raw"
         source = tomllib.loads((scratch / side / "Cargo.toml").read_text())
         if "farbfeld" in source.get("features", {}):
             path = f'path = "../{side}"'
             manifest = manifest.replace(path, path + ', features = ["farbfeld"]')
-    if "typed" in api.values():
+    if any(v in ("typed", "config") for v in api.values()):
         manifest = manifest.replace(
             "[dependencies]\n",
             '[dependencies]\nzenpixels = { version = "0.6", default-features = false }\n'

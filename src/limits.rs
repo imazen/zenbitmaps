@@ -50,21 +50,15 @@ pub struct Limits {
 
 impl Limits {
     /// Check dimensions against limits. Returns Ok(()) or LimitExceeded error.
-    ///
-    /// The codec adapters use this when they receive explicit limits.
     #[cfg(any(
         test,
-        all(
-            feature = "zencodec",
-            any(
-                feature = "pnm",
-                feature = "farbfeld",
-                feature = "bmp",
-                feature = "qoi",
-                feature = "tga",
-                feature = "hdr"
-            )
-        )
+        feature = "pnm",
+        feature = "farbfeld",
+        feature = "bmp",
+        feature = "qoi",
+        feature = "tga",
+        feature = "hdr",
+        feature = "ico"
     ))]
     pub(crate) fn check(&self, width: u32, height: u32) -> crate::Result<()> {
         check_dimensions(width, height, Some(self))
@@ -137,6 +131,31 @@ pub(crate) fn check_output_size(bytes: usize, limits: Option<&Limits>) -> crate:
     if bytes as u64 > max {
         return Err(whereat::at!(crate::BitmapError::LimitExceeded(
             alloc::format!("output size {bytes} bytes exceeds memory limit {max}")
+        )));
+    }
+    Ok(())
+}
+
+/// Check live encode buffer memory against an explicit `max_memory_bytes` cap.
+///
+/// Unlike decode (which enforces the 1 GiB untrusted-input default even when no
+/// limits are supplied), encoding operates on caller-supplied memory and only
+/// enforces `max_memory_bytes` when explicitly configured.
+#[cfg(any(
+    feature = "pnm",
+    feature = "farbfeld",
+    feature = "bmp",
+    feature = "qoi",
+    feature = "tga",
+    feature = "hdr",
+    feature = "ico"
+))]
+pub(crate) fn check_encode_memory(bytes: usize, limits: Option<&Limits>) -> crate::Result<()> {
+    if let Some(max) = limits.and_then(|l| l.max_memory_bytes)
+        && bytes as u64 > max
+    {
+        return Err(whereat::at!(crate::BitmapError::LimitExceeded(
+            alloc::format!("encode memory {bytes} bytes exceeds memory limit {max}")
         )));
     }
     Ok(())

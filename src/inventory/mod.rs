@@ -31,6 +31,8 @@ pub(crate) mod pnm;
 pub(crate) mod bmp;
 #[cfg(feature = "hdr")]
 pub(crate) mod hdr;
+#[cfg(feature = "ico")]
+pub(crate) mod ico;
 #[cfg(feature = "qoi")]
 pub(crate) mod qoi;
 #[cfg(feature = "tga")]
@@ -73,6 +75,10 @@ impl<'a> WalkControl<'a> {
     }
     pub(crate) fn reason(&self) -> Option<enough::StopReason> {
         self.reason.get()
+    }
+    #[cfg(any(feature = "dib-png", feature = "dib-jpeg"))]
+    pub(crate) fn pulse(&self) -> &'a dyn zencodec::Pulse {
+        self.pulse
     }
 }
 
@@ -169,6 +175,11 @@ impl Claimed {
         } else {
             false
         }
+    }
+
+    #[cfg(any(feature = "dib-png", feature = "dib-jpeg", feature = "ico"))]
+    pub(crate) fn end(&self) -> u64 {
+        self.ranges.iter().map(|r| r.end).max().unwrap_or(0)
     }
 }
 

@@ -166,8 +166,8 @@ mod ico {
 #[cfg(any(feature = "dib-png", feature = "dib-jpeg"))]
 mod dib {
     use super::*;
-    use zenbitmaps::decode_bmp_raster;
     use zenbitmaps::dib::{Compression, compressed_dib_header, decode_dib, wrap_bmp};
+    use zenbitmaps::{BmpDecoderConfig, decode_bmp};
 
     fn check(compression: Compression, payload: &[u8], width: u32) -> PixelBuf {
         let header = compressed_dib_header(compression, payload, None, Unstoppable).unwrap();
@@ -179,7 +179,7 @@ mod dib {
         assert_eq!(&bmp[54..], payload);
         let direct = decode_dib(&header, payload, None, Unstoppable).unwrap();
         assert_display_p3(&direct);
-        let file = decode_bmp_raster(&bmp, None, Unstoppable).unwrap();
+        let file = decode_bmp(&bmp, &BmpDecoderConfig::new(), Unstoppable).unwrap();
         assert_eq!(file.format(), direct.format());
         assert_eq!((file.width(), file.height()), (width, direct.height()));
         assert_eq!(file.row(0), direct.row(0));
@@ -254,7 +254,7 @@ mod dib {
     fn compressed_bmp_rejects_overlapping_offsets_and_conflicting_color() {
         let mut bmp = wrap_bmp(Compression::Png, PNG, None, Unstoppable).unwrap();
         bmp[10..14].copy_from_slice(&53_u32.to_le_bytes());
-        assert!(decode_bmp_raster(&bmp, None, Unstoppable).is_err());
+        assert!(decode_bmp(&bmp, &BmpDecoderConfig::new(), Unstoppable).is_err());
 
         let header = compressed_dib_header(Compression::Png, PNG, None, Unstoppable).unwrap();
         let mut v5 = [0; 124];
@@ -395,7 +395,7 @@ fn ico_indexed_and_wide_bitfield_entries_keep_masks_and_samples() {
 #[test]
 fn compressed_dib_v5_preserves_outer_icc_on_untagged_png() {
     use zenbitmaps::{
-        decode_bmp_raster,
+        BmpDecoderConfig, decode_bmp,
         dib::{Compression, compressed_dib_header, decode_dib, wrap_bmp_with_profile},
     };
     use zenpixels::{ColorSpace, RenderingIntent};
@@ -456,11 +456,11 @@ fn compressed_dib_v5_preserves_outer_icc_on_untagged_png() {
     assert_eq!(&file[22..26], &16i32.to_le_bytes());
     assert_eq!(&file[138..138 + untagged.len()], &untagged);
     assert!(file.ends_with(profile));
-    let packed = decode_bmp_raster(&file, None, Unstoppable).unwrap();
+    let packed = decode_bmp(&file, &BmpDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(packed.format(), decoded.format());
     assert_eq!(packed.row(0), decoded.row(0));
     file[126..130].copy_from_slice(&124u32.to_le_bytes());
-    assert!(decode_bmp_raster(&file, None, Unstoppable).is_err());
+    assert!(decode_bmp(&file, &BmpDecoderConfig::new(), Unstoppable).is_err());
 
     v5[20..24].copy_from_slice(&(PNG.len() as u32).to_le_bytes());
     v5[124 + 67] ^= 1;
@@ -470,8 +470,8 @@ fn compressed_dib_v5_preserves_outer_icc_on_untagged_png() {
 #[cfg(feature = "dib-jpeg")]
 #[test]
 fn compressed_dib_v5_preserves_outer_icc_on_jpeg() {
-    use zenbitmaps::decode_bmp_raster;
     use zenbitmaps::dib::{Compression, wrap_bmp_with_profile};
+    use zenbitmaps::{BmpDecoderConfig, decode_bmp};
     use zenjpeg::container::MarkerKind;
     use zenpixels::{ColorSpace, RenderingIntent};
 
@@ -493,7 +493,7 @@ fn compressed_dib_v5_preserves_outer_icc_on_jpeg() {
         Unstoppable,
     )
     .unwrap();
-    let decoded = decode_bmp_raster(&wrapped, None, Unstoppable).unwrap();
+    let decoded = decode_bmp(&wrapped, &BmpDecoderConfig::new(), Unstoppable).unwrap();
     let ColorSpace::Icc {
         profile: actual, ..
     } = decoded.format().color()
@@ -518,14 +518,14 @@ fn compressed_dib_v5_preserves_outer_icc_on_jpeg() {
 #[cfg(feature = "dib-png")]
 #[test]
 fn compressed_dib_resolves_linked_and_calibrated_color() {
+    use zenbitmaps::bmp::{
+        BmpCalibration, BmpColorReference, decode_resolving_color, inspect_color_reference,
+    };
     use zenbitmaps::dib::{
         Compression, decode_dib_resolving_color, inspect_dib_color_reference,
         wrap_bmp_with_color_reference,
     };
-    use zenbitmaps::{
-        BmpCalibration, BmpColorReference, decode_bmp_raster, decode_bmp_resolving_color,
-        inspect_bmp_color_reference,
-    };
+    use zenbitmaps::{BmpDecoderConfig, decode_bmp};
 
     let mut untagged = PNG[..8].to_vec();
     let mut chunks = &PNG[8..];
@@ -565,16 +565,16 @@ fn compressed_dib_resolves_linked_and_calibrated_color() {
             Unstoppable,
         )
         .unwrap();
-        assert!(decode_bmp_raster(&file, None, Unstoppable).is_err());
+        assert!(decode_bmp(&file, &BmpDecoderConfig::new(), Unstoppable).is_err());
         assert_eq!(
             inspect_dib_color_reference(&file[14..]).unwrap(),
             Some(reference)
         );
         assert_eq!(
-            inspect_bmp_color_reference(&file, Unstoppable).unwrap(),
+            inspect_color_reference(&file, Unstoppable).unwrap(),
             Some(reference)
         );
-        let decoded = decode_bmp_resolving_color(&file, None, Unstoppable, |actual| {
+        let decoded = decode_resolving_color(&file, None, Unstoppable, |actual| {
             assert_eq!(actual, reference);
             Ok(Some(profile.into()))
         })

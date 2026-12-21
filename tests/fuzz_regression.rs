@@ -63,10 +63,18 @@ fn fuzz_regression() {
             let _ = zenbitmaps::decode(input, enough::Unstoppable);
             #[cfg(feature = "bmp")]
             {
-                let _ = zenbitmaps::decode_bmp(input, enough::Unstoppable);
+                let _ = zenbitmaps::decode_bmp(
+                    input,
+                    &zenbitmaps::BmpDecoderConfig::new(),
+                    enough::Unstoppable,
+                );
             }
             #[cfg(feature = "farbfeld")]
-            let _ = zenbitmaps::decode_farbfeld(input, enough::Unstoppable);
+            let _ = zenbitmaps::decode_farbfeld(
+                input,
+                &zenbitmaps::FarbfeldDecoderConfig::new(),
+                enough::Unstoppable,
+            );
         })
         .target("roundtrip", |_input| {
             // Mirror the typed encoder paths in fuzz/fuzz_targets/fuzz_roundtrip.rs, INCLUDING the
@@ -78,9 +86,10 @@ fn fuzz_regression() {
             {
                 use zenbitmaps::decode;
                 if let Ok(decoded) = decode(_input, enough::Unstoppable)
-                    && let Ok(reencoded) = zenbitmaps::encode_pnm_variant(
+                    && let Ok(reencoded) = zenbitmaps::encode_pnm(
                         decoded.as_view(),
-                        zenbitmaps::PnmVariant::Pam,
+                        &zenbitmaps::PnmEncoderConfig::new()
+                            .with_variant(zenbitmaps::PnmVariant::Pam),
                         enough::Unstoppable,
                     )
                 {
@@ -97,16 +106,19 @@ fn fuzz_regression() {
             }
             #[cfg(feature = "bmp")]
             {
-                use zenbitmaps::decode_bmp;
-                if let Ok(decoded) = decode_bmp(_input, enough::Unstoppable) {
-                    let reencoded = zenbitmaps::encode_bmp_view(
+                use zenbitmaps::{BmpDecoderConfig, BmpEncoderConfig, decode_bmp, encode_bmp};
+                if let Ok(decoded) =
+                    decode_bmp(_input, &BmpDecoderConfig::new(), enough::Unstoppable)
+                {
+                    let reencoded = encode_bmp(
                         decoded.as_view(),
-                        zenbitmaps::BmpRasterOptions::new(),
+                        &BmpEncoderConfig::new(),
                         enough::Unstoppable,
                     );
                     if let Ok(reencoded) = reencoded {
-                        let decoded2 = decode_bmp(&reencoded, enough::Unstoppable)
-                            .expect("re-encoded BMP must decode");
+                        let decoded2 =
+                            decode_bmp(&reencoded, &BmpDecoderConfig::new(), enough::Unstoppable)
+                                .expect("re-encoded BMP must decode");
                         assert_eq!(
                             decoded.as_view().as_contiguous_bytes().unwrap(),
                             decoded2.as_view().as_contiguous_bytes().unwrap(),

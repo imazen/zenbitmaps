@@ -1,7 +1,7 @@
 //! Embedded JPEG and PNG payloads in Windows device-independent bitmaps.
 //!
 //! GDI accepts the bitmap information header and compressed payload separately.
-//! For a file that includes the BMP file header, use [`crate::decode_bmp_raster`].
+//! For a file that includes the BMP file header, use [`crate::decode_bmp`].
 
 use alloc::{sync::Arc, vec::Vec};
 use whereat::at;
@@ -380,6 +380,219 @@ fn unsupported_outer() -> crate::At<BitmapError> {
     ))
 }
 
+pub(crate) struct EmbeddedBmpProbe {
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) pixel_format: PixelFormat,
+    #[cfg(feature = "zencodec")]
+    pub(crate) bit_depth: u8,
+    #[cfg(feature = "zencodec")]
+    pub(crate) has_alpha: bool,
+    pub(crate) x_pels_per_meter: u32,
+    pub(crate) y_pels_per_meter: u32,
+    #[cfg(feature = "zencodec")]
+    pub(crate) is_png: bool,
+}
+
+#[cfg(feature = "inventory")]
+pub(crate) struct EmbeddedBmpInventory {
+    pub(crate) compression: Compression,
+    pub(crate) pixel_start: u64,
+    pub(crate) payload_len: u64,
+    pub(crate) profile_range: Option<core::ops::Range<u64>>,
+    pub(crate) enabled: bool,
+}
+
+#[cfg(feature = "inventory")]
+pub(crate) fn inspect_embedded_bmp_inventory(data: &[u8]) -> Option<Result<EmbeddedBmpInventory>> {
+    if !(data.len() >= 54
+        && data.starts_with(b"BM")
+        && matches!(le32(data, 14), 40 | 108 | 124)
+        && matches!(le32(data, 30), 4 | 5)
+        && !(le32(data, 14) == 40 && le32(data, 30) == 4 && le16(data, 28) == 24))
+    {
+        return None;
+    }
+    Some((|| {
+        let header = Header::parse(&data[14..])?;
+        let offset = le32(data, 10) as usize;
+        if offset < 14 + le32(data, 14) as usize {
+            return Err(bad_header("BMP payload overlaps the DIB header"));
+        }
+        let enabled = match header.compression {
+            Compression::Png => cfg!(feature = "dib-png"),
+            Compression::Jpeg => cfg!(feature = "dib-jpeg"),
+        };
+        let profile_range = header.color.as_ref().and_then(|c| match c {
+            OuterColor::Embedded(p) => Some((14 + p.range.start) as u64..(14 + p.range.end) as u64),
+            _ => None,
+        });
+        Ok(EmbeddedBmpInventory {
+            compression: header.compression,
+            pixel_start: offset as u64,
+            payload_len: header.payload_len as u64,
+            profile_range,
+            enabled,
+        })
+    })())
+}
+
+#[cfg(feature = "zencodec")]
+pub(crate) fn inspect_embedded_bmp_prefix(
+    prefix: &[u8],
+) -> Option<Result<(u32, u32, Compression)>> {
+    if !(prefix.len() >= 54
+        && prefix.starts_with(b"BM")
+        && matches!(le32(prefix, 14), 40 | 108 | 124)
+        && matches!(le32(prefix, 30), 4 | 5)
+        && !(le32(prefix, 14) == 40 && le32(prefix, 30) == 4 && le16(prefix, 28) == 24))
+    {
+        return None;
+    }
+    Some((|| {
+        let header = Header::parse(&prefix[14..])?;
+        match header.compression {
+            Compression::Png => {
+                #[cfg(not(feature = "dib-png"))]
+                return Err(header.compression.disabled());
+            }
+            Compression::Jpeg => {
+                #[cfg(not(feature = "dib-jpeg"))]
+                return Err(header.compression.disabled());
+            }
+        }
+        Ok((header.dimensions.0, header.dimensions.1, header.compression))
+    })())
+}
+
+pub(crate) fn probe_embedded_bmp(
+    data: &[u8],
+    limits: Option<&Limits>,
+    stop: &dyn Stop,
+) -> Result<Option<EmbeddedBmpProbe>> {
+    stop_check(stop)?;
+    let Some((header, offset)) = embedded_bmp_header(data)? else {
+        return Ok(None);
+    };
+    if let Some(lim) = limits {
+        crate::limits::check_dimensions(header.dimensions.0, header.dimensions.1, Some(lim))?;
+    }
+    let payload = data[offset..]
+        .get(..header.payload_len)
+        .ok_or_else(|| at!(BitmapError::UnexpectedEof))?;
+    let x_pels_per_meter = le32(data, 38);
+    let y_pels_per_meter = le32(data, 42);
+
+    let (width, height, mut format, bit_depth, has_alpha, is_png) = match header.compression {
+        Compression::Png => {
+            #[cfg(feature = "dib-png")]
+            {
+                let probed = crate::embedded::probe_png(payload, header.dimensions, limits, stop)?;
+                (
+                    probed.width,
+                    probed.height,
+                    probed.pixel_format,
+                    probed.bit_depth,
+                    probed.has_alpha,
+                    true,
+                )
+            }
+            #[cfg(not(feature = "dib-png"))]
+            return Err(header.compression.disabled());
+        }
+        Compression::Jpeg => {
+            #[cfg(feature = "dib-jpeg")]
+            {
+                let probed = jpeg::probe_format(payload, header.dimensions, limits, stop)?;
+                (
+                    probed.dimensions.0,
+                    probed.dimensions.1,
+                    probed.pixel_format,
+                    8,
+                    false,
+                    false,
+                )
+            }
+            #[cfg(not(feature = "dib-jpeg"))]
+            return Err(header.compression.disabled());
+        }
+    };
+
+    if let Some(outer) = &header.color {
+        let OuterColor::Embedded(embedded) = outer else {
+            return Err(unsupported_outer());
+        };
+        let header_data = &data[14..];
+        let raw_profile = header_data
+            .get(embedded.range.clone())
+            .ok_or_else(|| at!(BitmapError::UnexpectedEof))?;
+        let intent = crate::bmp::color::windows_intent(embedded.intent);
+        if raw_profile.len() > crate::bmp::color::MAX_ICC_BYTES {
+            return Err(bad_header("resolved DIB ICC is too large"));
+        }
+        check_output_size(raw_profile.len(), limits)?;
+        let gray = format.order().is_gray_family();
+        let signature = if gray { b"GRAY" } else { b"RGB " };
+        let profile = crate::bmp::color::validated_profile(raw_profile, signature)
+            .ok_or_else(|| bad_data("DIB ICC does not match the decoded raster"))?;
+        let (profile_arc, profile_intent) = if let ColorSpace::Icc {
+            profile: inner,
+            intent,
+            ..
+        } = format.color()
+        {
+            if inner.as_ref() != profile {
+                return Err(bad_data("compressed DIB contains conflicting ICC profiles"));
+            }
+            (inner.clone(), *intent)
+        } else {
+            if payload_declares_color(header.compression, payload, stop)? {
+                return Err(bad_data(
+                    "DIB ICC conflicts with the payload color description",
+                ));
+            }
+            (Arc::from(profile), crate::bmp::color::icc_intent(profile))
+        };
+        let color = ColorSpace::icc(
+            profile_arc,
+            if gray { 1 } else { 3 },
+            format.alpha(),
+            intent.unwrap_or(profile_intent),
+        );
+        format = PixelFormat::new(format.layout(), color).map_err(bad_data)?;
+    }
+
+    if let Some(lim) = limits {
+        let profile_bytes = match format.color() {
+            ColorSpace::Icc { profile, .. } => profile.len(),
+            _ => 0,
+        };
+        let out_bytes = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|px| px.checked_mul(format.layout().bytes_per_pixel()))
+            .and_then(|bytes| bytes.checked_add(profile_bytes))
+            .ok_or_else(|| at!(BitmapError::DimensionsTooLarge { width, height }))?;
+        check_output_size(out_bytes, Some(lim))?;
+    }
+
+    #[cfg(not(feature = "zencodec"))]
+    let _ = (bit_depth, has_alpha, is_png);
+
+    Ok(Some(EmbeddedBmpProbe {
+        width,
+        height,
+        pixel_format: format,
+        #[cfg(feature = "zencodec")]
+        bit_depth,
+        #[cfg(feature = "zencodec")]
+        has_alpha,
+        x_pels_per_meter,
+        y_pels_per_meter,
+        #[cfg(feature = "zencodec")]
+        is_png,
+    }))
+}
+
 pub(crate) fn decode_embedded_bmp(
     data: &[u8],
     limits: Option<&Limits>,
@@ -691,6 +904,112 @@ mod jpeg {
             }
         }
         Err(bad_header("missing JPEG frame header"))
+    }
+
+    pub(super) struct ProbedJpeg {
+        pub(super) dimensions: (u32, u32),
+        pub(super) pixel_format: PixelFormat,
+    }
+
+    pub(super) fn probe_format(
+        payload: &[u8],
+        expected: (u32, u32),
+        limits: Option<&Limits>,
+        stop: &dyn Stop,
+    ) -> Result<ProbedJpeg> {
+        stop_check(stop)?;
+        let Header {
+            dimensions,
+            gray,
+            has_icc,
+        } = probe(payload, stop)?;
+        if dimensions != expected || dimensions.0 == 0 || dimensions.1 == 0 {
+            return Err(bad_header(
+                "embedded image dimensions disagree with the container",
+            ));
+        }
+        let (layout, signature) = if gray {
+            (SampleLayout::GRAY8, b"GRAY")
+        } else {
+            (SampleLayout::RGB8, b"RGB ")
+        };
+        let mut format = PixelFormat::from_layout_assuming_color(layout).map_err(bad_data)?;
+        if has_icc {
+            let map_error = |error: zenjpeg::decoder::Error| match error.kind() {
+                ErrorKind::Cancelled(reason) => at!(BitmapError::from(*reason)),
+                ErrorKind::ResourceLimitExceeded { .. } | ErrorKind::ImageTooLarge { .. } => {
+                    at!(BitmapError::LimitExceeded(alloc::format!("{error}")))
+                }
+                _ => bad_data(error),
+            };
+            let decoder = Decoder::new()
+                .strictness(Strictness::Strict)
+                .auto_orient(false)
+                .num_threads(1)
+                .preserve(PreserveConfig::none().icc(IccPreserve::All));
+            let info = decoder.read_info(payload).map_err(map_error)?;
+            let is_xyb = !gray && info.is_xyb();
+            let icc_bytes = collect_jpeg_icc(payload, stop)?;
+            let profile = validated_profile(&icc_bytes, signature)
+                .ok_or_else(|| bad_data("invalid embedded JPEG ICC profile"))?;
+            check_output_size(profile.len(), limits)?;
+            if !is_xyb {
+                let color = ColorSpace::icc(
+                    Arc::from(profile),
+                    if gray { 1 } else { 3 },
+                    AlphaMode::None,
+                    icc_intent(profile),
+                );
+                format = PixelFormat::new(layout, color).map_err(bad_data)?;
+            }
+        }
+        Ok(ProbedJpeg {
+            dimensions,
+            pixel_format: format,
+        })
+    }
+
+    fn collect_jpeg_icc(payload: &[u8], stop: &dyn Stop) -> Result<Vec<u8>> {
+        use zenjpeg::container::MarkerKind;
+        let mut total_chunks: Option<u8> = None;
+        let mut chunks: Vec<(u8, &[u8])> = Vec::new();
+        for marker in zenjpeg::container::iter(payload) {
+            stop_check(stop)?;
+            match marker.kind {
+                MarkerKind::App(2) if marker.payload.starts_with(b"ICC_PROFILE\0") => {
+                    let rest = &marker.payload[12..];
+                    if rest.len() < 2 {
+                        return Err(bad_data("truncated JPEG ICC_PROFILE chunk"));
+                    }
+                    let seq = rest[0];
+                    let count = rest[1];
+                    if seq == 0 || count == 0 || seq > count {
+                        return Err(bad_data("invalid JPEG ICC_PROFILE chunk sequence"));
+                    }
+                    if let Some(prev) = total_chunks
+                        && prev != count
+                    {
+                        return Err(bad_data("inconsistent JPEG ICC_PROFILE chunk count"));
+                    }
+                    total_chunks = Some(count);
+                    chunks.push((seq, &rest[2..]));
+                }
+                MarkerKind::Sos | MarkerKind::Eoi => break,
+                _ => {}
+            }
+        }
+        let Some(count) = total_chunks else {
+            return Ok(Vec::new());
+        };
+        let mut out = Vec::new();
+        for seq in 1..=count {
+            let chunk = chunks
+                .iter()
+                .find(|(s, _)| *s == seq)
+                .ok_or_else(|| bad_data("missing JPEG ICC_PROFILE chunk"))?;
+            append(&mut out, chunk.1)?;
+        }
+        Ok(out)
     }
 
     pub(super) fn decode(

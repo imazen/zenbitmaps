@@ -160,7 +160,9 @@ fn qoi_hash_state_keeps_alpha_and_indexes_run_and_index_pixels() {
         file.extend_from_slice(&[channels, 0]);
         file.extend_from_slice(chunks);
         file.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 1]);
-        let output = zenbitmaps::decode_qoi(&file, Unstoppable).unwrap();
+        let output =
+            zenbitmaps::decode_qoi(&file, &zenbitmaps::QoiDecoderConfig::new(), Unstoppable)
+                .unwrap();
         assert_eq!(output.as_view().as_contiguous_bytes().unwrap(), expected);
 
         #[cfg(feature = "zencodec")]

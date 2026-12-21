@@ -15,23 +15,48 @@ pub(crate) fn encode_view(
     stop: &dyn Stop,
 ) -> crate::Result<Vec<u8>> {
     let format = pixels.format();
-    let layout = [
-        PixelLayout::Rgba16,
-        PixelLayout::Rgba8,
-        PixelLayout::Rgb8,
-        PixelLayout::Bgra8,
-        PixelLayout::Bgrx8,
-        PixelLayout::Bgr8,
-        PixelLayout::Gray8,
-    ]
-    .into_iter()
-    .find(|layout| &layout.default_format() == format)
-    .ok_or_else(|| {
-        at!(BitmapError::UnsupportedVariant(
-            UnsupportedKind::Feature,
-            "farbfeld requires native sRGB samples with straight alpha when present".into(),
-        ))
-    })?;
+    let is_srgb_rgb = matches!(
+        format.color(),
+        zenpixels::ColorSpace::Rgb {
+            primaries: zenpixels::Primaries::Bt709,
+            transfer: zenpixels::Transfer::Srgb,
+            range: zenpixels::SignalRange::Full,
+            diffuse_white: None,
+            ..
+        }
+    );
+    let is_srgb_alpha = is_srgb_rgb
+        && matches!(
+            format.alpha(),
+            zenpixels::AlphaMode::Straight | zenpixels::AlphaMode::Opaque
+        );
+    let is_srgb_none = is_srgb_rgb && format.alpha() == zenpixels::AlphaMode::None;
+    let is_srgb_undefined = is_srgb_rgb && format.alpha() == zenpixels::AlphaMode::Undefined;
+    let is_gray_srgb = matches!(
+        format.color(),
+        zenpixels::ColorSpace::Gray {
+            transfer: zenpixels::Transfer::Srgb,
+            range: zenpixels::SignalRange::Full,
+            alpha: zenpixels::AlphaMode::None,
+            diffuse_white: None,
+            ..
+        }
+    );
+    let layout = match format.layout() {
+        zenpixels::SampleLayout::RGBA16 if is_srgb_alpha => PixelLayout::Rgba16,
+        zenpixels::SampleLayout::RGBA8 if is_srgb_alpha => PixelLayout::Rgba8,
+        zenpixels::SampleLayout::BGRA8 if is_srgb_alpha => PixelLayout::Bgra8,
+        zenpixels::SampleLayout::RGB8 if is_srgb_none => PixelLayout::Rgb8,
+        zenpixels::SampleLayout::BGRX8 if is_srgb_undefined => PixelLayout::Bgrx8,
+        zenpixels::SampleLayout::BGR8 if is_srgb_none => PixelLayout::Bgr8,
+        zenpixels::SampleLayout::GRAY8 if is_gray_srgb => PixelLayout::Gray8,
+        _ => {
+            return Err(at!(BitmapError::UnsupportedVariant(
+                UnsupportedKind::Feature,
+                "farbfeld requires native sRGB samples with straight alpha when present".into(),
+            )));
+        }
+    };
     let (width, height) = (pixels.width(), pixels.height());
     if let Some(bytes) = pixels.as_contiguous_bytes() {
         return encode_farbfeld(bytes, width, height, layout, stop);

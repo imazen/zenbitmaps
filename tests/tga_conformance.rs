@@ -78,7 +78,7 @@ fn build_simple_tga(
 fn type2_24bit_1x1() {
     // Single BGR pixel → RGB
     let data = build_simple_tga(2, 1, 1, 24, 0x20, &[0, 128, 255]); // BGR
-    let decoded = decode_tga(&data, Unstoppable).unwrap();
+    let decoded = decode_tga(&data, &TgaDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.width(), 1);
     assert_eq!(decoded.height(), 1);
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGB8);
@@ -96,7 +96,7 @@ fn type2_24bit_2x2_bottom_origin() {
     pixels.extend_from_slice(&[0, 0, 255, 0, 0, 255]); // bottom row: 2x red BGR
     pixels.extend_from_slice(&[255, 0, 0, 255, 0, 0]); // top row: 2x blue BGR
     let data = build_simple_tga(2, 2, 2, 24, 0, &pixels); // bit5=0 → bottom origin
-    let decoded = decode_tga(&data, Unstoppable).unwrap();
+    let decoded = decode_tga(&data, &TgaDecoderConfig::new(), Unstoppable).unwrap();
     // After flip: top row should be blue, bottom should be red
     let p = decoded.as_view().as_contiguous_bytes().unwrap();
     assert_eq!(&p[0..3], &[0, 0, 255]); // first output pixel: blue (was bottom→flipped to top)
@@ -110,7 +110,7 @@ fn type2_24bit_2x2_top_origin() {
     pixels.extend_from_slice(&[0, 0, 255, 0, 0, 255]); // top row: 2x red BGR
     pixels.extend_from_slice(&[255, 0, 0, 255, 0, 0]); // bottom row: 2x blue BGR
     let data = build_simple_tga(2, 2, 2, 24, 0x20, &pixels); // bit5=1 → top origin
-    let decoded = decode_tga(&data, Unstoppable).unwrap();
+    let decoded = decode_tga(&data, &TgaDecoderConfig::new(), Unstoppable).unwrap();
     let p = decoded.as_view().as_contiguous_bytes().unwrap();
     assert_eq!(&p[0..3], &[255, 0, 0]); // top row = red (as stored)
     assert_eq!(&p[6..9], &[0, 0, 255]); // bottom row = blue (as stored)
@@ -120,7 +120,7 @@ fn type2_24bit_2x2_top_origin() {
 fn type2_32bit_rgba() {
     // BGRA pixel with alpha
     let data = build_simple_tga(2, 1, 1, 32, 0x28, &[50, 100, 200, 128]); // BGRA, bit5=1, alpha_bits=8
-    let decoded = decode_tga(&data, Unstoppable).unwrap();
+    let decoded = decode_tga(&data, &TgaDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGBA8);
     assert_eq!(
         decoded.as_view().as_contiguous_bytes().unwrap(),
@@ -135,7 +135,7 @@ fn type2_32bit_2x2() {
         70, 80, 90, 128, 100, 110, 120, 64, // row 1
     ];
     let data = build_simple_tga(2, 2, 2, 32, 0x28, &pixels); // top origin + 8 alpha bits
-    let decoded = decode_tga(&data, Unstoppable).unwrap();
+    let decoded = decode_tga(&data, &TgaDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGBA8);
     // First pixel: BGRA(10,20,30,255) → RGBA(30,20,10,255)
     assert_eq!(
@@ -182,14 +182,19 @@ fn left_origin_truecolor_keeps_strip_tails_and_cancellation() {
         for (descriptor, wire) in [(0x20 | alpha, &wire), (alpha, &bottom_up)] {
             let file = build_simple_tga(2, width, height, (channels * 8) as u8, descriptor, wire);
             assert_eq!(
-                decode_tga(&file, Unstoppable)
+                decode_tga(&file, &TgaDecoderConfig::new(), Unstoppable)
                     .unwrap()
                     .as_view()
                     .as_contiguous_bytes()
                     .unwrap(),
                 expected
             );
-            let error = decode_tga(&file, StopAtTail(AtomicUsize::new(0))).unwrap_err();
+            let error = decode_tga(
+                &file,
+                &TgaDecoderConfig::new(),
+                StopAtTail(AtomicUsize::new(0)),
+            )
+            .unwrap_err();
             assert!(matches!(error.error(), BitmapError::Cancelled(_)));
         }
     }
@@ -202,7 +207,7 @@ fn type2_16bit_555() {
     // R=31, G=0, B=0 → 0_11111_00000_00000 = 0x7C00
     let pixel = 0x7C00u16.to_le_bytes();
     let data = build_simple_tga(2, 1, 1, 16, 0x20, &pixel);
-    let decoded = decode_tga(&data, Unstoppable).unwrap();
+    let decoded = decode_tga(&data, &TgaDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGB8);
     // R should be 255 (31 * 255 / 31), G=0, B=0
     assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap()[0], 255);
@@ -215,7 +220,7 @@ fn type2_16bit_green() {
     // G=31, R=0, B=0 → 0_00000_11111_00000 = 0x03E0
     let pixel = 0x03E0u16.to_le_bytes();
     let data = build_simple_tga(2, 1, 1, 16, 0x20, &pixel);
-    let decoded = decode_tga(&data, Unstoppable).unwrap();
+    let decoded = decode_tga(&data, &TgaDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap()[0], 0);
     assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap()[1], 255);
     assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap()[2], 0);
@@ -226,7 +231,7 @@ fn type2_16bit_blue() {
     // B=31, R=0, G=0 → 0_00000_00000_11111 = 0x001F
     let pixel = 0x001Fu16.to_le_bytes();
     let data = build_simple_tga(2, 1, 1, 16, 0x20, &pixel);
-    let decoded = decode_tga(&data, Unstoppable).unwrap();
+    let decoded = decode_tga(&data, &TgaDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap()[0], 0);
     assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap()[1], 0);
     assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap()[2], 255);
@@ -237,7 +242,7 @@ fn type2_15bit() {
     // 15-bit is treated identically to 16-bit
     let pixel = 0x7C00u16.to_le_bytes();
     let data = build_simple_tga(2, 1, 1, 15, 0x20, &pixel);
-    let decoded = decode_tga(&data, Unstoppable).unwrap();
+    let decoded = decode_tga(&data, &TgaDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap()[0], 255);
 }
 
@@ -248,7 +253,7 @@ fn type2_15bit() {
 #[test]
 fn type3_gray_1x1() {
     let data = build_simple_tga(3, 1, 1, 8, 0x20, &[128]);
-    let decoded = decode_tga(&data, Unstoppable).unwrap();
+    let decoded = decode_tga(&data, &TgaDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::GRAY8);
     assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap(), &[128]);
 }
@@ -257,7 +262,7 @@ fn type3_gray_1x1() {
 fn type3_gray_3x2() {
     let pixels = [0, 64, 128, 192, 255, 32];
     let data = build_simple_tga(3, 3, 2, 8, 0x20, &pixels);
-    let decoded = decode_tga(&data, Unstoppable).unwrap();
+    let decoded = decode_tga(&data, &TgaDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.width(), 3);
     assert_eq!(decoded.height(), 2);
     assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap(), &pixels);
@@ -268,7 +273,7 @@ fn type3_gray_bottom_origin() {
     // bottom-left origin: row 0 (stored first) is bottom row
     let pixels = [10, 20, 30, 40]; // row0=bottom, row1=top
     let data = build_simple_tga(3, 2, 2, 8, 0, &pixels); // bit5=0
-    let decoded = decode_tga(&data, Unstoppable).unwrap();
+    let decoded = decode_tga(&data, &TgaDecoderConfig::new(), Unstoppable).unwrap();
     // After flip: output row 0 should be what was stored as row 1
     assert_eq!(
         decoded.as_view().as_contiguous_bytes().unwrap(),
@@ -285,7 +290,7 @@ fn type10_rle_single_run() {
     // 2x1 image, one RLE packet: repeat 2 pixels of blue (BGR)
     let pixel_data = [0x81, 255, 0, 0]; // packet: run of 2, value = (255, 0, 0) BGR = blue
     let data = build_simple_tga(10, 2, 1, 24, 0x20, &pixel_data);
-    let decoded = decode_tga(&data, Unstoppable).unwrap();
+    let decoded = decode_tga(&data, &TgaDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(
         decoded.as_view().as_contiguous_bytes().unwrap(),
         &[0, 0, 255, 0, 0, 255]
@@ -297,7 +302,7 @@ fn type10_rle_single_literal() {
     // 2x1 image, one raw packet: 2 distinct pixels
     let pixel_data = [0x01, 0, 0, 255, 0, 255, 0]; // raw 2: red BGR, green BGR
     let data = build_simple_tga(10, 2, 1, 24, 0x20, &pixel_data);
-    let decoded = decode_tga(&data, Unstoppable).unwrap();
+    let decoded = decode_tga(&data, &TgaDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(
         decoded.as_view().as_contiguous_bytes().unwrap(),
         &[255, 0, 0, 0, 255, 0]
@@ -314,7 +319,7 @@ fn type10_rle_mixed_packets() {
     pixel_data.extend_from_slice(&[0, 255, 0]); // green BGR
     pixel_data.extend_from_slice(&[255, 0, 0]); // blue BGR
     let data = build_simple_tga(10, 4, 1, 24, 0x20, &pixel_data);
-    let decoded = decode_tga(&data, Unstoppable).unwrap();
+    let decoded = decode_tga(&data, &TgaDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(
         decoded.as_view().as_contiguous_bytes().unwrap(),
         &[255, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255]
@@ -326,7 +331,7 @@ fn type10_rle_32bit() {
     // RLE with alpha
     let pixel_data = [0x80, 50, 100, 200, 128]; // run of 1, BGRA
     let data = build_simple_tga(10, 1, 1, 32, 0x28, &pixel_data);
-    let decoded = decode_tga(&data, Unstoppable).unwrap();
+    let decoded = decode_tga(&data, &TgaDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGBA8);
     assert_eq!(
         decoded.as_view().as_contiguous_bytes().unwrap(),
@@ -340,7 +345,7 @@ fn type10_rle_max_run() {
     let pixel_data = [0xFF, 0, 0, 255]; // run of 128, red BGR
     // 128x1 image
     let data = build_simple_tga(10, 128, 1, 24, 0x20, &pixel_data);
-    let decoded = decode_tga(&data, Unstoppable).unwrap();
+    let decoded = decode_tga(&data, &TgaDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.width(), 128);
     for chunk in decoded
         .as_view()
@@ -362,7 +367,7 @@ fn type11_rle_gray() {
     // 3x1, run of 3 gray(200)
     let pixel_data = [0x82, 200]; // run of 3
     let data = build_simple_tga(11, 3, 1, 8, 0x20, &pixel_data);
-    let decoded = decode_tga(&data, Unstoppable).unwrap();
+    let decoded = decode_tga(&data, &TgaDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::GRAY8);
     assert_eq!(
         decoded.as_view().as_contiguous_bytes().unwrap(),
@@ -375,7 +380,7 @@ fn type11_rle_gray_mixed() {
     // 4x1: run of 2 (val=100) + literal of 2 (val=50, val=75)
     let pixel_data = [0x81, 100, 0x01, 50, 75];
     let data = build_simple_tga(11, 4, 1, 8, 0x20, &pixel_data);
-    let decoded = decode_tga(&data, Unstoppable).unwrap();
+    let decoded = decode_tga(&data, &TgaDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(
         decoded.as_view().as_contiguous_bytes().unwrap(),
         &[100, 100, 50, 75]
@@ -392,7 +397,7 @@ fn type1_colormapped_24bit() {
     let color_map = [255, 0, 0, 0, 255, 0]; // entry 0: blue BGR, entry 1: green BGR
     let indices = [0, 1];
     let data = build_tga(1, 2, 1, 8, 0x20, 1, 0, 2, 24, &[], &color_map, &indices);
-    let decoded = decode_tga(&data, Unstoppable).unwrap();
+    let decoded = decode_tga(&data, &TgaDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGB8);
     assert_eq!(
         decoded.as_view().as_contiguous_bytes().unwrap(),
@@ -406,7 +411,7 @@ fn type1_colormapped_32bit() {
     let color_map = [10, 20, 30, 200]; // BGRA
     let indices = [0];
     let data = build_tga(1, 1, 1, 8, 0x28, 1, 0, 1, 32, &[], &color_map, &indices);
-    let decoded = decode_tga(&data, Unstoppable).unwrap();
+    let decoded = decode_tga(&data, &TgaDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGBA8);
     assert_eq!(
         decoded.as_view().as_contiguous_bytes().unwrap(),
@@ -427,7 +432,7 @@ fn type1_colormapped_16bit() {
         .collect();
     let indices = [0, 1];
     let data = build_tga(1, 2, 1, 8, 0x20, 1, 0, 2, 16, &[], &color_map, &indices);
-    let decoded = decode_tga(&data, Unstoppable).unwrap();
+    let decoded = decode_tga(&data, &TgaDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(
         &decoded.as_view().as_contiguous_bytes().unwrap()[0..3],
         &[255, 0, 0]
@@ -444,7 +449,7 @@ fn type1_colormapped_with_offset() {
     let color_map = [0, 0, 255, 255, 0, 0]; // entry 10: red BGR, entry 11: blue BGR
     let indices = [10, 11];
     let data = build_tga(1, 2, 1, 8, 0x20, 1, 10, 2, 24, &[], &color_map, &indices);
-    let decoded = decode_tga(&data, Unstoppable).unwrap();
+    let decoded = decode_tga(&data, &TgaDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(
         decoded.as_view().as_contiguous_bytes().unwrap(),
         &[255, 0, 0, 0, 0, 255]
@@ -461,7 +466,7 @@ fn type9_rle_colormapped() {
     let color_map = [0, 0, 255, 0, 255, 0]; // entry 0: red BGR, entry 1: green BGR
     let pixel_data = [0x82, 1]; // run of 3, index 1
     let data = build_tga(9, 3, 1, 8, 0x20, 1, 0, 2, 24, &[], &color_map, &pixel_data);
-    let decoded = decode_tga(&data, Unstoppable).unwrap();
+    let decoded = decode_tga(&data, &TgaDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(
         decoded.as_view().as_contiguous_bytes().unwrap(),
         &[0, 255, 0, 0, 255, 0, 0, 255, 0]
@@ -477,7 +482,7 @@ fn right_to_left_origin() {
     // 3x1 image, right-to-left (descriptor bit4 = 1), top origin (bit5 = 1)
     let pixels = [0, 0, 255, 0, 255, 0, 255, 0, 0]; // BGR: blue, green, red
     let data = build_simple_tga(2, 3, 1, 24, 0x30, &pixels); // 0x30 = bit4 + bit5
-    let decoded = decode_tga(&data, Unstoppable).unwrap();
+    let decoded = decode_tga(&data, &TgaDecoderConfig::new(), Unstoppable).unwrap();
     // After right-to-left flip: red, green, blue
     assert_eq!(
         decoded.as_view().as_contiguous_bytes().unwrap(),
@@ -494,7 +499,7 @@ fn bottom_right_origin() {
         70, 80, 90, 100, 110, 120, // top row, right-to-left
     ];
     let data = build_simple_tga(2, 2, 2, 24, 0x10, &pixels); // bit4=1, bit5=0
-    let decoded = decode_tga(&data, Unstoppable).unwrap();
+    let decoded = decode_tga(&data, &TgaDecoderConfig::new(), Unstoppable).unwrap();
     // After vertical flip: top row comes from data bottom row
     // After horizontal flip: pixels reversed within each row
     // Expected: top-left origin reading order
@@ -514,7 +519,7 @@ fn with_image_id() {
     let id = b"This is a TGA image identifier!!"; // 32 bytes
     let pixels = [0, 255, 0]; // green BGR
     let data = build_tga(2, 1, 1, 24, 0x20, 0, 0, 0, 0, id, &[], &pixels);
-    let decoded = decode_tga(&data, Unstoppable).unwrap();
+    let decoded = decode_tga(&data, &TgaDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(
         decoded.as_view().as_contiguous_bytes().unwrap(),
         &[0, 255, 0]
@@ -527,7 +532,7 @@ fn with_max_image_id() {
     let id = vec![b'X'; 255];
     let pixels = [128];
     let data = build_tga(3, 1, 1, 8, 0x20, 0, 0, 0, 0, &id, &[], &pixels);
-    let decoded = decode_tga(&data, Unstoppable).unwrap();
+    let decoded = decode_tga(&data, &TgaDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap(), &[128]);
 }
 
@@ -554,7 +559,7 @@ fn roundtrip_rgb8_10x10() {
         Unstoppable,
     )
     .unwrap();
-    let decoded = decode_tga(&encoded, Unstoppable).unwrap();
+    let decoded = decode_tga(&encoded, &TgaDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(
         decoded.as_view().as_contiguous_bytes().unwrap(),
         &pixels[..]
@@ -581,7 +586,7 @@ fn roundtrip_rgba8_large() {
         Unstoppable,
     )
     .unwrap();
-    let decoded = decode_tga(&encoded, Unstoppable).unwrap();
+    let decoded = decode_tga(&encoded, &TgaDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(
         decoded.as_view().as_contiguous_bytes().unwrap(),
         &pixels[..]
@@ -599,7 +604,7 @@ fn roundtrip_gray8_wide() {
         Unstoppable,
     )
     .unwrap();
-    let decoded = decode_tga(&encoded, Unstoppable).unwrap();
+    let decoded = decode_tga(&encoded, &TgaDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(
         decoded.as_view().as_contiguous_bytes().unwrap(),
         &pixels[..]
@@ -613,20 +618,20 @@ fn roundtrip_gray8_wide() {
 #[test]
 fn invalid_image_type_0() {
     let data = build_simple_tga(0, 1, 1, 24, 0x20, &[0, 0, 0]);
-    assert!(decode_tga(&data, Unstoppable).is_err());
+    assert!(decode_tga(&data, &TgaDecoderConfig::new(), Unstoppable).is_err());
 }
 
 #[test]
 fn invalid_image_type_4() {
     let data = build_simple_tga(4, 1, 1, 24, 0x20, &[0, 0, 0]);
-    assert!(decode_tga(&data, Unstoppable).is_err());
+    assert!(decode_tga(&data, &TgaDecoderConfig::new(), Unstoppable).is_err());
 }
 
 #[test]
 fn invalid_color_map_type_2() {
     let mut data = build_simple_tga(2, 1, 1, 24, 0x20, &[0, 0, 0]);
     data[1] = 2; // invalid color_map_type
-    assert!(decode_tga(&data, Unstoppable).is_err());
+    assert!(decode_tga(&data, &TgaDecoderConfig::new(), Unstoppable).is_err());
 }
 
 #[test]
@@ -635,32 +640,32 @@ fn colormapped_without_colormap() {
     let mut data = build_simple_tga(2, 1, 1, 24, 0x20, &[0, 0, 0]);
     data[2] = 1; // change to color-mapped
     data[1] = 0; // no color map
-    assert!(decode_tga(&data, Unstoppable).is_err());
+    assert!(decode_tga(&data, &TgaDecoderConfig::new(), Unstoppable).is_err());
 }
 
 #[test]
 fn zero_width() {
     let data = build_simple_tga(2, 0, 1, 24, 0x20, &[]);
-    assert!(decode_tga(&data, Unstoppable).is_err());
+    assert!(decode_tga(&data, &TgaDecoderConfig::new(), Unstoppable).is_err());
 }
 
 #[test]
 fn zero_height() {
     let data = build_simple_tga(2, 1, 0, 24, 0x20, &[]);
-    assert!(decode_tga(&data, Unstoppable).is_err());
+    assert!(decode_tga(&data, &TgaDecoderConfig::new(), Unstoppable).is_err());
 }
 
 #[test]
 fn invalid_pixel_depth() {
     let data = build_simple_tga(2, 1, 1, 12, 0x20, &[0, 0, 0]);
-    assert!(decode_tga(&data, Unstoppable).is_err());
+    assert!(decode_tga(&data, &TgaDecoderConfig::new(), Unstoppable).is_err());
 }
 
 #[test]
 fn truncated_pixel_data() {
     // 2x2 24-bit needs 12 bytes of pixel data, provide only 6
     let data = build_simple_tga(2, 2, 2, 24, 0x20, &[0; 6]);
-    assert!(decode_tga(&data, Unstoppable).is_err());
+    assert!(decode_tga(&data, &TgaDecoderConfig::new(), Unstoppable).is_err());
 }
 
 #[test]
@@ -668,7 +673,7 @@ fn rle_packet_exceeds_bounds() {
     // 1x1 image but RLE packet says run of 5
     let pixel_data = [0x84, 0, 0, 255]; // run of 5, but image is only 1 pixel
     let data = build_simple_tga(10, 1, 1, 24, 0x20, &pixel_data);
-    assert!(decode_tga(&data, Unstoppable).is_err());
+    assert!(decode_tga(&data, &TgaDecoderConfig::new(), Unstoppable).is_err());
 }
 
 #[test]
@@ -676,7 +681,7 @@ fn rle_truncated_run_value() {
     // RLE header says run, but no pixel value follows
     let pixel_data = [0x80]; // run of 1, but no pixel data
     let data = build_simple_tga(10, 1, 1, 24, 0x20, &pixel_data);
-    assert!(decode_tga(&data, Unstoppable).is_err());
+    assert!(decode_tga(&data, &TgaDecoderConfig::new(), Unstoppable).is_err());
 }
 
 #[test]
@@ -685,7 +690,7 @@ fn palette_index_out_of_range() {
     let color_map = [0, 0, 255, 255, 0, 0]; // 2 entries
     let indices = [5]; // out of range
     let data = build_tga(1, 1, 1, 8, 0x20, 1, 0, 2, 24, &[], &color_map, &indices);
-    assert!(decode_tga(&data, Unstoppable).is_err());
+    assert!(decode_tga(&data, &TgaDecoderConfig::new(), Unstoppable).is_err());
 }
 
 // ══════════════════════════════════════════════════════════════════════
@@ -707,7 +712,14 @@ fn limits_max_width_tga() {
         max_width: Some(50),
         ..Default::default()
     };
-    assert!(decode_tga_with_limits(&encoded, &limits, Unstoppable).is_err());
+    assert!(
+        decode_tga(
+            &encoded,
+            &TgaDecoderConfig::new().with_limits(limits),
+            Unstoppable
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -725,7 +737,14 @@ fn limits_max_memory_tga() {
         max_memory_bytes: Some(10),
         ..Default::default()
     };
-    assert!(decode_tga_with_limits(&encoded, &limits, Unstoppable).is_err());
+    assert!(
+        decode_tga(
+            &encoded,
+            &TgaDecoderConfig::new().with_limits(limits),
+            Unstoppable
+        )
+        .is_err()
+    );
 }
 
 // ══════════════════════════════════════════════════════════════════════
@@ -751,7 +770,7 @@ fn cancellation_decode_tga() {
     )
     .unwrap();
     assert!(matches!(
-        decode_tga(&encoded, AlreadyStopped)
+        decode_tga(&encoded, &TgaDecoderConfig::new(), AlreadyStopped)
             .as_ref()
             .map_err(|e| e.error()),
         Err(BitmapError::Cancelled(_))
@@ -818,7 +837,7 @@ fn grayscale_alpha_roundtrips_native_samples_in_raw_and_rle() {
         rows.push_rows(view).unwrap();
         assert_eq!(rows.finish().unwrap().data(), one.data());
         assert_eq!(
-            decode_tga(one.data(), Unstoppable)
+            decode_tga(one.data(), &TgaDecoderConfig::new(), Unstoppable)
                 .unwrap()
                 .as_view()
                 .as_contiguous_bytes()
@@ -853,7 +872,7 @@ fn tga_uses_full_16_bit_palette_indices_and_nonzero_palette_base() {
             &pixels,
         );
         assert_eq!(detect_format(&file), Some(ImageFormat::Tga));
-        let decoded = decode_tga(&file, Unstoppable).unwrap();
+        let decoded = decode_tga(&file, &TgaDecoderConfig::new(), Unstoppable).unwrap();
         assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGBA8);
         assert_eq!(
             decoded.as_view().as_contiguous_bytes().unwrap(),
@@ -907,7 +926,12 @@ fn tga_rle_writer_stops_packets_at_rows_and_128_pixels() {
     let samples = [first.as_slice(), &[73; 129]].concat();
     let format = zenpixels::PixelFormat::GRAY8_SRGB;
     let view = zenpixels::PixelView::new(&samples, 129, 2, 129, &format).unwrap();
-    let encoded = encode_tga_view(view, TgaCompression::RunLength, Unstoppable).unwrap();
+    let encoded = encode_tga(
+        view,
+        &TgaEncoderConfig::new().with_compression(TgaCompression::RunLength),
+        Unstoppable,
+    )
+    .unwrap();
     assert_eq!((encoded[2], encoded[16]), (11, 8));
     let body = &encoded[18..];
     // Bottom-up order, starting with 128 repeated gray samples then one singleton.
@@ -916,7 +940,7 @@ fn tga_rle_writer_stops_packets_at_rows_and_128_pixels() {
     assert_eq!(&body[5..133], &first[..128]);
     assert_eq!(&body[133..], &[0, 128]);
     assert_eq!(
-        decode_tga(&encoded, Unstoppable)
+        decode_tga(&encoded, &TgaDecoderConfig::new(), Unstoppable)
             .unwrap()
             .as_view()
             .as_contiguous_bytes()
@@ -925,7 +949,12 @@ fn tga_rle_writer_stops_packets_at_rows_and_128_pixels() {
     );
     let alternating = [10, 20, 20, 30];
     let mixed = zenpixels::PixelView::new(&alternating, 4, 1, 4, &format).unwrap();
-    let encoded = encode_tga_view(mixed, TgaCompression::RunLength, Unstoppable).unwrap();
+    let encoded = encode_tga(
+        mixed,
+        &TgaEncoderConfig::new().with_compression(TgaCompression::RunLength),
+        Unstoppable,
+    )
+    .unwrap();
     assert_eq!(&encoded[18..], &[0, 10, 0x81, 20, 0, 30]);
 }
 
@@ -939,11 +968,21 @@ fn tga_rle_writer_preserves_rgb_under_zero_alpha_and_native_bgra() {
         (bgra, zenpixels::PixelFormat::BGRA8_SRGB),
     ] {
         let view = zenpixels::PixelView::new(&bytes, 3, 1, 16, &format).unwrap();
-        let raw = encode_tga_view(view.clone(), TgaCompression::Uncompressed, Unstoppable).unwrap();
-        let encoded = encode_tga_view(view, TgaCompression::RunLength, Unstoppable).unwrap();
+        let raw = encode_tga(
+            view.clone(),
+            &TgaEncoderConfig::new().with_compression(TgaCompression::Uncompressed),
+            Unstoppable,
+        )
+        .unwrap();
+        let encoded = encode_tga(
+            view,
+            &TgaEncoderConfig::new().with_compression(TgaCompression::RunLength),
+            Unstoppable,
+        )
+        .unwrap();
         assert_eq!((raw[2], encoded[2]), (2, 10));
         assert_eq!(
-            decode_tga(&encoded, Unstoppable)
+            decode_tga(&encoded, &TgaDecoderConfig::new(), Unstoppable)
                 .unwrap()
                 .as_view()
                 .as_contiguous_bytes()
@@ -951,7 +990,7 @@ fn tga_rle_writer_preserves_rgb_under_zero_alpha_and_native_bgra() {
             &rgba[..12]
         );
         assert_eq!(
-            decode_tga(&raw, Unstoppable)
+            decode_tga(&raw, &TgaDecoderConfig::new(), Unstoppable)
                 .unwrap()
                 .as_view()
                 .as_contiguous_bytes()
@@ -967,11 +1006,12 @@ fn tga_rle_writer_preserves_rgb_under_zero_alpha_and_native_bgra() {
     let rgb = zenpixels::PixelView::new(&[11, 31, 97], 1, 1, 3, &rgb_format).unwrap();
     let bgr = zenpixels::PixelView::new(&[97, 31, 11], 1, 1, 3, &bgr_format).unwrap();
     let p3 = zenpixels::PixelView::new(&[11, 31, 97], 1, 1, 3, &p3_format).unwrap();
+    let rle_cfg = TgaEncoderConfig::new().with_compression(TgaCompression::RunLength);
     assert_eq!(
-        encode_tga_view(rgb, TgaCompression::RunLength, Unstoppable).unwrap(),
-        encode_tga_view(bgr, TgaCompression::RunLength, Unstoppable).unwrap()
+        encode_tga(rgb, &rle_cfg, Unstoppable).unwrap(),
+        encode_tga(bgr, &rle_cfg, Unstoppable).unwrap()
     );
-    assert!(encode_tga_view(p3, TgaCompression::RunLength, Unstoppable).is_err());
+    assert!(encode_tga(p3, &rle_cfg, Unstoppable).is_err());
 }
 
 #[cfg(feature = "zencodec")]
@@ -982,9 +1022,9 @@ fn tga_rle_configuration_agrees_in_the_row_and_one_shot_encoders() {
     let rgba = [11, 31, 97, 0, 11, 31, 97, 0, 45, 81, 181, 50, 0, 0, 0, 127];
     let format = zenpixels::PixelFormat::RGBA8_SRGB;
     let pixels = zenpixels::PixelView::new(&rgba, 2, 2, 8, &format).unwrap();
-    let expected = encode_tga_view(pixels.clone(), TgaCompression::RunLength, Unstoppable).unwrap();
+    let rle = TgaEncoderConfig::new().with_compression(TgaCompression::RunLength);
+    let expected = encode_tga(pixels.clone(), &rle, Unstoppable).unwrap();
     let raw = TgaEncoderConfig::new();
-    let rle = raw.clone().with_compression(TgaCompression::RunLength);
     let characteristics = ImageCharacteristics::new(2, 2, format.clone());
     assert_ne!(
         raw.try_resolve_operating_point(&characteristics)
@@ -1042,11 +1082,11 @@ fn tga_extension_reports_gamma_ratio_and_alpha_association() {
     use zenpixels::{AlphaMode, Gamma, Primaries, Transfer};
 
     let file = tga_v2_rgba_fixture();
-    let extension = zenbitmaps::inspect_tga_extension(&file).unwrap().unwrap();
+    let extension = zenbitmaps::tga::inspect_extension(&file).unwrap().unwrap();
     assert_eq!(extension.gamma(), Some((22, 10)));
     assert_eq!(extension.pixel_aspect_ratio(), Some((4, 3)));
     assert_eq!(extension.attributes_type(), 4);
-    let pixels = zenbitmaps::decode_tga_raster(&file, None, Unstoppable).unwrap();
+    let pixels = zenbitmaps::decode_tga(&file, &TgaDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(
         pixels.format().transfer(),
         Some(Transfer::Gamma(Gamma::new(2.2).unwrap()))
@@ -1102,7 +1142,7 @@ fn tga_extension_color_matches_in_preflight_pull_and_incremental_paths() {
     use zencodec_io::{CollectSink, drive_from_slice};
 
     let file = tga_v2_rgba_fixture();
-    let expected = zenbitmaps::decode_tga_raster(&file, None, Unstoppable).unwrap();
+    let expected = zenbitmaps::decode_tga(&file, &TgaDecoderConfig::new(), Unstoppable).unwrap();
     let job = || {
         zenbitmaps::TgaDecoderConfig::new()
             .with_extension_color(true)
@@ -1131,7 +1171,7 @@ fn tga_extension_color_matches_in_preflight_pull_and_incremental_paths() {
 
 #[test]
 fn tga_writer_handles_packed_rgb_and_all_origins() {
-    use zenbitmaps::{TgaOrigin, TgaWriteOptions, encode_tga_with_options};
+    use zenbitmaps::tga::{TgaOrigin, TgaWriteOptions, encode_with_options};
     use zenpixels::{
         BitPacking, ChannelOrder, ColorSpace, PixelFormat, PixelView, SampleLayout, SampleType,
     };
@@ -1156,7 +1196,7 @@ fn tga_writer_handles_packed_rgb_and_all_origins() {
             zenbitmaps::TgaCompression::Uncompressed,
             zenbitmaps::TgaCompression::RunLength,
         ] {
-            let bytes = encode_tga_with_options(
+            let bytes = encode_with_options(
                 view.clone(),
                 TgaWriteOptions::new()
                     .with_origin(origin)
@@ -1165,7 +1205,8 @@ fn tga_writer_handles_packed_rgb_and_all_origins() {
             )
             .unwrap();
             assert_eq!(bytes[16], 15);
-            let decoded = zenbitmaps::decode_tga(&bytes, Unstoppable).unwrap();
+            let decoded =
+                zenbitmaps::decode_tga(&bytes, &TgaDecoderConfig::new(), Unstoppable).unwrap();
             assert_eq!(
                 decoded.as_view().as_contiguous_bytes().unwrap(),
                 &[255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255]
@@ -1176,7 +1217,7 @@ fn tga_writer_handles_packed_rgb_and_all_origins() {
 
 #[test]
 fn tga_writer_accepts_16_bit_indices_with_nonzero_palette_origin() {
-    use zenbitmaps::{TgaCompression, TgaOrigin, TgaWriteOptions, encode_tga_indexed};
+    use zenbitmaps::tga::{TgaCompression, TgaOrigin, TgaWriteOptions, encode_indexed};
     use zenpixels::{
         AlphaMode, ChannelOrder, ColorSpace, PixelFormat, PixelView, SampleLayout, SampleType,
     };
@@ -1193,8 +1234,8 @@ fn tga_writer_accepts_16_bit_indices_with_nonzero_palette_origin() {
     let options = TgaWriteOptions::new()
         .with_origin(TgaOrigin::TopRight)
         .with_compression(TgaCompression::RunLength);
-    let bytes = encode_tga_indexed(indices, palette, 256, options, Unstoppable).unwrap();
-    let decoded = zenbitmaps::decode_tga(&bytes, Unstoppable).unwrap();
+    let bytes = encode_indexed(indices, palette, 256, options, Unstoppable).unwrap();
+    let decoded = zenbitmaps::decode_tga(&bytes, &TgaDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(
         decoded.as_view().as_contiguous_bytes().unwrap(),
         &[
@@ -1205,29 +1246,26 @@ fn tga_writer_accepts_16_bit_indices_with_nonzero_palette_origin() {
 
 #[test]
 fn tga_aspect_only_extension_preserves_default_color() {
-    use zenbitmaps::{
-        TgaWriteOptions, decode_tga_raster, encode_tga_with_options, inspect_tga_extension,
-    };
+    use zenbitmaps::tga::{TgaWriteOptions, encode_with_options, inspect_extension};
     use zenpixels::{PixelFormat, PixelView};
 
     let format = PixelFormat::RGBA8_SRGB;
     let pixels = [87, 75, 13, 117, 67, 98, 113, 0];
     let view = PixelView::from_bytes(&pixels, 2, 1, &format).unwrap();
     let options = TgaWriteOptions::new().with_pixel_aspect_ratio(4, 3);
-    let bytes = encode_tga_with_options(view, options, Unstoppable).unwrap();
-    let extension = inspect_tga_extension(&bytes).unwrap().unwrap();
+    let bytes = encode_with_options(view, options, Unstoppable).unwrap();
+    let extension = inspect_extension(&bytes).unwrap().unwrap();
     assert_eq!(extension.gamma(), None);
     assert_eq!(extension.pixel_aspect_ratio(), Some((4, 3)));
-    let decoded = decode_tga_raster(&bytes, None, Unstoppable).unwrap();
+    let decoded = decode_tga(&bytes, &TgaDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(decoded.format(), &format);
     assert_eq!(decoded.as_view().row(0), pixels);
 }
 
 #[test]
 fn tga_ancillary_fields_preserve_offsets_and_payloads() {
-    use zenbitmaps::{
-        TgaMetadata, TgaWriteOptions, encode_tga_with_options, inspect_tga_developer,
-        inspect_tga_extension,
+    use zenbitmaps::tga::{
+        TgaMetadata, TgaWriteOptions, encode_with_options, inspect_developer, inspect_extension,
     };
     use zenpixels::{PixelFormat, PixelView};
 
@@ -1243,14 +1281,14 @@ fn tga_ancillary_fields_preserve_offsets_and_payloads() {
         .with_scanline_table(true)
         .with_postage_stamp(&stamp)
         .with_developer_entries(&developer);
-    let bytes = encode_tga_with_options(
+    let bytes = encode_with_options(
         view,
         TgaWriteOptions::new().with_metadata(metadata),
         Unstoppable,
     )
     .unwrap();
 
-    let extension = inspect_tga_extension(&bytes).unwrap().unwrap();
+    let extension = inspect_extension(&bytes).unwrap().unwrap();
     assert_eq!(extension.author(), b"Bitmap Test");
     assert_eq!(
         extension.color_correction_table().unwrap(),
@@ -1265,7 +1303,7 @@ fn tga_ancillary_fields_preserve_offsets_and_payloads() {
     assert_eq!(u32::from_le_bytes(lines[0]), 18);
     assert_eq!(u32::from_le_bytes(lines[1]), 24);
 
-    let directory = inspect_tga_developer(&bytes).unwrap().unwrap();
+    let directory = inspect_developer(&bytes).unwrap().unwrap();
     assert_eq!(directory.len(), 2);
     assert_eq!(directory.entry(0).unwrap(), developer[0]);
     assert_eq!(directory.entry(1).unwrap(), developer[1]);
@@ -1276,7 +1314,7 @@ fn tga_ancillary_fields_preserve_offsets_and_payloads() {
     let directory = u32::from_le_bytes(*malformed[footer + 4..].first_chunk().unwrap()) as usize;
     malformed[directory + 4..directory + 8].copy_from_slice(&u32::MAX.to_le_bytes());
     assert!(
-        inspect_tga_developer(&malformed)
+        inspect_developer(&malformed)
             .unwrap()
             .unwrap()
             .entry(0)
@@ -1286,8 +1324,8 @@ fn tga_ancillary_fields_preserve_offsets_and_payloads() {
 
 #[test]
 fn tga_legacy_interleave_reorders_uneven_scanline_groups() {
-    use zenbitmaps::{
-        TgaCompression, TgaInterleave, TgaOrigin, TgaWriteOptions, encode_tga_with_options,
+    use zenbitmaps::tga::{
+        TgaCompression, TgaInterleave, TgaOrigin, TgaWriteOptions, encode_with_options,
     };
     use zenpixels::{PixelFormat, PixelView};
 
@@ -1306,20 +1344,17 @@ fn tga_legacy_interleave_reorders_uneven_scanline_groups() {
                     .with_interleave(interleave)
                     .with_compression(compression)
                     .with_origin(origin);
-                let file = encode_tga_with_options(view.clone(), options, Unstoppable).unwrap();
+                let file = encode_with_options(view.clone(), options, Unstoppable).unwrap();
                 assert_eq!(file[17] & 0xc0, descriptor);
                 if compression == TgaCompression::Uncompressed && origin == TgaOrigin::TopLeft {
                     assert_eq!(file[27], pixels[second_y * 9 + 2]);
                 }
-                let decoded = zenbitmaps::decode_tga_raster(&file, None, Unstoppable).unwrap();
+                let decoded =
+                    zenbitmaps::decode_tga(&file, &TgaDecoderConfig::new(), Unstoppable).unwrap();
                 assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap(), pixels);
                 assert!(
-                    encode_tga_with_options(
-                        view.clone(),
-                        options.with_extension(true),
-                        Unstoppable
-                    )
-                    .is_err()
+                    encode_with_options(view.clone(), options.with_extension(true), Unstoppable)
+                        .is_err()
                 );
                 #[cfg(feature = "zencodec")]
                 assert_tga_interleave_codec_paths(&file, &pixels);

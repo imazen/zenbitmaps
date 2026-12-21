@@ -1,6 +1,6 @@
 #![cfg(feature = "pnm")]
 use enough::Unstoppable;
-use zenbitmaps::{PnmVariant, decode, encode_pnm_variant};
+use zenbitmaps::{PnmEncoderConfig, PnmVariant, decode, encode_pnm};
 use zenpixels::{PixelFormat, PixelView};
 
 static GRAY8: PixelFormat = PixelFormat::GRAY8_SRGB;
@@ -21,7 +21,12 @@ fn pbm_polarity_and_row_padding_are_exact() {
         ),
         (PnmVariant::PackedPbm, &b"P4\n9 2\n\x94\x80\x69\x00"[..]),
     ] {
-        let file = encode_pnm_variant(pixels.clone(), variant, Unstoppable).unwrap();
+        let file = encode_pnm(
+            pixels.clone(),
+            &PnmEncoderConfig::new().with_variant(variant),
+            Unstoppable,
+        )
+        .unwrap();
         assert_eq!(file, expected);
         let decoded = decode(&file, Unstoppable).unwrap();
         assert_eq!(
@@ -49,7 +54,12 @@ fn plain_gray_and_rgb_keep_integer_depth_and_wrap_lines() {
         };
         let maxval = if wide { 65535 } else { 255 };
         let pixels = PixelView::new(samples, w, 1, samples.len(), &format).unwrap();
-        let file = encode_pnm_variant(pixels, variant, Unstoppable).unwrap();
+        let file = encode_pnm(
+            pixels,
+            &PnmEncoderConfig::new().with_variant(variant),
+            Unstoppable,
+        )
+        .unwrap();
         let text = std::str::from_utf8(&file).unwrap();
         assert!(text.starts_with(&format!("P{magic}\n{w} 1\n{maxval}\n")));
         assert!(text.lines().all(|line| line.len() <= 70));
@@ -69,7 +79,12 @@ fn pbm_accepts_full_scale_u16_and_rejects_non_bilevel_values() {
     for variant in [PnmVariant::PlainPbm, PnmVariant::PackedPbm] {
         let samples = [0, u16::MAX, 0].map(u16::to_ne_bytes);
         let view = PixelView::new(samples.as_flattened(), 3, 1, 6, &GRAY16).unwrap();
-        let encoded = encode_pnm_variant(view, variant, Unstoppable).unwrap();
+        let encoded = encode_pnm(
+            view,
+            &PnmEncoderConfig::new().with_variant(variant),
+            Unstoppable,
+        )
+        .unwrap();
         assert_eq!(
             decode(&encoded, Unstoppable)
                 .unwrap()
@@ -80,9 +95,23 @@ fn pbm_accepts_full_scale_u16_and_rejects_non_bilevel_values() {
         );
 
         let gray = PixelView::new(&[0, 128, 0], 3, 1, 3, &GRAY8).unwrap();
-        assert!(encode_pnm_variant(gray, variant, Unstoppable).is_err());
+        assert!(
+            encode_pnm(
+                gray,
+                &PnmEncoderConfig::new().with_variant(variant),
+                Unstoppable
+            )
+            .is_err()
+        );
         let rgb = PixelView::new(&[0, 0, 0], 1, 1, 3, &RGB8).unwrap();
-        assert!(encode_pnm_variant(rgb, variant, Unstoppable).is_err());
+        assert!(
+            encode_pnm(
+                rgb,
+                &PnmEncoderConfig::new().with_variant(variant),
+                Unstoppable
+            )
+            .is_err()
+        );
     }
 }
 
@@ -119,7 +148,7 @@ fn configured_pnm_variant_streams_the_same_as_standalone_and_one_shot() {
     ] {
         let view = PixelView::new(bytes, width, 2, stride, &desc).unwrap();
         let config = PnmEncoderConfig::new().with_variant(variant);
-        let expected = encode_pnm_variant(view.clone(), variant, Unstoppable).unwrap();
+        let expected = encode_pnm(view.clone(), &config, Unstoppable).unwrap();
         let direct = config
             .clone()
             .job()
@@ -182,9 +211,7 @@ fn explicit_pnm_variants_enforce_job_limits() {
 
 #[test]
 fn pfm_writer_preserves_values_with_both_orders_and_scale_conventions() {
-    use zenbitmaps::{
-        PfmByteOrder, PfmOptions, PfmScaleConvention, decode_pfm_raster, encode_pfm_view,
-    };
+    use zenbitmaps::{PfmByteOrder, PfmOptions, PfmScaleConvention, PnmDecoderConfig, decode_pnm};
     use zenpixels::{PixelFormat, PixelView};
 
     let bits = [0.125f32, 0.375, 0.625, 0.875].map(f32::to_ne_bytes);
@@ -209,10 +236,20 @@ fn pfm_writer_preserves_values_with_both_orders_and_scale_conventions() {
             .with_scale_convention(convention)
             .try_with_scale(2.0)
             .unwrap();
-        let encoded = encode_pfm_view(view.clone(), options, enough::Unstoppable).unwrap();
+        let encoded = encode_pnm(
+            view.clone(),
+            &PnmEncoderConfig::new().with_pfm_options(options),
+            enough::Unstoppable,
+        )
+        .unwrap();
         let payload = encoded.strip_prefix(header).unwrap();
         assert_eq!(payload[..4], first);
-        let decoded = decode_pfm_raster(&encoded, convention, None, enough::Unstoppable).unwrap();
+        let decoded = decode_pnm(
+            &encoded,
+            &PnmDecoderConfig::new().with_pfm_scale_convention(convention),
+            enough::Unstoppable,
+        )
+        .unwrap();
         assert_eq!(
             decoded.as_view().as_contiguous_bytes().unwrap(),
             bits.as_flattened()
@@ -260,8 +297,7 @@ fn pfm_with_scale_matches_one_shot_and_buffered_rows() {
 #[test]
 fn netpbm_keeps_wire_codes_and_explicit_transfer() {
     use zenbitmaps::{
-        PnmIntegerOptions, PnmSamplePolicy, PnmTransfer, decode_pnm_codes, decode_pnm_raster,
-        encode_pnm_variant_with_options,
+        PnmDecoderConfig, PnmIntegerOptions, PnmSamplePolicy, PnmTransfer, decode_pnm, pnm,
     };
     use zenpixels::{PixelFormat, PixelView, Transfer};
     let src = [0u16, 16384, 32768, 65535].map(u16::to_ne_bytes);
@@ -274,50 +310,55 @@ fn netpbm_keeps_wire_codes_and_explicit_transfer() {
         .with_sample_policy(PnmSamplePolicy::Round)
         .with_transfer(PnmTransfer::Bt709);
     for variant in [PnmVariant::PlainPgm, PnmVariant::BinaryPgm, PnmVariant::Pam] {
-        let bytes =
-            encode_pnm_variant_with_options(view.clone(), variant, options, enough::Unstoppable)
-                .unwrap();
-        let (codes, maxval) = decode_pnm_codes(&bytes, None, enough::Unstoppable).unwrap();
+        let bytes = encode_pnm(
+            view.clone(),
+            &PnmEncoderConfig::new()
+                .with_variant(variant)
+                .with_integer_options(options),
+            enough::Unstoppable,
+        )
+        .unwrap();
+        let (codes, maxval) = pnm::decode_codes(&bytes, None, enough::Unstoppable).unwrap();
         assert_eq!(maxval, 1023);
         let expected = [0u16, 256, 512, 1023].map(u16::to_ne_bytes);
         assert_eq!(
             codes.as_view().as_contiguous_bytes().unwrap(),
             expected.as_flattened()
         );
-        let raster =
-            decode_pnm_raster(&bytes, PnmTransfer::Bt709, None, enough::Unstoppable).unwrap();
+        let raster = decode_pnm(
+            &bytes,
+            &PnmDecoderConfig::new().with_integer_transfer(PnmTransfer::Bt709),
+            enough::Unstoppable,
+        )
+        .unwrap();
         assert_eq!(raster.format().transfer(), Some(Transfer::Bt709));
     }
-    let (pbm, maxval) = decode_pnm_codes(b"P4\n3 1\n\xa0", None, enough::Unstoppable).unwrap();
+    let (pbm, maxval) = pnm::decode_codes(b"P4\n3 1\n\xa0", None, enough::Unstoppable).unwrap();
     assert_eq!(maxval, 1);
     assert_eq!(pbm.as_view().row(0), &[1, 0, 1]);
 }
 
 #[test]
 fn binary_pnm_sequence_stops_at_pixel_whitespace() {
-    use zenbitmaps::{PnmIntegerOptions, PnmTransfer, append_pnm_frame, decode_pnm_next};
+    use zenbitmaps::pnm::{append_frame, decode_next};
+    use zenbitmaps::{PnmDecoderConfig, PnmEncoderConfig};
     use zenpixels::{PixelFormat, PixelView};
 
     let format = PixelFormat::GRAY8_SRGB;
     let first = PixelView::from_bytes(&[35, 10], 2, 1, &format).unwrap();
     let second = PixelView::from_bytes(&[128], 1, 1, &format).unwrap();
+    let enc_cfg = PnmEncoderConfig::new().with_variant(PnmVariant::BinaryPgm);
+    let dec_cfg = PnmDecoderConfig::new();
     let mut file = Vec::new();
     for view in [first, second] {
-        append_pnm_frame(
-            &mut file,
-            view,
-            PnmVariant::BinaryPgm,
-            PnmIntegerOptions::new(),
-            enough::Unstoppable,
-        )
-        .unwrap();
+        append_frame(&mut file, view, &enc_cfg, enough::Unstoppable).unwrap();
     }
-    let (first, rest) = decode_pnm_next(&file, PnmTransfer::Srgb, None, enough::Unstoppable)
+    let (first, rest) = decode_next(&file, &dec_cfg, enough::Unstoppable)
         .unwrap()
         .unwrap();
     assert_eq!(first.as_view().row(0), [35, 10]);
     assert_eq!(rest, b"P5\n1 1\n255\n\x80");
-    let (second, rest) = decode_pnm_next(rest, PnmTransfer::Srgb, None, enough::Unstoppable)
+    let (second, rest) = decode_next(rest, &dec_cfg, enough::Unstoppable)
         .unwrap()
         .unwrap();
     assert_eq!(second.as_view().row(0), [128]);

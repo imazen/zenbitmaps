@@ -33,6 +33,9 @@ static FF_ENCODE_FORMATS: &[PixelFormat] = &[
     PixelFormat::RGBA16_SRGB,
     PixelFormat::RGBA8_SRGB,
     PixelFormat::RGB8_SRGB,
+    PixelFormat::BGRA8_SRGB,
+    PixelFormat::BGRX8_SRGB,
+    PixelFormat::BGR8_SRGB,
     PixelFormat::GRAY8_SRGB,
 ];
 
@@ -49,30 +52,7 @@ static FF_DECODE_FORMATS: &[PixelFormat] = &[
 
 // ── FarbfeldEncoderConfig ────────────────────────────────────────────
 
-/// Encoding configuration for farbfeld format.
-///
-/// Accepts Rgba16 (direct), Rgba8 (expand), Rgb8 (expand + alpha), Gray8 (expand).
-#[derive(Clone, Debug)]
-pub struct FarbfeldEncoderConfig {
-    limits: ResourceLimits,
-    decode_complexity: Option<zencodec::encode::DecodeComplexity>,
-}
-
-impl Default for FarbfeldEncoderConfig {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl FarbfeldEncoderConfig {
-    /// Create a new farbfeld encoder config with default settings.
-    pub fn new() -> Self {
-        Self {
-            limits: ResourceLimits::none(),
-            decode_complexity: None,
-        }
-    }
-}
+pub use crate::farbfeld::{FarbfeldDecoderConfig, FarbfeldEncoderConfig};
 
 impl zencodec::encode::EncoderConfig for FarbfeldEncoderConfig {
     type Error = At<zencodec::CodecError>;
@@ -114,6 +94,7 @@ impl zencodec::encode::EncoderConfig for FarbfeldEncoderConfig {
             config: self,
             limits: None,
             pulse: zencodec::SharedPulse::default(),
+            policy: None,
         }
     }
 }
@@ -125,28 +106,38 @@ pub struct FarbfeldEncodeJob {
     config: FarbfeldEncoderConfig,
     limits: Option<ResourceLimits>,
     pulse: zencodec::SharedPulse,
+    policy: Option<zencodec::encode::EncodePolicy>,
 }
 
 impl FarbfeldEncodeJob {
     fn effective_limits(&self) -> Option<Limits> {
-        self.limits.as_ref().map(convert_limits).or_else(|| {
-            let l = &self.config.limits;
-            if l.max_pixels.is_some()
-                || l.max_memory_bytes.is_some()
-                || l.max_width.is_some()
-                || l.max_height.is_some()
-            {
-                Some(convert_limits(l))
-            } else {
-                None
-            }
-        })
+        self.limits
+            .as_ref()
+            .map(convert_limits)
+            .or_else(|| self.config.limits.clone())
     }
 
     fn build_plan(&self, decl: &EncodeDeclaration) -> Result<EncodePlan, At<zencodec::CodecError>> {
         let limits = self.effective_limits();
         super::validate_encode_declaration(decl, limits.as_ref(), &self.pulse)?;
+        super::validate_carrier_free_encode_color(
+            &decl.pixel_format,
+            self.policy,
+            &FF_ENCODE_CAPS,
+        )?;
         let _ = farbfeld_file(&decl.pixel_format)?;
+        // Streaming farbfeld retains the 16-byte header plus at least one encoded row.
+        let min_row_mem = (decl.width as usize)
+            .checked_mul(8)
+            .and_then(|n| n.checked_add(16))
+            .ok_or_else(|| {
+                At::<zencodec::CodecError>::from(BitmapError::DimensionsTooLarge {
+                    width: decl.width,
+                    height: decl.height,
+                })
+            })?;
+        crate::limits::check_encode_memory(min_row_mem, limits.as_ref())
+            .map_err(zencodec::CodecError::of)?;
         let plan = EncodePlan::rows(OutputTiming::streaming(0))
             .with_retention(InputRetention::bounded_strip(0));
         plan.validate(decl).map_err(|e| {
@@ -171,13 +162,31 @@ impl zencodec::encode::EncodeJob for FarbfeldEncodeJob {
         self
     }
 
+    fn try_set_policy(
+        &mut self,
+        policy: zencodec::encode::EncodePolicy,
+    ) -> Result<(), zencodec::UnsupportedOperation> {
+        self.policy = super::admit_color_encode_policy(policy)?;
+        Ok(())
+    }
+
+    fn try_set_metadata_policy(
+        &mut self,
+        meta: Metadata,
+        policy: zencodec::MetadataPolicy,
+    ) -> Result<(), zencodec::encode::BoxedError> {
+        super::admit_carrier_free_metadata_policy(meta, policy)
+    }
+
     fn with_limits(mut self, limits: ResourceLimits) -> Self {
         self.limits = Some(limits);
         self
     }
 
     fn resource_limits(&self) -> Option<ResourceLimits> {
-        self.limits.or(Some(self.config.limits))
+        self.limits
+            .or_else(|| self.config.limits.as_ref().map(limits_to_resource_limits))
+            .or(Some(ResourceLimits::none()))
     }
 
     fn plan_encode(
@@ -193,6 +202,7 @@ impl zencodec::encode::EncodeJob for FarbfeldEncodeJob {
             config: self.config,
             limits: self.limits,
             pulse: self.pulse,
+            policy: self.policy,
         })
     }
 
@@ -238,6 +248,7 @@ pub struct FarbfeldEncoder {
     config: FarbfeldEncoderConfig,
     limits: Option<ResourceLimits>,
     pulse: zencodec::SharedPulse,
+    policy: Option<zencodec::encode::EncodePolicy>,
 }
 
 /// The farbfeld layout `encode` writes `desc` from.
@@ -253,6 +264,9 @@ fn farbfeld_layout(desc: &PixelFormat) -> Result<crate::PixelLayout, At<zencodec
         (SampleType::U16, ChannelOrder::Rgba) => crate::PixelLayout::Rgba16,
         (SampleType::U8, ChannelOrder::Rgba) => crate::PixelLayout::Rgba8,
         (SampleType::U8, ChannelOrder::Rgb) => crate::PixelLayout::Rgb8,
+        (SampleType::U8, ChannelOrder::Bgra) => crate::PixelLayout::Bgra8,
+        (SampleType::U8, ChannelOrder::Bgrx) => crate::PixelLayout::Bgrx8,
+        (SampleType::U8, ChannelOrder::Bgr) => crate::PixelLayout::Bgr8,
         (SampleType::U8, ChannelOrder::Gray) => crate::PixelLayout::Gray8,
         _ => return Err(BitmapError::from(zencodec::UnsupportedOperation::PixelFormat).into()),
     })
@@ -260,18 +274,42 @@ fn farbfeld_layout(desc: &PixelFormat) -> Result<crate::PixelLayout, At<zencodec
 
 impl FarbfeldEncoder {
     fn effective_limits(&self) -> Option<Limits> {
-        self.limits.as_ref().map(convert_limits).or_else(|| {
-            let l = &self.config.limits;
-            if l.max_pixels.is_some()
-                || l.max_memory_bytes.is_some()
-                || l.max_width.is_some()
-                || l.max_height.is_some()
-            {
-                Some(convert_limits(l))
-            } else {
-                None
-            }
-        })
+        self.limits
+            .as_ref()
+            .map(convert_limits)
+            .or_else(|| self.config.limits.clone())
+    }
+
+    /// Encode tightly packed 8-bit sRGB straight-alpha RGBA bytes (`4 * width * height`).
+    ///
+    /// Samples widen exactly (`v * 257`) to farbfeld's 16-bit big-endian RGBA output.
+    /// Validates non-zero dimensions, exact length, and overflow, then routes through
+    /// this encoder's policy, limits, and pulse.
+    pub fn encode_rgba8_srgb(
+        self,
+        bytes: &[u8],
+        width: u32,
+        height: u32,
+    ) -> Result<EncodeOutput, At<zencodec::CodecError>> {
+        let view = crate::pixel::packed_byte_view(bytes, width, height, PixelFormat::RGBA8_SRGB)
+            .map_err(zencodec::CodecError::of)?;
+        zencodec::encode::Encoder::encode(self, view)
+    }
+
+    /// Encode tightly packed 16-bit native-endian sRGB straight-alpha RGBA bytes
+    /// (`8 * width * height`, 2-byte aligned).
+    ///
+    /// Validates non-zero dimensions, exact length, alignment, and overflow, then routes
+    /// through this encoder's policy, limits, and pulse.
+    pub fn encode_rgba16_ne_srgb(
+        self,
+        bytes: &[u8],
+        width: u32,
+        height: u32,
+    ) -> Result<EncodeOutput, At<zencodec::CodecError>> {
+        let view = crate::pixel::packed_byte_view(bytes, width, height, PixelFormat::RGBA16_SRGB)
+            .map_err(zencodec::CodecError::of)?;
+        zencodec::encode::Encoder::encode(self, view)
     }
 
     fn encode_inner(self, pixels: PixelView<'_>) -> Result<EncodeOutput, At<zencodec::CodecError>> {
@@ -282,14 +320,17 @@ impl FarbfeldEncoder {
 
         if let Some(limits) = self.effective_limits() {
             limits.check(w, h).map_err(zencodec::CodecError::of)?;
+            let exact = crate::farbfeld::encoded_size(w, h).map_err(zencodec::CodecError::of)?;
+            crate::limits::check_encode_memory(exact, Some(&limits))
+                .map_err(zencodec::CodecError::of)?;
         }
 
-        let layout = farbfeld_layout(desc)?;
+        super::validate_carrier_free_encode_color(desc, self.policy, &FF_ENCODE_CAPS)?;
+        let _ = farbfeld_layout(desc)?;
         super::validate_encode_opacity(&pixels, stop)?;
-        let bytes = super::contiguous_bytes(&pixels)?;
 
-        let encoded = crate::farbfeld::encode(&bytes, w, h, layout, stop)
-            .map_err(zencodec::CodecError::of)?;
+        let encoded =
+            crate::farbfeld::encode_view(pixels, stop).map_err(zencodec::CodecError::of)?;
         Ok(EncodeOutput::new(encoded, ImageFormat::Farbfeld))
     }
 }
@@ -380,25 +421,6 @@ impl zencodec::encode::RowEncoder for FarbfeldRowEncoder {
 }
 
 // ── FarbfeldDecoderConfig ────────────────────────────────────────────
-
-/// Decoding configuration for farbfeld format.
-#[derive(Clone, Debug)]
-pub struct FarbfeldDecoderConfig {
-    limits: Option<Limits>,
-}
-
-impl Default for FarbfeldDecoderConfig {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl FarbfeldDecoderConfig {
-    /// Create a new farbfeld decoder config with default settings.
-    pub fn new() -> Self {
-        Self { limits: None }
-    }
-}
 
 impl zencodec::decode::DecoderConfig for FarbfeldDecoderConfig {
     type Error = At<zencodec::CodecError>;

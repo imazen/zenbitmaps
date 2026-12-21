@@ -16,7 +16,7 @@
   </picture>
 </a>
 
-Pure Rust codecs for bitmap, icon, and Radiance HDR files. Read and write
+Pure safe-Rust codecs for bitmap, icon, and Radiance HDR files. Read and write
 zenpixels rasters with resource limits and cooperative cancellation.
 
 ## Quick start
@@ -32,31 +32,48 @@ zenpixels = "0.6"
 ```
 
 ```rust
-use zenbitmaps::{PnmIntegerOptions, PnmTransfer, PnmVariant, Unstoppable};
+use zenbitmaps::{PnmDecoderConfig, PnmEncoderConfig, PnmVariant, Unstoppable, decode_pnm, encode_pnm};
 use zenpixels::{PixelFormat, PixelView};
 
 let samples = [255u8, 0, 0, 0, 255, 0];
-let format = PixelFormat::RGB8_SRGB;
-let view = PixelView::from_bytes(&samples, 2, 1, &format).expect("two RGB pixels");
-let ppm = zenbitmaps::encode_pnm_variant_with_options(
-    view, PnmVariant::BinaryPpm, PnmIntegerOptions::new(), Unstoppable,
-)?;
-let decoded = zenbitmaps::decode_pnm_raster(
-    &ppm, PnmTransfer::Srgb, None, Unstoppable,
-)?;
+let view = PixelView::from_bytes(&samples, 2, 1, PixelFormat::RGB8_SRGB).expect("two RGB pixels");
+let cfg = PnmEncoderConfig::new().with_variant(PnmVariant::BinaryPpm);
+let ppm = encode_pnm(view, &cfg, Unstoppable)?;
+let decoded = decode_pnm(&ppm, &PnmDecoderConfig::new(), Unstoppable)?;
 assert_eq!(decoded.as_view().row(0), samples);
+
+// Canonical packed byte-slice option over the same config and policy:
+let ppm_bytes = cfg.encode_rgb8_srgb(&samples, 2, 1, Unstoppable)?;
+assert_eq!(ppm_bytes, ppm);
 # Ok::<(), zenbitmaps::At<zenbitmaps::BitmapError>>(())
 ```
 
-Encoders accept a zenpixels `PixelView` and return encoded file bytes.
-`decode` and `decode_with_limits` return a `PixelCow`. Use `as_view()` to
-borrow the pixels, `format()` for their layout and color, or `into_owned()`
-for an owned `PixelBuf`. The format-specific raster decoders return `PixelBuf`.
+Each format exposes a config pair (`<Fmt>EncoderConfig` / `<Fmt>DecoderConfig`)
+that serves both the lightweight direct functions (`encode_<fmt>` / `decode_<fmt>`)
+and, with the `zencodec` feature, the `zencodec` 0.2 `EncoderConfig` /
+`DecoderConfig` traits. Encoders accept a zenpixels `PixelView` or an explicit
+canonical packed byte-slice method (`encode_rgb8_srgb`, `encode_rgba8_srgb`,
+`encode_gray8_srgb`, `encode_rgba16_ne_srgb` requiring 2-byte `u16` alignment,
+or `encode_rgbf32_ne_linear` requiring 4-byte `f32` alignment) and return
+encoded file bytes. Direct `encode_<fmt>` and streaming `RowEncoder` (PNM, farbfeld, QOI, HDR)
+preserve the caller's declared pixel layout; one-shot `zencodec`
+`Encoder::encode` (and full-frame buffered BMP/TGA `RowEncoder` at finish) may
+additionally apply lossless dead-lane compaction (dropping provably all-opaque
+alpha or chroma-free RGB) unless an explicit format variant pins the container.
+Note that the `all` feature enables the six lightweight built-in formats
+(`pnm`, `farbfeld`, `bmp`, `qoi`, `tga`, `hdr`, plus `simd`, `rgb`, `imgref`)
+and excludes `ico`, `dib-png`, and `dib-jpeg`.
 
-`PnmIntegerOptions` selects MAXVAL and transfer. `decode_pnm_codes` exposes
-the exact integer codes from a file. `decode_pam_next_codes` reads sequences
-of arbitrary PAM tuples. Use `encode_pfm_view` and `decode_pfm_raster` for
-explicit PFM byte order and scale conventions.
+`decode`, `decode_with_limits`, and `decode_pnm` return a `PixelCow` (borrowing
+zero-copy for binary PNM/PAM with `MAXVAL=255`). Use `as_view()` to borrow the
+pixels, `format()` for their layout and color, or `into_owned()` for an owned
+`PixelBuf`. The other format-specific decoders return `PixelBuf`.
+
+`PnmIntegerOptions` selects MAXVAL and transfer on `PnmEncoderConfig`, and
+`PnmVariant::Pfm` + `PfmOptions` configure PFM byte order and scale conventions.
+Format-specific Netpbm helpers (`pnm::decode_codes`, `pnm::decode_pam_next_codes`,
+`pnm::inspect_pam`, `pnm::decode_next`, `pnm::append_frame`) live in the `pnm`
+module.
 
 See [zenpixels-convert] for explicit layout and color conversions. Decoding
 preserves the file's native layout, including U16 samples, QOI alpha, and
@@ -70,8 +87,8 @@ Decoded rows are presented in display order with samples in native byte order.
 - **Row order is normalized to top-down.** PFM stores scanlines *bottom-to-top*
   on disk; the decoder reverses them so the decoded raster is **top-left-origin**
   like every other format here. You do **not** need to flip it — render row 0 at
-  the top. (Encode does the inverse: `encode_pfm_view` writes your top-down buffer back
-  out bottom-to-top.)
+  the top. (Encode does the inverse: `encode_pnm` with `PnmVariant::Pfm` or a
+  float view writes your top-down buffer back out bottom-to-top.)
 - **Samples are returned as native-endian `f32`.** On disk PFM carries a signed
   scale whose **sign selects byte order** (negative = little-endian file,
   positive = big-endian file); the decoder reads accordingly and re-emits each
@@ -88,8 +105,9 @@ Samples use native-endian `u16` in memory. Integer PNM with `MAXVAL > 255`
 normalizes each channel to 0–65535 with nearest-integer rounding. This includes
 PAM alpha; `MAXVAL` maps to 65535. ASCII and binary inputs give identical bytes.
 Read pairs with `u16::from_ne_bytes`; a byte slice need not have U16 alignment.
-`encode_pam` writes these layouts as big-endian samples with `MAXVAL 65535`,
-so decoding and re-encoding a canonical buffer preserves its pixels.
+`encode_pnm` with `PnmVariant::Pam` writes these layouts as big-endian samples
+with `MAXVAL 65535`, so decoding and re-encoding a canonical buffer preserves
+its pixels.
 
 ## Format detection
 
@@ -105,6 +123,7 @@ match detect_format(&data) {
     Some(ImageFormat::Qoi) => { /* QOI */ }
     Some(ImageFormat::Hdr) => { /* Radiance HDR */ }
     Some(ImageFormat::Tga) => { /* TGA (Targa) */ }
+    Some(ImageFormat::Ico) => { /* Windows icon */ }
     None => { /* unknown */ }
     _ => { /* future formats */ }
 }
@@ -144,20 +163,19 @@ and reference-test status by variant.
 **BMP** (`bmp` feature):
 - All standard bit depths: 1, 2, 4, 8, 16, 24, 32
 - Storage includes uncompressed, RLE4, RLE8, bitfields, OS/2 RLE24 and Huffman 1D.
-- `BmpArray` reads OS/2 bitmap arrays. `encode_bmp_array` writes arrays of RGB images.
+- `BmpArray` reads OS/2 bitmap arrays. `bmp::encode_array` writes arrays of RGB images.
 - Palette expansion, bottom-up/top-down, grayscale detection
-- `BmpPermissiveness` levels: Strict, Standard (default), Permissive
-- Native byte order decoding via `decode_bmp_native()` (skips BGR→RGB swizzle)
-- Embedded V5 ICC profiles travel with the samples. Inspect calibrated and linked color with `inspect_bmp_color_reference`, and supply an ICC profile with `decode_bmp_resolving_color`.
-- OS/2 Huffman 1D uses [ccitt](https://crates.io/crates/ccitt), a pure Rust T.4 codec
-  that forbids unsafe code. The `bmp` feature enables it.
-- Writers support RGB/RGBA, explicit palettes and masks, density settings and both orientations. The zencodec writer preserves active RGB ICC profiles in V5 output.
+- `BmpPermissiveness` levels: Strict, Standard (default), Permissive (via `BmpDecoderConfig::with_permissiveness`)
+- Native byte order decoding via `bmp::decode_native()` (skips BGR→RGB swizzle)
+- Embedded V5 ICC profiles travel with the samples. Inspect calibrated and linked color with `bmp::inspect_color_reference`, and supply an ICC profile with `bmp::decode_resolving_color`.
+- OS/2 Huffman 1D uses [ccitt](https://crates.io/crates/ccitt), a pure safe-Rust T.4 codec. The `bmp` feature enables it.
+- `BmpEncoderConfig` supports RGB/RGBA/BGR/BGRA/BGRX/Gray8, density settings, both orientations, and active RGB ICC profiles in V5 output. Specialized indexed, bitfields, calibrated/linked color, and OS/2 writers live in `bmp`.
 - Magic: `BM`
 
 **QOI** (`qoi` feature, vendored core from [rapid-qoi](https://github.com/zakarumych/rapid-qoi)):
-- RGB8 and RGBA8, lossless
-- `encode_qoi_view` writes linear or sRGB transfer signaling. `decode_qoi_strict` validates the exact raster and end marker.
-- Row-level streaming decode via `decode_range`
+- RGB8, RGBA8, BGR8, BGRA8, and BGRX8, lossless
+- `encode_qoi` / `QoiEncoderConfig` write linear or sRGB transfer signaling. `decode_qoi` / `QoiDecoderConfig` validate the exact raster and 8-byte end marker by default (`with_strict(false)` opts into permissive decoding).
+- Row-level streaming and incremental decode via `streaming_decoder` / `incremental_decoder` (`zencodec` feature)
 - Streaming encode via `push_rows`/`finish`
 - Magic: `qoif`
 
@@ -165,29 +183,32 @@ and reference-test status by variant.
 - Read and write raw and RLE truecolor, grayscale and indexed images.
 - Truecolor (15/16/24/32-bit), Gray8 and GrayAlpha8, and 8- or 16-bit palette indices
 - All four origins and legacy two-way and four-way scanline interleave
-- `decode_tga_raster` attaches TGA 2.0 gamma and alpha association. Extension and developer APIs retain auxiliary data, including color-correction tables and thumbnails.
+- `decode_tga` / `TgaDecoderConfig` attach TGA 2.0 gamma and alpha association by default (`with_extension_color(false)` opts into TGA 1.0 streaming before EOF). Extension and developer APIs in `tga` retain auxiliary data, including color-correction tables and thumbnails.
 - Uncompressed scanlines decode directly into display order, with fused BGR/BGRA swizzling
 - Detection: header heuristic (TGA has no magic bytes)
 
 **Radiance HDR** (`hdr` feature):
 - RGBE and XYZE with flat and run-length storage. The decoder also accepts legacy repeat runs. Both axis orders and directions are available.
-- `decode_hdr_raster` delivers linear RGB or photometric XYZ. It reverses exposure and applies XYZ color correction in the declared or supplied RGB primaries.
+- `decode_hdr` / `HdrDecoderConfig` deliver linear RGB or photometric XYZ. They reverse exposure and apply XYZ color correction in the declared or supplied RGB primaries.
 - RGBE↔f32 via IEEE 754 bit manipulation (no libm, no unsafe)
-- `encode_hdr_view` selects file orientation and storage and writes exposure, RGB correction, view and aspect metadata.
+- `encode_hdr` / `HdrEncoderConfig` select file orientation, compression, sample quantization policy, and write exposure, RGB correction, view, and aspect metadata.
 - Magic: `#?RADIANCE` / `#?RGBE`
 
 ## Windows icons and compressed DIBs
 
-With `ico`, use `ico::Ico::parse` to select a resolution by directory index
-and decode it to a zenpixels buffer. `ico::encode_entries` writes PNG and
-classic bitmap entries in the same icon, including palette indices, packed
-bitfields, RGB and straight RGBA.
+With `ico`, use `encode_ico` / `decode_ico` (`IcoEncoderConfig` /
+`IcoDecoderConfig`) for single-image icon encode/decode with configurable entry
+format (`Png` or `Bitmap`) and entry selection (`Largest`, `Index`, `BestFit`),
+or `ico::Ico::parse` and `ico::encode_entries` for direct multi-entry access.
+With `zencodec`, `IcoCollectionConfig` also implements `CollectionFactory` /
+`Collection` for lazy `ReadAt` multi-image access in `CodecSet::with_collection`.
 
 The `ico` feature enables both compressed DIB codecs. To use either codec
 on its own, enable `dib-png` or `dib-jpeg` for the corresponding Windows GDI
 payload.
 `dib::decode_dib` reads a separate information header and payload.
-`decode_bmp_raster` reads BMP files, including enabled compressed payloads.
+`decode_bmp` (and `BmpDecoderConfig` probe, decode, push, incremental, and
+inventory) read BMP files including enabled `BI_PNG`/`BI_JPEG` payloads.
 `dib::compressed_dib_header` and `dib::wrap_bmp` reuse the encoded payload.
 An embedded ICC profile can travel in the image or the outer V5 header.
 `dib::decode_dib_resolving_color` resolves calibrated and linked color
@@ -209,7 +230,7 @@ Enable `rgb` or `imgref` to use zenpixels' typed adapters. For example,
 `PixelView::from_imgref` creates a strided view with explicit color, and
 `decoded.as_view().as_imgref()` borrows a matching pixel type.
 
-BMP can decode directly to BGR or BGRA with `decode_bmp_native`. The BMP and
+BMP can decode directly to BGR or BGRA with `bmp::decode_native`. The BMP and
 TGA writers copy matching BGR or BGRA rows directly into the file. Enable
 `simd` for the accelerated channel swaps, or use packed RGB8 and RGBA8 for
 QOI to avoid a swizzle.
@@ -339,7 +360,7 @@ both to keep using those codecs.
 | `simd` | Runtime SIMD for channel swaps, packed 16-bit PNM byte order, and HDR RGBE conversion |
 | `rgb` | zenpixels interop with `rgb` pixel types |
 | `imgref` | zenpixels interop with `ImgVec` and `ImgRef` — implies `rgb` |
-| `zencodec` | zencodec trait integration: streaming decode/encode, sans-I/O incremental decode and streaming encode output (see below), probe, CICP (implies `rgb` + `imgref`) |
+| `zencodec` | zencodec trait integration: streaming decode/encode, sans-I/O incremental decode and streaming encode output (see below), probe, CICP, ICO collection |
 | `inventory` | Report file regions and their roles through the zencodec decoder job |
 | `std` | Enable `std` support (not required — `no_std` + `alloc` by default) |
 | `all` | PNM, farbfeld, BMP, QOI, TGA, HDR, SIMD and typed pixel APIs |
@@ -368,20 +389,22 @@ and refuse unsupported sample packing, color spaces, and alpha modes.
 
 ## Direct codec API
 
-| Format | Decode | Encode |
-|---|---|---|
-| PNM | `decode_pnm_raster` | `encode_pnm_variant` |
-| PFM | `decode_pfm_raster` | `encode_pfm_view` |
-| farbfeld | `decode_farbfeld_raster` | `encode_farbfeld_view` |
-| BMP | `decode_bmp_raster` | `encode_bmp_view` |
-| QOI | `decode_qoi_raster` | `encode_qoi_view` |
-| TGA | `decode_tga_raster` | `encode_tga_view` |
-| Radiance | `decode_hdr_raster` | `encode_hdr_view` |
-| ICO | `Ico::decode` | `ico::encode` |
+| Format | Config pair | Direct functions | Canonical byte-slice methods |
+|---|---|---|---|
+| PNM / PFM | `PnmEncoderConfig` / `PnmDecoderConfig` | `encode_pnm` / `decode_pnm` | `encode_rgb8_srgb`, `encode_rgba8_srgb`, `encode_gray8_srgb` |
+| farbfeld | `FarbfeldEncoderConfig` / `FarbfeldDecoderConfig` | `encode_farbfeld` / `decode_farbfeld` | `encode_rgba8_srgb`, `encode_rgba16_ne_srgb` |
+| BMP | `BmpEncoderConfig` / `BmpDecoderConfig` | `encode_bmp` / `decode_bmp` | `encode_rgb8_srgb`, `encode_rgba8_srgb` |
+| QOI | `QoiEncoderConfig` / `QoiDecoderConfig` | `encode_qoi` / `decode_qoi` | `encode_rgb8_srgb`, `encode_rgba8_srgb` |
+| TGA | `TgaEncoderConfig` / `TgaDecoderConfig` | `encode_tga` / `decode_tga` | `encode_rgb8_srgb`, `encode_rgba8_srgb` |
+| Radiance HDR | `HdrEncoderConfig` / `HdrDecoderConfig` | `encode_hdr` / `decode_hdr` | `encode_rgbf32_ne_linear` |
+| ICO | `IcoEncoderConfig` / `IcoDecoderConfig` | `encode_ico` / `decode_ico` | `encode_rgba8_srgb` |
 
-`detect_format` reports the format without decoding pixels. `probe_bmp`
-reads metadata and the native pixel format. Use `BmpPermissiveness` to select
-strict, standard, or recovery decoding for classic BMP.
+`detect_format` reports the format without decoding pixels. `bmp::probe`
+reads metadata and the native pixel format (including `BI_PNG`/`BI_JPEG`
+payloads). Specialized format helpers live in the `pnm`, `bmp`, `dib`, `tga`,
+and `ico` modules. Use `BmpPermissiveness` via
+`BmpDecoderConfig::with_permissiveness` to select strict, standard, or recovery
+decoding for classic BMP.
 
 When migrating from the byte-and-layout API, construct a `PixelView` from
 your buffer and its `PixelFormat`. Use the view writers and read decoded
@@ -426,9 +449,8 @@ allocator helpers. `thiserror` derives error implementations. The optional
 
 The optional `bmp` feature uses `ccitt` for OS/2 Huffman data. The `simd`
 feature uses `garb` and `archmage` for runtime dispatch. The `zencodec`
-adapter uses `zenpixels-convert` for lossless layout conversion and
-`linear-srgb` for transfer conversion. Compressed DIB and ICO support
-add `zenpng` or `zenjpeg` as described above.
+adapter uses `zenpixels-convert` for lossless layout conversion. Compressed DIB
+and ICO support add `zenpng` or `zenjpeg` as described above.
 
 ## AI-Generated Code Notice
 

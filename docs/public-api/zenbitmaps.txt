@@ -6,7 +6,7 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zenbitmaps.txt 46 lines (supported surface) | zenbitmaps.features.txt 419 added (features: all,bmp,dib-jpeg,dib-png,farbfeld,hdr,ico,imgref,inventory,pnm,qoi,rgb,simd,std,tga,zencodec) | zenbitmaps.internal.txt 38 lines (38 hidden + 0 excluded-feature)
+# files: zenbitmaps.txt 47 lines (supported surface) | zenbitmaps.features.txt 681 added (features: all,bmp,dib-jpeg,dib-png,farbfeld,hdr,ico,imgref,inventory,pnm,qoi,rgb,simd,std,tga,zencodec) | zenbitmaps.internal.txt 41 lines (41 hidden + 0 excluded-feature)
 
 ## summary
 #
@@ -14,15 +14,15 @@
 #   pub types (struct/enum/trait/alias)         5
 #   free functions                              4
 #   struct fields                               8
-#   enum variants                              20
+#   enum variants                              21
 #   re-exports                                  3
 #   trait roster entries (type × trait)        19
 #   auto-trait-complete types                   4
 #
 # per-module pub lines:
-#   (root)                           41
+#   (root)                           42
 
-## items (41 lines)
+## items (42 lines)
 
 pub mod zenbitmaps
 pub use At
@@ -49,6 +49,7 @@ pub BitmapError::UnsupportedVariant(UnsupportedKind, alloc::string::String)
 pub ImageFormat::Bmp
 pub ImageFormat::Farbfeld
 pub ImageFormat::Hdr
+pub ImageFormat::Ico
 pub ImageFormat::Pnm
 pub ImageFormat::Qoi
 pub ImageFormat::Tga

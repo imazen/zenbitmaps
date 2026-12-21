@@ -404,7 +404,8 @@ fn bmp_refuses_unsupported_rle_depths() {
         let cfg = BmpDecoderConfig::new;
         let inv = inv_of(cfg(), &v);
         assert_eq!(leaf_at(&inv, 54).disposition(), Disposition::Malformed);
-        let error = zenbitmaps::decode_bmp(&v, enough::Unstoppable).unwrap_err();
+        let error =
+            zenbitmaps::decode_bmp(&v, &BmpDecoderConfig::new(), enough::Unstoppable).unwrap_err();
         assert!(matches!(
             error.error(),
             zenbitmaps::BitmapError::UnsupportedVariant(..)

@@ -73,13 +73,11 @@ pub fn encode_ppm(
     layout: SampleLayout,
     stop: impl Stop,
 ) -> Result<Vec<u8>> {
-    use zenbitmaps::{PnmAlphaPolicy, PnmIntegerOptions, PnmVariant};
-    zenbitmaps::encode_pnm_variant_with_options(
-        view(data, w, h, format(layout))?,
-        PnmVariant::BinaryPpm,
-        PnmIntegerOptions::new().with_alpha_policy(PnmAlphaPolicy::Discard),
-        stop,
-    )
+    use zenbitmaps::{PnmAlphaPolicy, PnmEncoderConfig, PnmIntegerOptions, PnmVariant};
+    let config = PnmEncoderConfig::new()
+        .with_variant(PnmVariant::BinaryPpm)
+        .with_integer_options(PnmIntegerOptions::new().with_alpha_policy(PnmAlphaPolicy::Discard));
+    zenbitmaps::encode_pnm(view(data, w, h, format(layout))?, &config, stop)
 }
 
 #[cfg(feature = "pnm")]
@@ -90,15 +88,17 @@ pub fn encode_pgm(
     layout: SampleLayout,
     stop: impl Stop,
 ) -> Result<Vec<u8>> {
-    use zenbitmaps::{PnmAlphaPolicy, PnmGrayPolicy, PnmIntegerOptions, PnmVariant};
-    zenbitmaps::encode_pnm_variant_with_options(
-        view(data, w, h, format(layout))?,
-        PnmVariant::BinaryPgm,
-        PnmIntegerOptions::new()
-            .with_alpha_policy(PnmAlphaPolicy::Discard)
-            .with_gray_policy(PnmGrayPolicy::WeightedLuma),
-        stop,
-    )
+    use zenbitmaps::{
+        PnmAlphaPolicy, PnmEncoderConfig, PnmGrayPolicy, PnmIntegerOptions, PnmVariant,
+    };
+    let config = PnmEncoderConfig::new()
+        .with_variant(PnmVariant::BinaryPgm)
+        .with_integer_options(
+            PnmIntegerOptions::new()
+                .with_alpha_policy(PnmAlphaPolicy::Discard)
+                .with_gray_policy(PnmGrayPolicy::WeightedLuma),
+        );
+    zenbitmaps::encode_pnm(view(data, w, h, format(layout))?, &config, stop)
 }
 
 #[cfg(feature = "pnm")]
@@ -109,11 +109,8 @@ pub fn encode_pam(
     layout: SampleLayout,
     stop: impl Stop,
 ) -> Result<Vec<u8>> {
-    zenbitmaps::encode_pnm_variant(
-        view(data, w, h, format(layout))?,
-        zenbitmaps::PnmVariant::Pam,
-        stop,
-    )
+    let config = zenbitmaps::PnmEncoderConfig::new().with_variant(zenbitmaps::PnmVariant::Pam);
+    zenbitmaps::encode_pnm(view(data, w, h, format(layout))?, &config, stop)
 }
 
 #[cfg(feature = "pnm")]
@@ -124,9 +121,9 @@ pub fn encode_pfm(
     layout: SampleLayout,
     stop: impl Stop,
 ) -> Result<Vec<u8>> {
-    zenbitmaps::encode_pfm_view(
+    zenbitmaps::encode_pnm(
         view(data, w, h, format(layout))?,
-        zenbitmaps::PfmOptions::new(),
+        &zenbitmaps::PnmEncoderConfig::new().with_variant(zenbitmaps::PnmVariant::Pfm),
         stop,
     )
 }
@@ -139,9 +136,9 @@ pub fn encode_bmp(
     layout: SampleLayout,
     stop: impl Stop,
 ) -> Result<Vec<u8>> {
-    zenbitmaps::encode_bmp_view(
+    zenbitmaps::encode_bmp(
         view(data, w, h, format(layout))?,
-        zenbitmaps::BmpRasterOptions::new(),
+        &zenbitmaps::BmpEncoderConfig::new(),
         stop,
     )
 }
@@ -154,7 +151,11 @@ pub fn encode_qoi(
     layout: SampleLayout,
     stop: impl Stop,
 ) -> Result<Vec<u8>> {
-    zenbitmaps::encode_qoi_view(view(data, w, h, format(layout))?, stop)
+    zenbitmaps::encode_qoi(
+        view(data, w, h, format(layout))?,
+        &zenbitmaps::QoiEncoderConfig::new(),
+        stop,
+    )
 }
 
 #[cfg(feature = "tga")]
@@ -165,9 +166,9 @@ pub fn encode_tga(
     layout: SampleLayout,
     stop: impl Stop,
 ) -> Result<Vec<u8>> {
-    zenbitmaps::encode_tga_view(
+    zenbitmaps::encode_tga(
         view(data, w, h, format(layout))?,
-        zenbitmaps::TgaCompression::Uncompressed,
+        &zenbitmaps::TgaEncoderConfig::new(),
         stop,
     )
 }
@@ -180,7 +181,11 @@ pub fn encode_farbfeld(
     layout: SampleLayout,
     stop: impl Stop,
 ) -> Result<Vec<u8>> {
-    zenbitmaps::encode_farbfeld_view(view(data, w, h, format(layout))?, stop)
+    zenbitmaps::encode_farbfeld(
+        view(data, w, h, format(layout))?,
+        &zenbitmaps::FarbfeldEncoderConfig::new(),
+        stop,
+    )
 }
 
 #[cfg(feature = "hdr")]
@@ -196,10 +201,7 @@ pub fn encode_hdr(
     } else {
         format(layout)
     };
-    zenbitmaps::encode_hdr_view(
-        view(data, w, h, format)?,
-        zenbitmaps::HdrWriteOptions::new()
-            .with_sample_policy(zenbitmaps::HdrSamplePolicy::Quantize),
-        stop,
-    )
+    let config = zenbitmaps::HdrEncoderConfig::new()
+        .with_sample_policy(zenbitmaps::HdrSamplePolicy::Quantize);
+    zenbitmaps::encode_hdr(view(data, w, h, format)?, &config, stop)
 }

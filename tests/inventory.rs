@@ -375,9 +375,37 @@ fn qoi_pinned_end_marker_and_trailing_data() {
     v.extend_from_slice(&[3, 1]); // RGB, linear
     v.extend_from_slice(&[0xFE, 10, 20, 30, 0xC2]); // RGB op, then a run of 3 more pixels
     v.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 1]);
+    let clean_len = v.len();
     v.extend_from_slice(b"extra");
-    let cfg = zenbitmaps::QoiDecoderConfig::new;
-    let inv = inventory_of(cfg(), &v);
+
+    // Default QoiDecoderConfig is strict: end-marker is structure, trailing bytes are malformed.
+    let strict_cfg = zenbitmaps::QoiDecoderConfig::new;
+    let strict_clean = inventory_of(strict_cfg(), &v[..clean_len]);
+    assert_parts(
+        &strict_clean,
+        &[
+            "header - 0..14 structure \"qoif\"",
+            "  field colorspace 13..14 metadata(cicp)",
+            "block pixels 14..19 image-data",
+            "block end-marker 19..27 structure",
+        ],
+    );
+    zencodec_testkit::check_inventory(strict_cfg(), &v[..clean_len]).unwrap();
+    let strict_trailing = inventory_of(strict_cfg(), &v);
+    assert_parts(
+        &strict_trailing,
+        &[
+            "header - 0..14 structure \"qoif\"",
+            "  field colorspace 13..14 metadata(cicp)",
+            "block pixels 14..19 image-data",
+            "block end-marker 19..27 structure",
+            "gap - 27..32 malformed",
+        ],
+    );
+
+    // Explicit permissive opt-out skips the end marker and tolerates trailing bytes.
+    let permissive = || zenbitmaps::QoiDecoderConfig::new().with_strict(false);
+    let inv = inventory_of(permissive(), &v);
     assert_parts(
         &inv,
         &[
@@ -388,8 +416,8 @@ fn qoi_pinned_end_marker_and_trailing_data() {
             "trailer - 27..32 trailing",
         ],
     );
-    zencodec_testkit::check_inventory(cfg(), &v).unwrap();
-    check_extent(cfg(), &v, Some(1), "qoi fixture");
+    zencodec_testkit::check_inventory(permissive(), &v).unwrap();
+    check_extent(permissive(), &v, Some(1), "qoi fixture");
 }
 
 // ── HDR ──────────────────────────────────────────────────────────────
@@ -459,8 +487,33 @@ fn tga_fixture() -> Vec<u8> {
 #[test]
 fn tga_pinned_id_extension_developer_footer() {
     let v = tga_fixture();
-    let cfg = zenbitmaps::TgaDecoderConfig::new;
-    let inv = inventory_of(cfg(), &v);
+    // Default TgaDecoderConfig reads TGA 2.0 extension color/alpha metadata.
+    let default_cfg = zenbitmaps::TgaDecoderConfig::new;
+    let inv = inventory_of(default_cfg(), &v);
+    assert_parts(
+        &inv,
+        &[
+            "header - 0..18 structure",
+            "  field colour-map-spec 3..8 dropped",
+            "  field origin 8..12 dropped",
+            "block image-id 18..23 skipped \"hello\"",
+            "block pixels 23..29 image-data",
+            "block 0x1234 29..33 skipped",
+            "block developer-directory 33..45 skipped",
+            "block extension-area 45..540 structure",
+            "  field author 47..88 skipped \"Jane Doe\"",
+            "  field comments 88..412 skipped \"private note\"",
+            "  field software-id 471..512 skipped \"EditorX\"",
+            "  field image-gamma 523..527 structure",
+            "  field attributes-type 539..540 structure",
+            "block footer 540..566 structure \"TRUEVISION-XFILE\"",
+        ],
+    );
+    zencodec_testkit::check_inventory(default_cfg(), &v).unwrap();
+
+    // Explicit opt-out skips the footer and extension area.
+    let no_ext = || zenbitmaps::TgaDecoderConfig::new().with_extension_color(false);
+    let inv = inventory_of(no_ext(), &v);
     assert_parts(
         &inv,
         &[
@@ -478,8 +531,8 @@ fn tga_pinned_id_extension_developer_footer() {
             "block footer 540..566 skipped \"TRUEVISION-XFILE\"",
         ],
     );
-    zencodec_testkit::check_inventory(cfg(), &v).unwrap();
-    check_extent(cfg(), &v, Some(1), "tga fixture");
+    zencodec_testkit::check_inventory(no_ext(), &v).unwrap();
+    check_extent(no_ext(), &v, Some(1), "tga fixture");
 }
 
 // ── BMP ──────────────────────────────────────────────────────────────

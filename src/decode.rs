@@ -1,3 +1,11 @@
+#[cfg(any(
+    feature = "pnm",
+    feature = "farbfeld",
+    feature = "bmp",
+    feature = "qoi",
+    feature = "tga",
+    feature = "hdr"
+))]
 use alloc::borrow::Cow;
 #[cfg(any(
     feature = "pnm",
@@ -8,8 +16,25 @@ use alloc::borrow::Cow;
     feature = "hdr"
 ))]
 use alloc::vec::Vec;
-use zenpixels::{BufferError, PixelBuf, PixelCow, PixelFormat, PixelView};
+use zenpixels::BufferError;
+#[cfg(any(
+    feature = "pnm",
+    feature = "farbfeld",
+    feature = "bmp",
+    feature = "qoi",
+    feature = "tga",
+    feature = "hdr"
+))]
+use zenpixels::{PixelBuf, PixelCow, PixelFormat, PixelView};
 
+#[cfg(any(
+    feature = "pnm",
+    feature = "farbfeld",
+    feature = "bmp",
+    feature = "qoi",
+    feature = "tga",
+    feature = "hdr"
+))]
 use crate::pixel::PixelLayout;
 
 pub(crate) fn buffer_error(error: whereat::At<BufferError>) -> crate::At<crate::BitmapError> {
@@ -21,6 +46,14 @@ pub(crate) fn buffer_error(error: whereat::At<BufferError>) -> crate::At<crate::
 }
 
 /// Decoded image output. Pixels may be borrowed (zero-copy) or owned.
+#[cfg(any(
+    feature = "pnm",
+    feature = "farbfeld",
+    feature = "bmp",
+    feature = "qoi",
+    feature = "tga",
+    feature = "hdr"
+))]
 #[derive(Clone, Debug)]
 pub(crate) struct DecodeOutput<'a> {
     pixels: Cow<'a, [u8]>,
@@ -30,6 +63,14 @@ pub(crate) struct DecodeOutput<'a> {
     pub layout: PixelLayout,
 }
 
+#[cfg(any(
+    feature = "pnm",
+    feature = "farbfeld",
+    feature = "bmp",
+    feature = "qoi",
+    feature = "tga",
+    feature = "hdr"
+))]
 impl<'a> DecodeOutput<'a> {
     /// Access the pixel data.
     #[cfg(any(
@@ -74,12 +115,21 @@ impl<'a> DecodeOutput<'a> {
 
     /// Take ownership as a zenpixels raster. Borrowed or misaligned bytes are copied.
     #[cfg(any(
-        feature = "pnm",
+        all(feature = "pnm", feature = "zencodec"),
         feature = "farbfeld",
         feature = "bmp",
         feature = "qoi",
         feature = "tga",
         feature = "hdr",
+    ))]
+    #[cfg(any(
+        test,
+        feature = "bmp",
+        feature = "farbfeld",
+        feature = "qoi",
+        feature = "tga",
+        feature = "ico",
+        all(feature = "zencodec", feature = "pnm"),
     ))]
     pub fn into_pixel_buf(self) -> Result<PixelBuf, whereat::At<BufferError>> {
         let format = self.pixel_format();

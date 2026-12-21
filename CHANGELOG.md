@@ -20,40 +20,59 @@ All notable changes to this project will be documented in this file.
   Use the exact-code APIs to recover the file's original codes and MAXVAL.
   PFM and Radiance decode to native float rasters.
 
-### Raster API
+### Raster and zencodec-native API
 
-- Encoders accept zenpixels views. Decoders return `PixelBuf` or, for
-  auto-detection, `PixelCow` so files with compatible samples can still
-  borrow their input. `decode_into` accepts a matching `PixelViewMut`.
-- The raw pixel and layout API is replaced by the typed raster functions,
-  including direct farbfeld encode and decode and strict QOI raster decode.
+- Each enabled format exposes a canonical `<Fmt>EncoderConfig` /
+  `<Fmt>DecoderConfig` pair (implementing `zencodec` 0.2 traits under the
+  `zencodec` feature) alongside one lightweight `encode_<fmt>` /
+  `decode_<fmt>` free-function pair sharing the same options, limits,
+  validation, and cancellation. Format-specific helpers live in the `pnm`,
+  `bmp`, `dib`, `tga`, and `ico` modules.
+- Encoders accept `zenpixels` views and expose explicit named canonical packed
+  byte-slice convenience methods (`encode_rgb8_srgb`, `encode_rgba8_srgb`,
+  `encode_gray8_srgb`, `encode_rgba16_ne_srgb`, `encode_rgbf32_ne_linear`) on
+  both configs and `zencodec` encoders, validating dimensions, overflow, exact
+  length, alignment, limits, and cancellation.
+- Decoders return `PixelBuf` or, for `decode`, `decode_with_limits`, and
+  `decode_pnm`, `PixelCow` so binary PNM/PAM with `MAXVAL=255` can still borrow
+  input bytes zero-copy. `decode_into` accepts a matching `PixelViewMut`.
+- Removed legacy raw pixel/layout entry points and redundant root aliases;
+  `zencodec` no longer pulls `rgb`, `imgref`, or direct `linear-srgb`, keeping
+  standalone format builds lightweight.
 - Netpbm MAXVAL reduction and Radiance shared-exponent quantization are
   rejected by default. Enable them through the format's sample policy.
   Netpbm also has separate opt-ins for alpha discard and RGB luma reduction.
 
 ### Format support
 
-- **Netpbm and PFM:** Write all P1–P7 variants. Select integer transfer and
-  MAXVAL. Read and write binary image sequences, PAM alpha and arbitrary PAM
-  tuples, with exact-code rows for wide tuples. Select PFM byte order and scale.
+- **Netpbm and PFM:** Write all P1–P7 variants and explicit `PnmVariant::Pfm`.
+  Select integer transfer, MAXVAL, alpha discard, weighted luma, and PFM byte
+  order and scale across direct, one-shot, and row APIs. Read and write binary
+  image sequences, PAM alpha and arbitrary PAM tuples, with exact-code rows
+  for wide tuples.
 - **BMP and DIB:** Preserve embedded ICC, linked ICC references, calibrated
   RGB, orientation and resolution. Read and write OS/2 bitmap arrays, RLE24
   and Huffman 1D. Write Windows indexed, RLE4/RLE8 and packed bitfield BMPs.
-  The `dib-png` and `dib-jpeg` features decode and wrap compressed payloads
-  with their outer color metadata.
-- **ICO:** Read multi-image icons and write PNG, indexed, RGB24, RGBA8 and
-  packed-bitfield entries. Classic entries carry AND masks. `ico` enables
-  both compressed DIB codecs.
-- **TGA:** Read grayscale-alpha, 16-bit palette indices, and extension gamma
-  and alpha association. Read and write extension and developer records, all
-  four origins, and legacy scanline interleave. Write indexed, packed and
-  run-length encoded images.
+  The independent `dib-png` and `dib-jpeg` features decode, probe, stream,
+  inventory, and wrap `BI_PNG` and `BI_JPEG` payloads with their outer color
+  metadata.
+- **ICO:** Single-image `IcoEncoderConfig` / `IcoDecoderConfig` with
+  `zencodec` traits, `IcoCollectionConfig` (`CollectionFactory` / `Collection`
+  with lazy `DynReadAt` access), structural `inventory`, and multi-entry
+  writers for PNG, indexed, RGB24, RGBA8, and packed-bitfield entries. `ico`
+  enables both compressed DIB codecs.
+- **TGA:** Read grayscale-alpha, 16-bit palette indices, and TGA 2.0 extension
+  gamma and alpha association by default (`with_extension_color(false)` opts
+  into TGA 1.0 streaming before EOF). Expose TGA 2.0 encoder options on
+  `TgaEncoderConfig`, plus full extension/developer metadata and indexed
+  writers in `tga`.
 - **Radiance HDR:** Read and write RGBE and XYZE, with selectable axes and
   flat or RLE output. Decode legacy repeat runs. Preserve declared primaries
   and reverse exposure and RGB color correction in the declared RGB frame.
-- **QOI:** Write either transfer flag with the typed encoder and preserve
-  the full RGBA decoder state for RGB output. Opt-in strict decoding validates
-  the exact pixel count and end marker.
+- **QOI:** Write sRGB or linear-sRGB transfer signaling across RGB/BGR/BGRX/
+  RGBA/BGRA and preserve the full RGBA decoder state for RGB output. Strict
+  end-marker and exact-length validation is enabled by default
+  (`with_strict(false)` or permissive `DecodePolicy::strict(false)` opts out).
 - **Farbfeld:** Read and write exact big-endian RGBA16, including RGB samples
   under zero alpha, through whole-image and row APIs.
 
@@ -61,9 +80,12 @@ All notable changes to this project will be documented in this file.
 
 - Decode uncompressed 24-bit and 32-bit TGA in strips for both left origins,
   with cancellation checks every 16 rows.
-- Preserve published `PixelLayout` discriminants while adding grayscale-alpha
-  and XYZ layouts. Reject unsupported packing, color and alpha before encoding.
-  A failed row push invalidates the encoder.
+- Enforce `max_memory_bytes` across encode and decode paths, layout-aware
+  opacity validation (including packed `ARGB1555`), exact Radiance header
+  decimal roundtrip in `Exact` mode, display-order checks on buffered PFM/HDR
+  row encoders, and accurate CICP/ICC propagation in `ImageInfo`. Reject
+  unsupported packing, color, range, and alpha before encoding; a failed row
+  push invalidates the encoder.
 - Preserve DIB boundaries and external alpha masks. Decode palette-free RLE8
   as grayscale and reject unsupported RLE depth combinations.
 - Add independent reference artifacts for native samples, color metadata and

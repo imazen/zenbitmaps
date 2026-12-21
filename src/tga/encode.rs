@@ -156,6 +156,35 @@ fn swap_color_channels(row: &mut [u8], bpp: usize) {
     }
 }
 
+pub(crate) fn rle_row_len(mut row: &[u8], bpp: usize) -> usize {
+    let mut len = 0usize;
+    while !row.is_empty() {
+        let limit = row.len().min(128 * bpp);
+        let pixel = &row[..bpp];
+        let repeat = row[..limit]
+            .chunks_exact(bpp)
+            .take_while(|p| *p == pixel)
+            .count();
+        let consumed = if repeat > 1 {
+            len += 1 + bpp;
+            repeat * bpp
+        } else {
+            let mut end = bpp;
+            while end < limit {
+                let pair_end = end + 2 * bpp;
+                if pair_end <= row.len() && row[end..end + bpp] == row[end + bpp..pair_end] {
+                    break;
+                }
+                end += bpp;
+            }
+            len += 1 + end;
+            end
+        };
+        row = &row[consumed..];
+    }
+    len
+}
+
 pub(crate) fn write_rle_row(mut row: &[u8], bpp: usize, output: &mut Vec<u8>) {
     while !row.is_empty() {
         let limit = row.len().min(128 * bpp);

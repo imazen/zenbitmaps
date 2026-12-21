@@ -15,7 +15,8 @@ macro_rules! pnm_fixture {
 #[test]
 fn scaled_pfm_netpbm_reference_files() {
     use pnm_codec::{
-        PfmByteOrder, PfmOptions, PfmScaleConvention, decode_pfm_raster, encode_pfm_view,
+        PfmByteOrder, PfmOptions, PfmScaleConvention, PnmDecoderConfig, PnmEncoderConfig,
+        decode_pnm, encode_pnm,
     };
     let expected = [0.125f32, 0.375, 0.625, 0.875].map(f32::to_ne_bytes);
     for (file, order) in [
@@ -26,7 +27,8 @@ fn scaled_pfm_netpbm_reference_files() {
         ),
     ] {
         let convention = PfmScaleConvention::Netpbm;
-        let image = decode_pfm_raster(file, convention, None, Unstoppable).unwrap();
+        let dec_cfg = PnmDecoderConfig::new().with_pfm_scale_convention(convention);
+        let image = decode_pnm(file, &dec_cfg, Unstoppable).unwrap();
         assert_eq!((image.width(), image.height()), (2, 2));
         assert_eq!(image.format(), &PixelFormat::GRAYF32_LINEAR);
         assert_eq!(
@@ -39,7 +41,8 @@ fn scaled_pfm_netpbm_reference_files() {
             .with_scale_convention(convention)
             .try_with_scale(2.0)
             .unwrap();
-        let encoded = encode_pfm_view(image.as_view(), options, Unstoppable).unwrap();
+        let enc_cfg = PnmEncoderConfig::new().with_pfm_options(options);
+        let encoded = encode_pnm(image.as_view(), &enc_cfg, Unstoppable).unwrap();
         // PFM permits equivalent decimal spellings of the scale.
         assert_eq!(&encoded[encoded.len() - 16..], &file[file.len() - 16..]);
         #[cfg(feature = "zencodec")]
@@ -69,15 +72,14 @@ fn scaled_pfm_netpbm_reference_files() {
 
 #[test]
 fn pfm_refuses_a_scale_that_loses_a_sample() {
-    use pnm_codec::{BitmapError, PfmOptions, encode_pfm_view};
+    use pnm_codec::{BitmapError, PfmOptions, PnmEncoderConfig, encode_pnm};
     let format = PixelFormat::GRAYF32_LINEAR;
     let smallest = f32::from_bits(1).to_ne_bytes();
     let view = zenpixels::PixelView::from_bytes(&smallest, 1, 1, &format).unwrap();
     let half_on_wire = PfmOptions::default().try_with_scale(2.0).unwrap();
+    let cfg = PnmEncoderConfig::new().with_pfm_options(half_on_wire);
     assert!(matches!(
-        encode_pfm_view(view, half_on_wire, Unstoppable)
-            .unwrap_err()
-            .error(),
+        encode_pnm(view, &cfg, Unstoppable).unwrap_err().error(),
         BitmapError::InvalidData(_)
     ));
     for scale in [0.0, f32::NAN, f32::INFINITY] {
@@ -87,7 +89,7 @@ fn pfm_refuses_a_scale_that_loses_a_sample() {
 
 #[test]
 fn pam_reference_sequence_with_interleaved_and_wide_frames() {
-    use pnm_codec::decode_pam_next_codes;
+    use pnm_codec::pnm::decode_pam_next_codes;
     let mut remaining = pnm_fixture!("pam-wide-sequence.pam");
     let (info, codes) = decode_pam_next_codes(&mut remaining, None, Unstoppable)
         .unwrap()

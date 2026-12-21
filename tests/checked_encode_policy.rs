@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![cfg(all(feature = "zencodec", feature = "bmp", feature = "qoi"))]
 
 use zenbitmaps::{BmpDecoderConfig, BmpEncoderConfig, QoiDecoderConfig, QoiEncoderConfig};
 use zencodec::advanced::MetadataFields;
@@ -247,6 +248,66 @@ fn codec_set_transcode_qoi_and_bmp_exact_pixels() {
         assert_eq!((decoded.width(), decoded.height()), (w, h));
         for y in 0..h {
             assert_eq!(decoded.pixels().row(y), pixels.row(y), "{src_name} row {y}");
+        }
+    }
+}
+
+#[test]
+fn all_formats_enforce_checked_metadata_policy() {
+    use zenbitmaps::*;
+
+    let discard_all = MetadataPolicy::Custom(MetadataFields::DISCARD_ALL);
+    let retained_cases = [
+        (
+            "EXIF under Web",
+            Metadata::none().with_exif(b"II*\0\x08\0\0\0\0\0\0\0".as_slice()),
+            MetadataPolicy::Web,
+        ),
+        (
+            "XMP under PreserveExact",
+            Metadata::none().with_xmp(b"<x:xmpmeta/>".as_slice()),
+            MetadataPolicy::PreserveExact,
+        ),
+        (
+            "orientation under Web",
+            Metadata::none().with_orientation(Orientation::Rotate90),
+            MetadataPolicy::Web,
+        ),
+    ];
+
+    type JobFactory = Box<dyn Fn() -> Box<dyn zencodec::encode::DynEncodeJob>>;
+    let mut jobs: Vec<(&str, JobFactory)> = Vec::new();
+    #[cfg(feature = "pnm")]
+    jobs.push(("pnm", Box::new(|| PnmEncoderConfig::new().dyn_job())));
+    #[cfg(feature = "farbfeld")]
+    jobs.push((
+        "farbfeld",
+        Box::new(|| FarbfeldEncoderConfig::new().dyn_job()),
+    ));
+    jobs.push(("bmp", Box::new(|| BmpEncoderConfig::new().dyn_job())));
+    jobs.push(("qoi", Box::new(|| QoiEncoderConfig::new().dyn_job())));
+    #[cfg(feature = "tga")]
+    jobs.push(("tga", Box::new(|| TgaEncoderConfig::new().dyn_job())));
+    #[cfg(feature = "hdr")]
+    jobs.push(("hdr", Box::new(|| HdrEncoderConfig::new().dyn_job())));
+    #[cfg(feature = "ico")]
+    jobs.push(("ico", Box::new(|| IcoEncoderConfig::new().dyn_job())));
+
+    for (name, make_job) in &jobs {
+        for (label, meta, policy) in &retained_cases {
+            let mut job = make_job();
+            job.try_set_metadata_policy(Metadata::none(), *policy)
+                .unwrap_or_else(|e| panic!("{name} should accept empty metadata ({label}): {e}"));
+            let err = job
+                .try_set_metadata_policy(meta.clone(), *policy)
+                .expect_err(&format!("{name} must refuse {label}"));
+            assert_eq!(
+                err.unsupported_operation(),
+                Some(&UnsupportedOperation::MetadataRetention),
+                "{name} ({label}) lost MetadataRetention error: {err}"
+            );
+            job.try_set_metadata_policy(meta.clone(), discard_all)
+                .unwrap_or_else(|e| panic!("{name} should accept DISCARD_ALL ({label}): {e}"));
         }
     }
 }
