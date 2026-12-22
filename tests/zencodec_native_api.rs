@@ -1668,6 +1668,31 @@ fn embedded_display_p3_cicp_png_reports_p3_in_bmp_and_ico_image_info() {
     assert_eq!(bmp_inc_info.native_format.color(), p3_rgba.color());
     assert_eq!(sink.pixel_format().unwrap().color(), p3_rgba.color());
 
+    #[cfg(feature = "convert")]
+    {
+        let bgra = p3_rgba
+            .with_layout_adapting_alpha(SampleLayout::BGRA8, AlphaMode::Opaque)
+            .unwrap();
+        let preferred = core::slice::from_ref(&bgra);
+        let whole = BmpDecoderConfig::new()
+            .job()
+            .decoder(Cow::Borrowed(&bi_png), preferred)
+            .unwrap()
+            .decode()
+            .unwrap();
+        assert_eq!(whole.pixel_format(), &bgra);
+        assert_eq!(whole.pixels().row(0), &[25, 50, 200, 128]);
+        let mut decoder = BmpDecoderConfig::new()
+            .job()
+            .dyn_incremental_decoder(preferred)
+            .unwrap();
+        let mut converted = CollectSink::new();
+        let (info, _) = drive_from_slice(&mut *decoder, &bi_png, &mut converted, None, 1).unwrap();
+        assert_eq!(info.native_format, bgra);
+        assert_eq!(converted.pixel_format(), Some(bgra));
+        assert_eq!(converted.bytes(), whole.pixels().row(0));
+    }
+
     // 2. ICO PNG probe, output_info, decode, and incremental metadata must report Display P3 CICP.
     let ico_probe = IcoDecoderConfig::new().job().probe(&ico_png).unwrap();
     assert_eq!(ico_probe.source_color.cicp, Some(Cicp::DISPLAY_P3));
