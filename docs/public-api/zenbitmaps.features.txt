@@ -1,5 +1,5 @@
 # zenbitmaps public API — additions from non-default features
-# features: all,bmp,dib-jpeg,dib-png,farbfeld,hdr,ico,imgref,inventory,pnm,qoi,rgb,simd,std,tga,zencodec
+# features: all,bmp,convert,dib-jpeg,dib-png,farbfeld,hdr,ico,imgref,inventory,pnm,qoi,rgb,simd,std,tga
 # (regenerated on every `cargo test` by zenutils-apidoc; ZEN_API_DOC=check verifies, =off skips).
 # Encodings: crate-name prefix stripped; auto traits collapse to a
 # count + exceptions; trait impls collapse to one roster line per
@@ -12,24 +12,24 @@
 #   pub modules                                 5
 #   pub types (struct/enum/trait/alias)       126
 #   pub consts/statics                        175
-#   free functions                             45
+#   free functions                             32
 #   inherent methods                          165
 #   struct fields                              28
-#   enum variants                             109
+#   enum variants                             108
 #   re-exports                                  1
-#   trait roster entries (type × trait)       266
+#   trait roster entries (type × trait)       263
 #   auto-trait-complete types                  47
 #   auto-trait exceptions                      39
 #
 # per-module pub lines:
-#   (root)                          442
+#   (root)                          427
 #   bmp                              54
 #   dib                              10
 #   ico                              43
-#   pnm                              67
+#   pnm                              68
 #   tga                              38
 
-## items (552 lines)
+## items (538 lines)
 
 pub mod bmp
 pub bmp::BmpColorReference::Calibrated(BmpCalibration)
@@ -207,6 +207,7 @@ pub const fn PnmIntegerOptions::with_maxval(self, core::num::nonzero::NonZeroU16
 pub const fn PnmIntegerOptions::with_sample_policy(self, PnmSamplePolicy) -> Self [also: (root)]
 pub const fn PnmIntegerOptions::with_transfer(self, PnmTransfer) -> Self [also: (root)]
 pub fn pnm::append_frame(&mut alloc::vec::Vec<u8>, zenpixels::pixel::view::PixelView<'_>, &pnm::PnmEncoderConfig, impl enough::Stop) -> Result<()>
+pub fn pnm::decode_borrowed<'a>(&'a [u8], &pnm::PnmDecoderConfig, impl enough::Stop) -> Result<zenpixels::pixel::PixelCow<'a>>
 pub fn pnm::decode_codes(&[u8], core::option::Option<&Limits>, impl enough::Stop) -> Result<(zenpixels::pixel::buf::PixelBuf, u16)>
 pub fn pnm::decode_next<'a>(&'a [u8], &pnm::PnmDecoderConfig, impl enough::Stop) -> Result<core::option::Option<(zenpixels::pixel::PixelCow<'a>, &'a [u8])>>
 pub fn pnm::decode_pam_codes(&[u8], core::option::Option<&Limits>, impl enough::Stop) -> Result<(pnm::PamInfo, zenpixels::pixel::buf::PixelBuf)>
@@ -278,7 +279,6 @@ pub fn tga::encode_indexed(zenpixels::pixel::view::PixelView<'_>, zenpixels::pix
 pub fn tga::encode_with_options(zenpixels::pixel::view::PixelView<'_>, TgaWriteOptions<'_>, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
 pub fn tga::inspect_developer(&[u8]) -> Result<core::option::Option<TgaDeveloperDirectory<'_>>>
 pub fn tga::inspect_extension(&[u8]) -> Result<core::option::Option<TgaExtension<'_>>>
-pub BitmapError::UnsupportedOperation(zencodec::capabilities::UnsupportedOperation)
 #[non_exhaustive] pub enum BmpColorReference<'a> [also: bmp]
 pub BmpColorReference::Calibrated(BmpCalibration)
 pub BmpColorReference::Linked
@@ -565,28 +565,13 @@ pub fn TgaWriteOptions<'a>::with_interleave(self, TgaInterleave) -> Self
 pub fn TgaWriteOptions<'a>::with_metadata(self, TgaMetadata<'a>) -> Self
 pub fn TgaWriteOptions<'a>::with_origin(self, TgaOrigin) -> Self
 pub fn TgaWriteOptions<'a>::with_pixel_aspect_ratio(self, u16, u16) -> Self
-pub fn decode_bmp(&[u8], &bmp::BmpDecoderConfig, impl enough::Stop) -> Result<zenpixels::pixel::buf::PixelBuf>
-pub fn decode_farbfeld(&[u8], &FarbfeldDecoderConfig, impl enough::Stop) -> Result<zenpixels::pixel::buf::PixelBuf>
-pub fn decode_hdr(&[u8], &HdrDecoderConfig, impl enough::Stop) -> Result<zenpixels::pixel::buf::PixelBuf>
-pub fn decode_ico(&[u8], &ico::IcoDecoderConfig, impl enough::Stop) -> Result<zenpixels::pixel::buf::PixelBuf>
-pub fn decode_pnm<'a>(&'a [u8], &pnm::PnmDecoderConfig, impl enough::Stop) -> Result<zenpixels::pixel::PixelCow<'a>>
-pub fn decode_qoi(&[u8], &QoiDecoderConfig, impl enough::Stop) -> Result<zenpixels::pixel::buf::PixelBuf>
-pub fn decode_tga(&[u8], &tga::TgaDecoderConfig, impl enough::Stop) -> Result<zenpixels::pixel::buf::PixelBuf>
-pub fn encode_bmp(zenpixels::pixel::view::PixelView<'_>, &bmp::BmpEncoderConfig, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
-pub fn encode_farbfeld(zenpixels::pixel::view::PixelView<'_>, &FarbfeldEncoderConfig, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
-pub fn encode_hdr(zenpixels::pixel::view::PixelView<'_>, &HdrEncoderConfig, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
-pub fn encode_ico(zenpixels::pixel::view::PixelView<'_>, &ico::IcoEncoderConfig, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
-pub fn encode_pnm(zenpixels::pixel::view::PixelView<'_>, &pnm::PnmEncoderConfig, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
-pub fn encode_qoi(zenpixels::pixel::view::PixelView<'_>, &QoiEncoderConfig, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
-pub fn encode_tga(zenpixels::pixel::view::PixelView<'_>, &tga::TgaEncoderConfig, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
 pub type BGR8 = rgb::formats::bgr::Bgr<u8>
 pub type BGRA8 = rgb::formats::bgra::Bgra<u8>
 pub type RGB8 = rgb::formats::rgb::Rgb<u8>
 pub type RGBA8 = rgb::formats::rgba::Rgba<u8>
 
-## trait impls (89 types)
+## trait impls (87 types)
 
-BitmapError: From<zencodec::capabilities::UnsupportedOperation>, zencodec::error::CategorizedError
 BmpArray<'a>: Clone, Debug
 BmpArrayEntry: Clone, Debug
 BmpCalibration: Clone, Copy, Debug, Eq, PartialEq
@@ -674,7 +659,6 @@ pnm::PnmDecoderConfig: Clone, Debug, Default, zencodec::traits::decoding::Decode
 pnm::PnmEncoderConfig: Clone, Debug, Default, zencodec::traits::encoding::EncoderConfig
 tga::TgaDecoderConfig: Clone, Debug, Default, zencodec::traits::decoding::DecoderConfig
 tga::TgaEncoderConfig: Clone, Debug, Default, zencodec::traits::encoding::EncoderConfig
-whereat::at::At<zencodec::error::CodecError>: From<BitmapError>
 
 ## auto traits
 

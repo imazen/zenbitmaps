@@ -31,11 +31,13 @@ feature-check:
     cargo check --features bmp
     cargo check --features rgb
     cargo check --features imgref
-    cargo check --features zencodec
+    cargo check --features convert
     cargo test --no-default-features
     cargo test --features bmp
-    cargo test --features pnm,zencodec
-    cargo test --features farbfeld,zencodec
+    cargo test --features pnm
+    cargo test --features pnm,convert
+    cargo test --features farbfeld
+    cargo test --features all
     cargo test --all-features
 
 ci: fmt clippy test feature-check
@@ -66,7 +68,7 @@ metadata-check:
     cargo check --no-default-features --features inventory
 
 metadata-feature-check:
-    cargo test --features all,zencodec --test inventory_feature
+    cargo test --features all --test inventory_feature
     cargo test --features all,inventory --test inventory_feature
 
 metadata-portability:
@@ -96,13 +98,14 @@ metadata-cross-corpus-check:
 # Native-pixel policy and inventory checks for all six adapters.
 shared-contract-check:
     cargo test --features all,inventory --test shared_contracts
-    cargo test --features all,zencodec --test shared_contracts
+    cargo test --features all --test shared_contracts
+    cargo test --features all,convert --test shared_contracts
     cargo clippy --features all,inventory --test shared_contracts -- -D warnings
 
 # QOI through zencodec's sans-I/O contract vs the one-shot paths.
 # Capped at 2 s per group (27 groups); narrow with `just bench-qoi-sansio GROUP`.
 bench-qoi-sansio filter="":
-    CARGO_BUILD_JOBS=4 nice -n 19 cargo bench --bench sansio_qoi --features all,zencodec,std -- --cpu-policy=unrestricted {{ if filter == "" { "" } else { "--group=" + filter } }}
+    CARGO_BUILD_JOBS=4 nice -n 19 cargo bench --bench sansio_qoi --features all,std -- --cpu-policy=unrestricted {{ if filter == "" { "" } else { "--group=" + filter } }}
 
 # QOI on real photos at widths 64..2048 and original size. On first use,
 # fetches the first two SDR renders of each imazen-26 camera category
@@ -121,7 +124,7 @@ bench-qoi-photos filter="":
         curl -sSf -o "$dir/$id.png" "$url"
       done
     fi
-    ZENBITMAPS_PHOTO_DIR="$dir" CARGO_BUILD_JOBS=4 nice -n 19 cargo bench --bench qoi_photos --features all,zencodec,std -- --cpu-policy=unrestricted {{ if filter == "" { "" } else { "--group=" + filter } }}
+    ZENBITMAPS_PHOTO_DIR="$dir" CARGO_BUILD_JOBS=4 nice -n 19 cargo bench --bench qoi_photos --features all,std -- --cpu-policy=unrestricted {{ if filter == "" { "" } else { "--group=" + filter } }}
 
 # Development-only Farbfeld profiling worker; production graph is unchanged.
 coz-build:
@@ -171,8 +174,8 @@ beta-cohort-check:
 
 # Retained row declarations and existing TGA format controls.
 tga-declared-rows-check:
-    cargo test --locked --features zencodec,tga --test tga_declared_rows --test tga_conformance --test shared_contracts
-    cargo clippy --locked --features zencodec,tga --lib --test tga_declared_rows -- -D warnings
+    cargo test --locked --features tga --test tga_declared_rows --test tga_conformance --test shared_contracts
+    cargo clippy --locked --features tga --lib --test tga_declared_rows -- -D warnings
 
 # Independent-reader diagnostic for canonical 16-bit PNM gray values.
 pnm-maxval-probe:
@@ -190,4 +193,4 @@ pnm-depth-check:
 
 # Independent numeric readback includes native U16 P5/P6/P7 output.
 pnm-depth-oracle:
-    cargo run --locked --features pnm,zencodec --example pnm_maxval_probe
+    cargo run --locked --features pnm --example pnm_maxval_probe

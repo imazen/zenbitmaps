@@ -12,7 +12,7 @@
 //!
 //! The counting allocator is process-wide, so this file holds a single test.
 #![cfg(all(feature = "pnm", feature = "farbfeld"))]
-#![cfg(all(feature = "zencodec", feature = "std"))]
+#![cfg(feature = "std")]
 
 #[path = "support/pixels.rs"]
 mod pixel_fixtures;
@@ -796,7 +796,7 @@ fn streaming_decoders_zero_steady_allocs_and_bounded_peak_ram() {
 
     // ── Exact peak-allocation proofs for capped encoders (zero transient overshoot) ──
     {
-        use zenbitmaps::{Limits, PnmEncoderConfig, PnmVariant, encode_pnm};
+        use zenbitmaps::{Limits, PnmEncoderConfig, PnmVariant};
         use zencodec::ResourceLimits;
         use zencodec::encode::{EncodeDeclaration, EncodeJob, EncoderConfig, RowEncoder};
 
@@ -828,7 +828,7 @@ fn streaming_decoders_zero_steady_allocs_and_bounded_peak_ram() {
                 ..Default::default()
             });
         let (pgm_direct, _, pgm_direct_peak) =
-            measure_allocs(|| encode_pnm(pgm_view, &pgm_cfg, Unstoppable).unwrap());
+            measure_allocs(|| pgm_cfg.encode(pgm_view).unwrap().into_vec());
         assert_eq!(pgm_direct.as_slice(), b"P2\n1 1\n255\n255\n");
         assert!(
             pgm_direct_peak <= 15,
@@ -846,7 +846,7 @@ fn streaming_decoders_zero_steady_allocs_and_bounded_peak_ram() {
                 max_memory_bytes: Some(12),
                 ..Default::default()
             });
-        assert!(encode_pnm(strided_view.clone(), &pgm_bin_12, Unstoppable).is_err());
+        assert!(pgm_bin_12.encode(strided_view.clone()).is_err());
         // Wide strided 512x2 Gray8 (stride=520) under 200 B cap must never allocate a 1024 B gather.
         let wide_strided_gray = vec![7u8; 520 * 2];
         let wide_gray_view = PixelView::new(&wide_strided_gray, 512, 2, 520, &gray_fmt).unwrap();
@@ -856,8 +856,7 @@ fn streaming_decoders_zero_steady_allocs_and_bounded_peak_ram() {
                 max_memory_bytes: Some(200),
                 ..Default::default()
             });
-        let (wide_err, _, wide_err_peak) =
-            measure_allocs(|| encode_pnm(wide_gray_view, &pgm_bin_200, Unstoppable));
+        let (wide_err, _, wide_err_peak) = measure_allocs(|| pgm_bin_200.encode(wide_gray_view));
         assert!(wide_err.is_err());
         assert!(
             wide_err_peak < 1024,
@@ -870,7 +869,7 @@ fn streaming_decoders_zero_steady_allocs_and_bounded_peak_ram() {
                 ..Default::default()
             });
         let (bin_ok, _, bin_ok_peak) =
-            measure_allocs(|| encode_pnm(strided_view, &pgm_bin_13, Unstoppable).unwrap());
+            measure_allocs(|| pgm_bin_13.encode(strided_view).unwrap().into_vec());
         assert_eq!(bin_ok.as_slice(), b"P5\n1 2\n255\n\x0a\x14");
         assert!(
             bin_ok_peak <= 13,
@@ -880,7 +879,7 @@ fn streaming_decoders_zero_steady_allocs_and_bounded_peak_ram() {
 
     #[cfg(feature = "hdr")]
     {
-        use zenbitmaps::{HdrCompression, HdrEncoderConfig, HdrSamplePolicy, Limits, encode_hdr};
+        use zenbitmaps::{HdrCompression, HdrEncoderConfig, HdrSamplePolicy, Limits};
         use zencodec::ResourceLimits;
         use zencodec::encode::{EncodeDeclaration, EncodeJob, Encoder, EncoderConfig, RowEncoder};
 
@@ -894,7 +893,7 @@ fn streaming_decoders_zero_steady_allocs_and_bounded_peak_ram() {
                 max_memory_bytes: Some(103),
                 ..Default::default()
             });
-        assert!(encode_hdr(hdr_view.clone(), &cap_103, Unstoppable).is_err());
+        assert!(cap_103.clone().encode(hdr_view.clone()).is_err());
         assert!(
             cap_103
                 .job()
@@ -911,7 +910,7 @@ fn streaming_decoders_zero_steady_allocs_and_bounded_peak_ram() {
                 ..Default::default()
             });
         let (hdr_direct, _, hdr_direct_peak) =
-            measure_allocs(|| encode_hdr(hdr_view.clone(), &cap_107, Unstoppable).unwrap());
+            measure_allocs(|| cap_107.encode(hdr_view.clone()).unwrap().into_vec());
         assert_eq!(hdr_direct.len(), 103);
         assert_eq!(hdr_direct.capacity(), 103);
         assert!(
@@ -1039,7 +1038,7 @@ fn streaming_decoders_zero_steady_allocs_and_bounded_peak_ram() {
     // ── Sol delta sibling witnesses: strided TGA, buffered PFM, buffered BMP compaction ──
     #[cfg(feature = "tga")]
     {
-        use zenbitmaps::{Limits, TgaEncoderConfig, encode_tga};
+        use zenbitmaps::{Limits, TgaEncoderConfig};
         use zencodec::ResourceLimits;
         use zencodec::encode::{EncodeJob, Encoder, EncoderConfig};
 
@@ -1051,7 +1050,7 @@ fn streaming_decoders_zero_steady_allocs_and_bounded_peak_ram() {
             max_memory_bytes: Some(23),
             ..Default::default()
         });
-        assert!(encode_tga(strided_tga_view.clone(), &tga_cap23, Unstoppable).is_err());
+        assert!(tga_cap23.clone().encode(strided_tga_view.clone()).is_err());
         assert!(
             tga_cap23
                 .job()
@@ -1066,7 +1065,10 @@ fn streaming_decoders_zero_steady_allocs_and_bounded_peak_ram() {
             ..Default::default()
         });
         let (tga_direct, _, tga_direct_peak) = measure_allocs(|| {
-            encode_tga(strided_tga_view.clone(), &tga_cap24, Unstoppable).unwrap()
+            tga_cap24
+                .encode(strided_tga_view.clone())
+                .unwrap()
+                .into_vec()
         });
         assert_eq!(tga_direct.len(), 24);
         assert_eq!(tga_direct.capacity(), 24);
@@ -1160,6 +1162,7 @@ fn streaming_decoders_zero_steady_allocs_and_bounded_peak_ram() {
     }
 
     // ── Sol compaction metadata-free witnesses: 256x1 RGBA8 sRGB ──
+    #[cfg(feature = "convert")]
     {
         use zencodec::ResourceLimits;
         use zencodec::encode::{EncodeJob, Encoder, EncoderConfig};

@@ -9,7 +9,6 @@ use zenpixels::{
 };
 
 use crate::decode::buffer_error;
-#[cfg(feature = "zencodec")]
 use crate::embedded::probe_png;
 use crate::embedded::{
     append, bad_data, bad_header, decode_png, dimensions_match, le16, le32, max_memory, stop_check,
@@ -57,12 +56,11 @@ pub enum IcoEntrySelection {
 /// For multi-resolution icons or indexed/bitfield/24-bit classic entries, use
 /// [`encode`] or [`encode_entries`].
 ///
-/// With the `zencodec` feature enabled, also implements `zencodec::encode::EncoderConfig`.
+/// Implements [`zencodec::encode::EncoderConfig`].
 #[derive(Clone, Debug)]
 pub struct IcoEncoderConfig {
     pub(crate) entry_format: IcoEntryFormat,
     pub(crate) limits: Option<Limits>,
-    #[cfg(feature = "zencodec")]
     pub(crate) decode_complexity: Option<zencodec::encode::DecodeComplexity>,
 }
 
@@ -78,7 +76,6 @@ impl IcoEncoderConfig {
         Self {
             entry_format: IcoEntryFormat::Png,
             limits: None,
-            #[cfg(feature = "zencodec")]
             decode_complexity: None,
         }
     }
@@ -126,10 +123,9 @@ impl IcoEncoderConfig {
 /// By default selects the largest directory entry ([`IcoEntrySelection::Largest`]).
 /// Use [`with_selection`](Self::with_selection) to choose an explicit entry index
 /// or best-fit target dimensions. For inspecting and decoding multiple entries
-/// from a single ICO source, use [`Ico`] or (with `zencodec`)
-/// `IcoCollectionConfig` (with the `zencodec` feature).
+/// from a single ICO source, use [`Ico`] or [`crate::IcoCollectionConfig`].
 ///
-/// With the `zencodec` feature enabled, also implements `zencodec::decode::DecoderConfig`.
+/// Implements [`zencodec::decode::DecoderConfig`].
 #[derive(Clone, Debug)]
 pub struct IcoDecoderConfig {
     pub(crate) selection: IcoEntrySelection,
@@ -174,7 +170,6 @@ impl IcoDecoderConfig {
     }
 }
 
-#[cfg(feature = "zencodec")]
 pub(crate) struct IcoEntryProbe {
     pub(crate) width: u32,
     pub(crate) height: u32,
@@ -259,7 +254,6 @@ pub(crate) fn estimate_single_ico_min_bytes(
     }
 }
 
-#[cfg(feature = "zencodec")]
 pub(crate) fn encode_with_config_pulse(
     pixels: PixelView<'_>,
     config: &IcoEncoderConfig,
@@ -341,7 +335,6 @@ pub(crate) fn decode_with_config(
     ico.decode(index, config.limits.as_ref(), stop)
 }
 
-#[cfg(feature = "zencodec")]
 pub(crate) fn probe_with_config(
     data: &[u8],
     config: &IcoDecoderConfig,
@@ -491,7 +484,6 @@ impl<'a> Ico<'a> {
         Ok(start..end)
     }
 
-    #[cfg(feature = "zencodec")]
     pub(crate) fn probe_entry(
         &self,
         index: u16,
@@ -966,7 +958,6 @@ pub(crate) fn decode_entry_payload(
     }
 }
 
-#[cfg(feature = "zencodec")]
 pub(crate) fn probe_entry_payload(
     payload: &[u8],
     expected: (u32, u32),
@@ -989,7 +980,6 @@ pub(crate) fn probe_entry_payload(
     probe_bitmap_payload(payload, expected, limits, stop)
 }
 
-#[cfg(feature = "zencodec")]
 fn probe_bitmap_payload(
     dib: &[u8],
     expected: (u32, u32),

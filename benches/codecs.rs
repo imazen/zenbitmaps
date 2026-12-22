@@ -5,7 +5,7 @@ mod pixel_fixtures;
 
 use enough::Unstoppable;
 use zenbench::prelude::*;
-use zenbitmaps::Result;
+use zenbitmaps::DecoderConfig as _;
 
 #[cfg(target_arch = "aarch64")]
 type TierToken = archmage::NeonToken;
@@ -30,21 +30,32 @@ fn encode(kind: usize, pixels: &[u8], side: u32, layout: zenpixels::SampleLayout
     }
     .unwrap()
 }
-fn decode(kind: usize, data: &[u8]) -> Result<zenpixels::PixelCow<'_>> {
+fn decode(kind: usize, data: &[u8]) -> zenpixels::PixelCow<'_> {
     let pixels = match kind {
-        0 => return zenbitmaps::decode(data, Unstoppable),
-        1 => zenbitmaps::decode_farbfeld(
-            data,
-            &zenbitmaps::FarbfeldDecoderConfig::new(),
-            Unstoppable,
-        ),
-        2 => zenbitmaps::decode_bmp(data, &zenbitmaps::BmpDecoderConfig::new(), Unstoppable),
-        3 => zenbitmaps::decode_qoi(data, &zenbitmaps::QoiDecoderConfig::new(), Unstoppable),
-        4 => zenbitmaps::decode_tga(data, &zenbitmaps::TgaDecoderConfig::new(), Unstoppable),
-        5 => zenbitmaps::decode_hdr(data, &zenbitmaps::HdrDecoderConfig::new(), Unstoppable),
+        0 => return zenbitmaps::decode(data, Unstoppable).unwrap(),
+        1 => zenbitmaps::FarbfeldDecoderConfig::new()
+            .decode(data)
+            .unwrap()
+            .into_buffer(),
+        2 => zenbitmaps::BmpDecoderConfig::new()
+            .decode(data)
+            .unwrap()
+            .into_buffer(),
+        3 => zenbitmaps::QoiDecoderConfig::new()
+            .decode(data)
+            .unwrap()
+            .into_buffer(),
+        4 => zenbitmaps::TgaDecoderConfig::new()
+            .decode(data)
+            .unwrap()
+            .into_buffer(),
+        5 => zenbitmaps::HdrDecoderConfig::new()
+            .decode(data)
+            .unwrap()
+            .into_buffer(),
         _ => unreachable!(),
-    }?;
-    Ok(zenpixels::PixelCow::Owned(pixels))
+    };
+    zenpixels::PixelCow::Owned(pixels)
 }
 zenbench::main!(|suite| {
     const { assert!(cfg!(feature = "simd"), "enable the simd feature") };
@@ -101,9 +112,9 @@ zenbench::main!(|suite| {
             assert_eq!(scalar, native, "{name}/{side} encoded bytes");
             let encoded: &'static [u8] = Box::leak(native.into_boxed_slice());
             set_simd(false);
-            let scalar = decode(kind, encoded).unwrap();
+            let scalar = decode(kind, encoded);
             set_simd(true);
-            let native = decode(kind, encoded).unwrap();
+            let native = decode(kind, encoded);
             assert_eq!(
                 (scalar.width(), scalar.height(), scalar.format().layout()),
                 (native.width(), native.height(), native.format().layout())
@@ -127,7 +138,7 @@ zenbench::main!(|suite| {
                             g.bench(arm, move |b| {
                                 b.with_input(move || set_simd(enabled)).run(move |_| {
                                     if decoding {
-                                        black_box(decode(kind, encoded).unwrap());
+                                        black_box(decode(kind, encoded));
                                     } else {
                                         black_box(encode(kind, pixels, side, layout));
                                     }

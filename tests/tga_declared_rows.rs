@@ -1,4 +1,4 @@
-#![cfg(all(feature = "tga", feature = "zencodec"))]
+#![cfg(feature = "tga")]
 #[path = "support/pixels.rs"]
 mod pixel_fixtures;
 
@@ -123,6 +123,7 @@ fn row_boundaries_preserve_the_retained_pulse_reason() {
     }
 }
 
+#[cfg(feature = "convert")]
 #[test]
 fn declared_tga_compacts_gray_rgba_like_one_shot() {
     let data = [30, 30, 30, 0, 40, 40, 40, 40];

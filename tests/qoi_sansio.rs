@@ -5,7 +5,7 @@
 //! decode-to-encode transcode with bounded output via `EncoderSink` and
 //! `StillStreamPump`.
 
-#![cfg(all(feature = "qoi", feature = "zencodec", feature = "std"))]
+#![cfg(all(feature = "qoi", feature = "std"))]
 
 #[path = "support/pixels.rs"]
 mod pixel_fixtures;
@@ -53,12 +53,12 @@ fn image(kind: u32, w: u32, h: u32, channels: usize) -> Vec<u8> {
 }
 
 fn encode_oneshot(pixels: &[u8], w: u32, h: u32, channels: usize) -> Vec<u8> {
-    let layout = if channels == 4 {
-        zenpixels::SampleLayout::RGBA8
+    let cfg = QoiEncoderConfig::new();
+    if channels == 4 {
+        cfg.encode_rgba8_srgb(pixels, w, h, Unstoppable).unwrap()
     } else {
-        zenpixels::SampleLayout::RGB8
-    };
-    crate::pixel_fixtures::encode_qoi(pixels, w, h, layout, Unstoppable).unwrap()
+        cfg.encode_rgb8_srgb(pixels, w, h, Unstoppable).unwrap()
+    }
 }
 
 fn desc(channels: usize) -> &'static PixelFormat {
@@ -178,13 +178,13 @@ fn streaming_encoder_swizzles_bgra_and_in_place() {
 }
 
 fn decode_oneshot(data: &[u8]) -> (u32, u32, usize, Vec<u8>) {
-    let out = zenbitmaps::decode_qoi(data, &QoiDecoderConfig::new(), Unstoppable).unwrap();
-    let ch = out.format().layout().bytes_per_pixel();
+    let out = QoiDecoderConfig::new().decode(data).unwrap();
+    let ch = out.pixel_format().layout().bytes_per_pixel();
     (
         out.width(),
         out.height(),
         ch,
-        out.as_view().as_contiguous_bytes().unwrap().to_vec(),
+        out.pixels().as_contiguous_bytes().unwrap().to_vec(),
     )
 }
 
@@ -319,7 +319,7 @@ fn truncated_input_is_an_error_at_every_cut() {
             .dyn_incremental_decoder(&[])
             .unwrap();
         let mut sink = CollectSink::new();
-        let one_shot = zenbitmaps::decode_qoi(&data[..cut], &QoiDecoderConfig::new(), Unstoppable);
+        let one_shot = QoiDecoderConfig::new().decode(&data[..cut]);
         assert!(
             matches!(
                 drive_from_slice(&mut *dec, &data[..cut], &mut sink, None, 64),
@@ -338,7 +338,7 @@ fn truncated_input_is_an_error_at_every_cut() {
             .dyn_incremental_decoder(&[])
             .unwrap();
         let mut sink = CollectSink::new();
-        let one_shot = zenbitmaps::decode_qoi(&data[..cut], &permissive, Unstoppable);
+        let one_shot = permissive.clone().decode(&data[..cut]);
         match drive_from_slice(&mut *dec, &data[..cut], &mut sink, None, 64) {
             Err(DriveError::Step(StepError::Codec(_))) => {
                 assert!(one_shot.is_err(), "cut {cut}: permissive paths disagree")
@@ -680,11 +680,9 @@ fn qoi_roundtrips_linear_transfer_through_every_encode_path() {
         }
         let streamed = rows.finish().unwrap();
         assert_eq!(streamed.data(), output.data());
-        let decoded =
-            zenbitmaps::decode_qoi(output.data(), &QoiDecoderConfig::new(), enough::Unstoppable)
-                .unwrap();
-        assert_eq!(decoded.format().transfer(), Some(Transfer::Linear));
-        assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap(), expected);
+        let decoded = QoiDecoderConfig::new().decode(output.data()).unwrap();
+        assert_eq!(decoded.pixel_format().transfer(), Some(Transfer::Linear));
+        assert_eq!(decoded.pixels().as_contiguous_bytes().unwrap(), expected);
     }
 }
 
@@ -713,10 +711,7 @@ fn strict_qoi_validates_pixel_count_and_marker_in_all_decode_paths() {
                 .try_with_policy(DecodePolicy::none().with_strict(true))
                 .unwrap()
         };
-        assert_eq!(
-            zenbitmaps::decode_qoi(data, &QoiDecoderConfig::new(), enough::Unstoppable).is_ok(),
-            accept
-        );
+        assert_eq!(QoiDecoderConfig::new().decode(data).is_ok(), accept);
         assert_eq!(
             job()
                 .decoder(Cow::Borrowed(data), &[])
@@ -763,20 +758,17 @@ fn strict_qoi_keeps_all_opcodes_and_both_transfer_flags() {
     for (flag, transfer) in [(0, Transfer::Srgb), (1, Transfer::Linear)] {
         let format = formats::RGBA8_SRGB.clone().with_transfer(transfer).unwrap();
         let view = PixelView::from_bytes(expected.as_flattened(), 3, 3, &format).unwrap();
-        let encoded =
-            zenbitmaps::encode_qoi(view, &QoiEncoderConfig::new(), enough::Unstoppable).unwrap();
+        let encoded = QoiEncoderConfig::new().encode(view).unwrap().into_vec();
         assert_eq!(encoded[13], flag);
         let mut manual = b"qoif\0\0\0\x03\0\0\0\x03\x04\0".to_vec();
         manual[13] = flag;
         manual.extend_from_slice(&stream);
         manual.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 1]);
         for data in [&encoded, &manual] {
-            let decoded =
-                zenbitmaps::decode_qoi(data, &QoiDecoderConfig::new(), enough::Unstoppable)
-                    .unwrap();
-            assert_eq!(decoded.format(), &format);
+            let decoded = QoiDecoderConfig::new().decode(data).unwrap();
+            assert_eq!(decoded.pixel_format(), &format);
             assert_eq!(
-                decoded.as_view().as_contiguous_bytes().unwrap(),
+                decoded.pixels().as_contiguous_bytes().unwrap(),
                 expected.as_flattened()
             );
         }

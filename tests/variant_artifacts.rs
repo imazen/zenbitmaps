@@ -2,7 +2,7 @@
 //! Fixture provenance and reference tools are recorded in fixtures/README.md.
 
 #[cfg(any(feature = "bmp", feature = "hdr", feature = "qoi", feature = "tga"))]
-use zenbitmaps::Unstoppable;
+use zenbitmaps::{DecoderConfig as _, EncoderConfig as _, Unstoppable};
 #[cfg(any(feature = "bmp", feature = "hdr", feature = "tga"))]
 use zenpixels::PixelFormat;
 
@@ -16,28 +16,22 @@ macro_rules! fixture {
 #[cfg(feature = "pnm")]
 use zenbitmaps as pnm_codec;
 
-#[cfg(all(
-    feature = "zencodec",
-    any(
-        feature = "pnm",
-        feature = "farbfeld",
-        feature = "bmp",
-        feature = "hdr",
-        feature = "qoi",
-        feature = "tga"
-    )
+#[cfg(any(
+    feature = "pnm",
+    feature = "farbfeld",
+    feature = "bmp",
+    feature = "hdr",
+    feature = "qoi",
+    feature = "tga"
 ))]
 #[path = "support/delivery.rs"]
 mod delivery;
-#[cfg(all(
-    feature = "zencodec",
-    any(
-        feature = "farbfeld",
-        feature = "bmp",
-        feature = "hdr",
-        feature = "qoi",
-        feature = "tga"
-    )
+#[cfg(any(
+    feature = "farbfeld",
+    feature = "bmp",
+    feature = "hdr",
+    feature = "qoi",
+    feature = "tga"
 ))]
 use delivery::check_delivery;
 
@@ -46,7 +40,6 @@ use delivery::check_delivery;
 mod pnm_reference;
 
 #[cfg(feature = "farbfeld")]
-#[cfg(feature = "zencodec")]
 #[test]
 fn farbfeld_reference_words_in_every_delivery_mode() {
     use zenbitmaps::FarbfeldDecoderConfig;
@@ -66,7 +59,7 @@ fn farbfeld_reference_words_in_every_delivery_mode() {
 #[cfg(feature = "qoi")]
 #[test]
 fn qoi_reference_opcodes_and_transfer() {
-    use zenbitmaps::{QoiDecoderConfig, decode_qoi};
+    use zenbitmaps::QoiDecoderConfig;
     use zenpixels::Transfer;
     let expected = [
         [17, 33, 65, 123],
@@ -83,54 +76,51 @@ fn qoi_reference_opcodes_and_transfer() {
         (fixture!("qoi-opcodes-0.qoi"), Transfer::Srgb),
         (fixture!("qoi-opcodes-1.qoi"), Transfer::Linear),
     ] {
-        let image = decode_qoi(file, &QoiDecoderConfig::new(), Unstoppable).unwrap();
+        let image = QoiDecoderConfig::new().decode(file).unwrap();
         assert_eq!((image.width(), image.height()), (3, 3));
-        assert_eq!(image.format().transfer(), Some(transfer));
+        assert_eq!(image.pixel_format().transfer(), Some(transfer));
         assert_eq!(
-            image.as_view().as_contiguous_bytes().unwrap(),
+            image.pixels().as_contiguous_bytes().unwrap(),
             expected.as_flattened()
         );
         for end in 0..file.len() {
             assert!(
-                decode_qoi(&file[..end], &QoiDecoderConfig::new(), Unstoppable).is_err(),
+                QoiDecoderConfig::new().decode(&file[..end]).is_err(),
                 "accepted prefix {end}"
             );
         }
-        #[cfg(feature = "zencodec")]
-        check_delivery(zenbitmaps::QoiDecoderConfig::new(), file, image.as_view());
+        check_delivery(zenbitmaps::QoiDecoderConfig::new(), file, image.pixels());
     }
 }
 
 #[cfg(feature = "hdr")]
 #[test]
 fn radiance_reference_legacy_repeat_and_corrected_xyz() {
-    use zenbitmaps::{HdrDecoderConfig, decode_hdr};
+    use zenbitmaps::HdrDecoderConfig;
     let cfg = HdrDecoderConfig::new();
     let file = fixture!("hdr-legacy-repeat.hdr");
-    let image = decode_hdr(file, &cfg, Unstoppable).unwrap();
+    let image = cfg.clone().decode(file).unwrap();
     let expected = [0x3f80_8000u32, 0x3f01_0000, 0x3e82_0000].map(u32::to_ne_bytes);
-    assert_eq!(image.format(), &PixelFormat::RGBF32_LINEAR);
+    assert_eq!(image.pixel_format(), &PixelFormat::RGBF32_LINEAR);
     assert_eq!((image.width(), image.height()), (257, 1));
-    for pixel in image.row(0).as_chunks::<12>().0 {
+    for pixel in image.pixels().row(0).as_chunks::<12>().0 {
         assert_eq!(pixel, expected.as_flattened());
     }
-    #[cfg(feature = "zencodec")]
-    check_delivery(zenbitmaps::HdrDecoderConfig::new(), file, image.as_view());
+    check_delivery(zenbitmaps::HdrDecoderConfig::new(), file, image.pixels());
 
     let file = fixture!("hdr-xyze-p3.hdr");
-    let xyz = decode_hdr(file, &cfg, Unstoppable).unwrap();
+    let xyz = cfg.decode(file).unwrap();
     let expected = [1106430326u32, 1104366613, 1074764331].map(u32::to_ne_bytes);
-    assert_eq!(xyz.format().layout(), zenpixels::SampleLayout::XYZF32);
+    assert_eq!(xyz.pixel_format().layout(), zenpixels::SampleLayout::XYZF32);
     assert_eq!((xyz.width(), xyz.height()), (1, 1));
-    assert_eq!(xyz.row(0), expected.as_flattened());
-    #[cfg(feature = "zencodec")]
-    check_delivery(zenbitmaps::HdrDecoderConfig::new(), file, xyz.as_view());
+    assert_eq!(xyz.pixels().row(0), expected.as_flattened());
+    check_delivery(zenbitmaps::HdrDecoderConfig::new(), file, xyz.pixels());
 }
 
 #[cfg(feature = "tga")]
 #[test]
 fn tga_reference_interleave_wide_indices_and_extension_color() {
-    use zenbitmaps::{TgaDecoderConfig, TgaEncoderConfig, decode_tga, encode_tga, tga};
+    use zenbitmaps::{TgaDecoderConfig, TgaEncoderConfig, tga};
     let interleaved: Vec<u8> = (0..7u8)
         .flat_map(|y| (0..3).flat_map(move |x| [y * 20 + x * 7, y * 13 + x * 9, y * 31 + x * 6]))
         .collect();
@@ -156,40 +146,43 @@ fn tga_reference_interleave_wide_indices_and_extension_color() {
             ],
         ),
     ] {
-        let image = decode_tga(file, &TgaDecoderConfig::new(), Unstoppable).unwrap();
+        let image = TgaDecoderConfig::new().decode(file).unwrap();
         assert_eq!((image.width(), image.height()), (width, height));
-        assert_eq!(image.format(), &PixelFormat::RGB8_SRGB);
-        assert_eq!(image.as_view().as_contiguous_bytes().unwrap(), expected);
-        #[cfg(feature = "zencodec")]
-        check_delivery(zenbitmaps::TgaDecoderConfig::new(), file, image.as_view());
+        assert_eq!(image.pixel_format(), &PixelFormat::RGB8_SRGB);
+        assert_eq!(image.pixels().as_contiguous_bytes().unwrap(), expected);
+        check_delivery(zenbitmaps::TgaDecoderConfig::new(), file, image.pixels());
     }
     let file = fixture!("tga-associated.tga");
-    let image = decode_tga(file, &TgaDecoderConfig::new(), Unstoppable).unwrap();
-    assert_eq!(image.format().alpha(), zenpixels::AlphaMode::Premultiplied);
-    assert_eq!(image.row(0), &[12, 30, 80, 128, 0, 0, 0, 0, 9, 10, 11, 255]);
+    let image = TgaDecoderConfig::new().decode(file).unwrap();
+    assert_eq!(
+        image.pixel_format().alpha(),
+        zenpixels::AlphaMode::Premultiplied
+    );
+    assert_eq!(
+        image.pixels().row(0),
+        &[12, 30, 80, 128, 0, 0, 0, 0, 9, 10, 11, 255]
+    );
     let ext = tga::inspect_extension(file).unwrap().unwrap();
     let (num, den) = ext.gamma().unwrap();
-    let output = encode_tga(
-        image.as_view(),
-        &TgaEncoderConfig::new()
-            .with_gamma(num, den)
-            .with_pixel_aspect_ratio(4, 3),
-        Unstoppable,
-    )
-    .unwrap();
-    let ext = tga::inspect_extension(&output).unwrap().unwrap();
+    let output = TgaEncoderConfig::new()
+        .with_gamma(num, den)
+        .with_pixel_aspect_ratio(4, 3)
+        .encode(image.pixels())
+        .unwrap();
+    let ext = tga::inspect_extension(output.data()).unwrap().unwrap();
     assert_eq!(
         (ext.gamma(), ext.pixel_aspect_ratio(), ext.attributes_type()),
         (Some((num, den)), Some((4, 3)), 4)
     );
     assert_eq!(
-        decode_tga(&output, &TgaDecoderConfig::new(), Unstoppable)
+        TgaDecoderConfig::new()
+            .decode(output.data())
             .unwrap()
+            .pixels()
             .row(0),
-        image.row(0)
+        image.pixels().row(0)
     );
-    #[cfg(feature = "zencodec")]
-    check_delivery(zenbitmaps::TgaDecoderConfig::new(), file, image.as_view());
+    check_delivery(zenbitmaps::TgaDecoderConfig::new(), file, image.pixels());
 }
 
 #[cfg(feature = "tga")]
@@ -212,14 +205,13 @@ fn tga_deark_reference_auxiliary_records() {
     assert_eq!(entries.len(), 2);
     assert_eq!(entries.entry(0).unwrap(), (42, b"data".as_slice()));
     assert_eq!(entries.entry(1).unwrap(), (256, b"".as_slice()));
-    let image =
-        zenbitmaps::decode_tga(file, &zenbitmaps::TgaDecoderConfig::new(), Unstoppable).unwrap();
+    let image = zenbitmaps::TgaDecoderConfig::new().decode(file).unwrap();
     assert_eq!(
-        image.as_view().as_contiguous_bytes().unwrap(),
+        image.pixels().as_contiguous_bytes().unwrap(),
         &[19, 25, 49, 100, 22, 14, 90, 14, 33, 7, 1, 3]
     );
     let copied = tga::encode_with_options(
-        image.as_view(),
+        image.pixels(),
         tga::TgaWriteOptions::new().with_metadata(tga::TgaMetadata::new().with_records_from(ext)),
         Unstoppable,
     )
@@ -232,7 +224,7 @@ fn tga_deark_reference_auxiliary_records() {
 #[cfg(feature = "bmp")]
 #[test]
 fn os2_reference_rle24_huffman_and_array() {
-    use zenbitmaps::{BmpArray, BmpDecoderConfig, decode_bmp};
+    use zenbitmaps::{BmpArray, BmpDecoderConfig};
     let rgb = [
         15, 23, 28, 8, 19, 132, 87, 3, 200, 10, 11, 12, 20, 21, 22, 30, 31, 32, 40, 41, 42, 1, 0,
         52, 60, 61, 62,
@@ -241,26 +233,28 @@ fn os2_reference_rle24_huffman_and_array() {
         fixture!("os2-rle24-byte.bmp"),
         fixture!("os2-rle24-pixel.bmp"),
     ] {
-        let image = decode_bmp(file, &BmpDecoderConfig::new(), Unstoppable).unwrap();
-        assert_eq!(image.as_view().as_contiguous_bytes().unwrap(), rgb);
-        #[cfg(feature = "zencodec")]
-        check_delivery(zenbitmaps::BmpDecoderConfig::new(), file, image.as_view());
+        let image = BmpDecoderConfig::new().decode(file).unwrap();
+        assert_eq!(image.pixels().as_contiguous_bytes().unwrap(), rgb);
+        check_delivery(zenbitmaps::BmpDecoderConfig::new(), file, image.pixels());
     }
 
     let file = fixture!("os2-rle24-delta.bmp");
-    let image = decode_bmp(file, &BmpDecoderConfig::new(), Unstoppable).unwrap();
-    assert_eq!(image.row(0), [0, 0, 0, 10, 20, 40, 10, 20, 40, 10, 20, 40]);
-    assert_eq!(image.row(1), [0; 12]);
+    let image = BmpDecoderConfig::new().decode(file).unwrap();
     assert_eq!(
-        image.row(2),
+        image.pixels().row(0),
+        [0, 0, 0, 10, 20, 40, 10, 20, 40, 10, 20, 40]
+    );
+    assert_eq!(image.pixels().row(1), [0; 12]);
+    assert_eq!(
+        image.pixels().row(2),
         [15, 60, 90, 15, 60, 90, 15, 60, 90, 15, 60, 90]
     );
 
     let file = fixture!("os2-huffman.bmp");
-    let image = decode_bmp(file, &BmpDecoderConfig::new(), Unstoppable).unwrap();
+    let image = BmpDecoderConfig::new().decode(file).unwrap();
     assert_eq!((image.width(), image.height()), (19, 13));
     for y in 0..image.height() {
-        for (x, pixel) in image.row(y).as_chunks::<3>().0.iter().enumerate() {
+        for (x, pixel) in image.pixels().row(y).as_chunks::<3>().0.iter().enumerate() {
             let level = if (x as u32 * 3 + y * 2) % 7 < 4 {
                 255
             } else {
@@ -269,8 +263,7 @@ fn os2_reference_rle24_huffman_and_array() {
             assert_eq!(*pixel, [level; 3]);
         }
     }
-    #[cfg(feature = "zencodec")]
-    check_delivery(zenbitmaps::BmpDecoderConfig::new(), file, image.as_view());
+    check_delivery(zenbitmaps::BmpDecoderConfig::new(), file, image.pixels());
 
     let array = BmpArray::parse(fixture!("os2-short-palette-array.bmp"), Unstoppable).unwrap();
     assert_eq!(array.entries().len(), 2);
@@ -285,9 +278,7 @@ fn os2_reference_rle24_huffman_and_array() {
 #[cfg(feature = "bmp")]
 #[test]
 fn windows_bitmap_reference_profiles_and_bitfields() {
-    use zenbitmaps::{
-        BmpColorReference, BmpDecoderConfig, bmp::inspect_color_reference, decode_bmp,
-    };
+    use zenbitmaps::{BmpColorReference, BmpDecoderConfig, bmp::inspect_color_reference};
     let calibrated = fixture!("bmp-calibrated-v4.bmp");
     let Some(BmpColorReference::Calibrated(fields)) =
         inspect_color_reference(calibrated, Unstoppable).unwrap()
@@ -312,30 +303,29 @@ fn windows_bitmap_reference_profiles_and_bitfields() {
         })
     );
     for file in [calibrated, linked] {
-        let image = decode_bmp(file, &BmpDecoderConfig::new(), Unstoppable).unwrap();
-        assert_eq!(image.format().transfer(), None);
+        let image = BmpDecoderConfig::new().decode(file).unwrap();
+        assert_eq!(image.pixel_format().transfer(), None);
         assert_eq!(
-            image.as_view().as_contiguous_bytes().unwrap(),
+            image.pixels().as_contiguous_bytes().unwrap(),
             &[180, 89, 32, 44, 188, 123, 52, 32, 240, 12, 120, 170]
         );
     }
     let file = fixture!("bmp-rgb565.bmp");
-    let image = decode_bmp(file, &BmpDecoderConfig::new(), Unstoppable).unwrap();
-    assert_eq!(image.row(0), [255, 0, 0, 0, 255, 0, 0, 0, 255]);
-    #[cfg(feature = "zencodec")]
-    check_delivery(zenbitmaps::BmpDecoderConfig::new(), file, image.as_view());
+    let image = BmpDecoderConfig::new().decode(file).unwrap();
+    assert_eq!(image.pixels().row(0), [255, 0, 0, 0, 255, 0, 0, 0, 255]);
+    check_delivery(zenbitmaps::BmpDecoderConfig::new(), file, image.pixels());
 }
 
 #[cfg(feature = "bmp")]
 #[test]
 fn bmp_gray_view_matches_reference_palette_and_top_down_rows() {
-    use zenbitmaps::{BmpEncoderConfig, encode_bmp};
+    use zenbitmaps::BmpEncoderConfig;
     let format = PixelFormat::GRAY8_SRGB;
     let samples = [4, 128, 255, 99, 16, 1];
     let view = zenpixels::PixelView::from_bytes(&samples, 3, 2, &format).unwrap();
     let cfg = BmpEncoderConfig::new().with_top_down(true);
-    let file = encode_bmp(view, &cfg, Unstoppable).unwrap();
-    assert_eq!(file, fixture!("bmp-gray-top-down.bmp"));
+    let file = cfg.encode(view).unwrap();
+    assert_eq!(file.data(), fixture!("bmp-gray-top-down.bmp"));
 }
 
 #[cfg(feature = "ico")]
@@ -411,12 +401,10 @@ fn windows_rgb24_icon_writer_keeps_native_bgr_and_binary_opacity() {
 #[cfg(feature = "dib-png")]
 #[test]
 fn compressed_dib_reference_icc_and_linked_profile() {
-    use zenbitmaps::{
-        BmpColorReference, BmpDecoderConfig, bmp::decode_resolving_color, decode_bmp,
-    };
+    use zenbitmaps::{BmpColorReference, BmpDecoderConfig, bmp::decode_resolving_color};
     use zenpixels::ColorSpace;
     let file = fixture!("dib-png-padded-icc.bmp");
-    let image = decode_bmp(file, &BmpDecoderConfig::new(), Unstoppable).unwrap();
+    let image = BmpDecoderConfig::new().decode(file).unwrap().into_buffer();
     let linked = decode_resolving_color(
         fixture!("dib-png-linked.bmp"),
         None,
@@ -460,18 +448,18 @@ fn compressed_dib_reference_icc_and_linked_profile() {
 #[test]
 fn progressive_grayscale_jpeg_in_a_bitmap_container() {
     use zenbitmaps::{
-        BmpDecoderConfig, decode_bmp,
+        BmpDecoderConfig,
         dib::{Compression, wrap_bmp},
     };
     let file = fixture!("dib-gray-progressive.jpg");
     let wrapped = wrap_bmp(Compression::Jpeg, file, None, Unstoppable).unwrap();
     assert_eq!(&wrapped[54..], file);
-    let image = decode_bmp(&wrapped, &BmpDecoderConfig::new(), Unstoppable).unwrap();
+    let image = BmpDecoderConfig::new().decode(&wrapped).unwrap();
     assert_eq!((image.width(), image.height()), (17, 9));
-    assert_eq!(image.format(), &PixelFormat::GRAY8_SRGB);
+    assert_eq!(image.pixel_format(), &PixelFormat::GRAY8_SRGB);
     for y in 0..9 {
         assert_eq!(
-            image.row(y),
+            image.pixels().row(y),
             [
                 17, 17, 17, 17, 17, 17, 17, 17, 103, 103, 103, 103, 103, 103, 103, 103, 230
             ]
@@ -481,14 +469,14 @@ fn progressive_grayscale_jpeg_in_a_bitmap_container() {
         max_width: Some(16),
         ..Default::default()
     };
+    let err = BmpDecoderConfig::new()
+        .with_limits(limits)
+        .decode(&wrapped)
+        .unwrap_err();
     assert!(matches!(
-        decode_bmp(
-            &wrapped,
-            &BmpDecoderConfig::new().with_limits(limits),
-            Unstoppable
-        )
-        .unwrap_err()
-        .error(),
-        zenbitmaps::BitmapError::LimitExceeded(_)
+        err.error()
+            .detail()
+            .and_then(|d| d.downcast_ref::<zenbitmaps::BitmapError>()),
+        Some(zenbitmaps::BitmapError::LimitExceeded(_))
     ));
 }

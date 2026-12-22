@@ -18,19 +18,16 @@ use crate::limits::{self, Limits};
 use crate::pixel::{PixelLayout, packed_byte_view, validate_opaque_alpha};
 use alloc::vec::Vec;
 use enough::Stop;
-use zenpixels::{
-    AlphaMode, ChannelOrder, ColorSpace, PixelBuf, PixelFormat, PixelView, SampleType,
-};
+use zenpixels::{AlphaMode, ChannelOrder, ColorSpace, PixelFormat, PixelView, SampleType};
 
 /// Encoding configuration for QOI format.
 ///
 /// Accepts 8-bit `RGB`, `BGR`, `BGRX`, `RGBA`, and `BGRA` with sRGB or linear-sRGB transfer.
 ///
-/// With the `zencodec` feature enabled, also implements `zencodec::encode::EncoderConfig`.
+/// Implements [`zencodec::encode::EncoderConfig`].
 #[derive(Clone, Debug)]
 pub struct QoiEncoderConfig {
     pub(crate) limits: Option<Limits>,
-    #[cfg(feature = "zencodec")]
     pub(crate) decode_complexity: Option<zencodec::encode::DecodeComplexity>,
 }
 
@@ -45,7 +42,6 @@ impl QoiEncoderConfig {
     pub const fn new() -> Self {
         Self {
             limits: None,
-            #[cfg(feature = "zencodec")]
             decode_complexity: None,
         }
     }
@@ -97,7 +93,7 @@ impl QoiEncoderConfig {
 /// (or set a permissive `zencodec::decode::DecodePolicy` with `strict(false)` on the job)
 /// to accept missing end markers or trailing bytes.
 ///
-/// With the `zencodec` feature enabled, also implements `zencodec::decode::DecoderConfig`.
+/// Implements [`zencodec::decode::DecoderConfig`].
 #[derive(Clone, Debug)]
 pub struct QoiDecoderConfig {
     pub(crate) limits: Option<Limits>,
@@ -242,21 +238,6 @@ pub(crate) fn encode_with_config(
         config.limits.as_ref(),
         stop,
     )
-}
-
-pub(crate) fn decode_with_config(
-    data: &[u8],
-    config: &QoiDecoderConfig,
-    stop: &dyn Stop,
-) -> crate::Result<PixelBuf> {
-    let (pixels, _) = decode_with_header_and_alloc_pref(
-        data,
-        config.limits.as_ref(),
-        AllocPref::CodecDefault,
-        config.strict,
-        stop,
-    )?;
-    pixels.into_pixel_buf().map_err(buffer_error)
 }
 
 /// Decode QOI data to RGB8 or RGBA8 pixels with strict end-marker validation.

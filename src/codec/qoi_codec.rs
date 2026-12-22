@@ -397,9 +397,25 @@ impl QoiEncoder {
         if !pixels.format().packing().is_full()
             || pixels.format().alpha() == zenpixels::AlphaMode::Premultiplied
         {
-            return Err(BitmapError::from(zencodec::UnsupportedOperation::PixelFormat).into());
+            return Err(super::unsupported_encode_format(
+                pixels.format(),
+                QOI_ENCODE_FORMATS,
+            ));
         }
         let limits = self.effective_limits();
+        if !super::is_encode_format_supported(pixels.format(), QOI_ENCODE_FORMATS) {
+            if let Some(buf) = super::convert_for_encode_bounded(
+                &pixels,
+                QOI_ENCODE_FORMATS,
+                limits.as_ref(),
+                23,
+                &self.pulse,
+            )? {
+                let held = buf.held_bytes();
+                return self.encode_native_pixels(buf.as_view(), held);
+            }
+            return self.encode_native_pixels(pixels, 0);
+        }
         let reduced = super::reduce_for_raw_encode_bounded(&pixels, limits.as_ref(), 23, |d| {
             super::validate_encode_format(d, QOI_ENCODE_FORMATS).is_ok()
         });

@@ -9,40 +9,52 @@ All notable changes to this project will be documented in this file.
 ### Upgrading from 0.2
 
 - Enable `pnm` for Netpbm and PFM, or `farbfeld` for farbfeld. `all` includes
-  both. Format detection recognizes their signatures with either feature
-  disabled and decode reports the required feature.
+  both (and excludes `convert`, `ico`, `dib-png`, and `dib-jpeg`). Format
+  detection recognizes their signatures with either feature disabled and decode
+  reports the required feature.
 - `zenpnm 0.2` is a PNM/PFM-only façade re-exporting the exact same `pnm`
   codec code from `zenbitmaps` (Netpbm and PFM remain built directly into
   `zenbitmaps` under the `pnm` feature).
-- The zencodec adapters honor lossless output preferences across whole-image,
-  incremental and streaming decode. They preserve the source color descriptor
-  and account for converted buffers in the memory limit.
+- `zencodec` 0.2 traits are now always enabled on every format config pair
+  (`<Fmt>EncoderConfig` / `<Fmt>DecoderConfig`) and re-exported at the crate
+  root. Enable the opt-in `convert` feature (`zenpixels-convert`) for automatic
+  lossless encode adaptation, dead-lane compaction, and lossless decode
+  preference negotiation; without `convert`, unsupported formats return an
+  error listing the exact accepted native formats and opt-in guidance.
 - Integer PNM samples decode to the full range of their native sample type.
   Use the exact-code APIs to recover the file's original codes and MAXVAL.
   PFM and Radiance decode to native float rasters.
 
 ### Raster and zencodec-native API
 
-- Each enabled format exposes a canonical `<Fmt>EncoderConfig` /
-  `<Fmt>DecoderConfig` pair (implementing `zencodec` 0.2 traits under the
-  `zencodec` feature) alongside one lightweight `encode_<fmt>` /
-  `decode_<fmt>` free-function pair sharing the same options, limits,
-  validation, and cancellation. Format-specific helpers live in the `pnm`,
-  `bmp`, `dib`, `tga`, and `ico` modules.
+- Each enabled format exposes one canonical `<Fmt>EncoderConfig` /
+  `<Fmt>DecoderConfig` pair implementing `zencodec` 0.2 traits unconditionally
+  (`cfg.encode(view)`, `cfg.decode(&bytes)`, `cfg.probe(&bytes)`, and
+  `cfg.job()...` for limits, cancellation, streaming/row IO, and inventory),
+  removing the redundant per-format `encode_<fmt>` / `decode_<fmt>` free
+  functions. Format-specific helpers live in the `pnm`, `bmp`, `dib`, `tga`,
+  and `ico` modules.
+- Split `zenpixels-convert` out behind an opt-in `convert` feature (excluded
+  from `default` and `all`) so standalone format builds stay lean and
+  dependency-light while keeping one unified API path.
 - Encoders accept `zenpixels` views and expose explicit named canonical packed
   byte-slice convenience methods (`encode_rgb8_srgb`, `encode_rgba8_srgb`,
   `encode_gray8_srgb`, `encode_rgba16_ne_srgb`, `encode_rgbf32_ne_linear`) on
   both configs and `zencodec` encoders, validating dimensions, overflow, exact
   length, alignment, limits, and cancellation.
-- Decoders return `PixelBuf` or, for `decode`, `decode_with_limits`, and
-  `decode_pnm`, `PixelCow` so binary PNM/PAM with `MAXVAL=255` can still borrow
-  input bytes zero-copy. `decode_into` accepts a matching `PixelViewMut`.
+- `decode`, `decode_with_limits`, and `pnm::decode_borrowed` return `PixelCow`
+  so binary PNM/PAM with `MAXVAL=255` can still borrow input bytes zero-copy.
+  `DecoderConfig::decode` returns an owned `DecodeOutput`. `decode_into` accepts
+  a matching `PixelViewMut`.
 - Removed legacy raw pixel/layout entry points and redundant root aliases;
-  `zencodec` no longer pulls `rgb`, `imgref`, or direct `linear-srgb`, keeping
-  standalone format builds lightweight.
+  the default codec graph no longer pulls `rgb`, `imgref`, `zenpixels-convert`,
+  or direct `linear-srgb`, keeping standalone format builds lightweight.
 - Netpbm MAXVAL reduction and Radiance shared-exponent quantization are
   rejected by default. Enable them through the format's sample policy.
   Netpbm also has separate opt-ins for alpha discard and RGB luma reduction.
+  For general lossy conversions, convert explicitly with `zenpixels-convert`
+  (`ConvertPolicy::codec_fit()`, `ConvertPolicy::permissive()`, or
+  `ConvertPolicy::display_sdr_bt2408()`).
 
 ### Format support
 

@@ -46,14 +46,12 @@ fn build_1bpp_9x3() -> Vec<u8> {
 
 #[test]
 fn one_bpp_unaligned_row_stride_decodes_correctly() {
+    use zenbitmaps::DecoderConfig as _;
     let bmp = build_1bpp_9x3();
-    let img = zenbitmaps::decode_bmp(
-        &bmp,
-        &zenbitmaps::BmpDecoderConfig::new(),
-        enough::Unstoppable,
-    )
-    .expect("decode");
-    let px = img.as_view().as_contiguous_bytes().unwrap();
+    let img = zenbitmaps::BmpDecoderConfig::new()
+        .decode(&bmp)
+        .expect("decode");
+    let px = img.pixels().as_contiguous_bytes().unwrap();
     let w = 9usize;
     let comps = px.len() / (w * 3);
     assert_eq!(comps * w * 3, px.len(), "unexpected layout: {}", px.len());

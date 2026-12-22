@@ -6,7 +6,6 @@
     feature = "tga",
     feature = "hdr"
 ))]
-#![cfg(feature = "zencodec")]
 
 use enough::Unstoppable;
 #[cfg(feature = "farbfeld")]

@@ -1,13 +1,13 @@
 //! QOI through the sans-I/O contract versus the one-shot paths.
 //!
-//! Decode: `decode_qoi` (one-shot) against the incremental step decoder driven
+//! Decode: `QoiDecoderConfig::decode` (one-shot) against the incremental step decoder driven
 //! from a slice in one piece, in 64 KiB chunks, and through the stream
-//! pump. Encode: `encode_qoi` against `Encoder::encode` and streaming
+//! pump. Encode: `QoiEncoderConfig::encode` against `Encoder::encode` and streaming
 //! `push_rows` in 16-row and 1-row strips. Transcode: one-shot decode plus
 //! one-shot encode against incremental step decode straight into the streaming
 //! encoder through `EncoderSink` (no intermediate image).
 //!
-//! `cargo bench --bench sansio_qoi --features all,zencodec,std`
+//! `cargo bench --bench sansio_qoi --features all,std`
 //!
 //! Every group is capped at 2 s and 40 rounds, so the whole grid (27
 //! groups, up to 4096x4096) finishes in a few minutes. Narrow it with
@@ -140,17 +140,8 @@ zenbench::main!(|suite| {
                     g.config()
                         .max_time(std::time::Duration::from_secs(2))
                         .max_rounds(40);
-                    g.bench("one-shot decode_qoi", move |b| {
-                        b.iter(|| {
-                            black_box(
-                                zenbitmaps::decode_qoi(
-                                    encoded,
-                                    &QoiDecoderConfig::new(),
-                                    Unstoppable,
-                                )
-                                .unwrap(),
-                            )
-                        })
+                    g.bench("one-shot QoiDecoderConfig::decode", move |b| {
+                        b.iter(|| black_box(QoiDecoderConfig::new().decode(encoded).unwrap()))
                     });
                     g.bench("step, whole slice", move |b| {
                         b.iter(|| black_box(decode_incremental(encoded, usize::MAX)))
@@ -212,19 +203,8 @@ zenbench::main!(|suite| {
                     .max_rounds(40);
                 g.bench("one-shot decode + encode", move |b| {
                     b.iter(|| {
-                        let out =
-                            zenbitmaps::decode_qoi(encoded, &QoiDecoderConfig::new(), Unstoppable)
-                                .unwrap();
-                        black_box(
-                            crate::pixel_fixtures::encode_qoi(
-                                out.as_view().as_contiguous_bytes().unwrap(),
-                                side,
-                                side,
-                                zenpixels::SampleLayout::RGBA8,
-                                Unstoppable,
-                            )
-                            .unwrap(),
-                        )
+                        let out = QoiDecoderConfig::new().decode(encoded).unwrap();
+                        black_box(QoiEncoderConfig::new().encode(out.pixels()).unwrap())
                     })
                 });
                 g.bench("step -> EncoderSink, whole slice", move |b| {

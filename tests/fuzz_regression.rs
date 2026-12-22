@@ -60,21 +60,15 @@ fn fuzz_regression() {
     assert_corpus_present();
     RegressionSuite::new("fuzz/regression")
         .target("decode", |input| {
+            #[cfg(any(feature = "bmp", feature = "farbfeld"))]
+            use zenbitmaps::DecoderConfig as _;
             let _ = zenbitmaps::decode(input, enough::Unstoppable);
             #[cfg(feature = "bmp")]
             {
-                let _ = zenbitmaps::decode_bmp(
-                    input,
-                    &zenbitmaps::BmpDecoderConfig::new(),
-                    enough::Unstoppable,
-                );
+                let _ = zenbitmaps::BmpDecoderConfig::new().decode(input);
             }
             #[cfg(feature = "farbfeld")]
-            let _ = zenbitmaps::decode_farbfeld(
-                input,
-                &zenbitmaps::FarbfeldDecoderConfig::new(),
-                enough::Unstoppable,
-            );
+            let _ = zenbitmaps::FarbfeldDecoderConfig::new().decode(input);
         })
         .target("roundtrip", |_input| {
             // Mirror the typed encoder paths in fuzz/fuzz_targets/fuzz_roundtrip.rs, INCLUDING the
@@ -84,16 +78,13 @@ fn fuzz_regression() {
             // back to 3 bytes). The asserts ARE the regression gate.
             #[cfg(feature = "pnm")]
             {
-                use zenbitmaps::decode;
+                use zenbitmaps::{EncoderConfig as _, PnmEncoderConfig, PnmVariant, decode};
                 if let Ok(decoded) = decode(_input, enough::Unstoppable)
-                    && let Ok(reencoded) = zenbitmaps::encode_pnm(
-                        decoded.as_view(),
-                        &zenbitmaps::PnmEncoderConfig::new()
-                            .with_variant(zenbitmaps::PnmVariant::Pam),
-                        enough::Unstoppable,
-                    )
+                    && let Ok(reencoded) = PnmEncoderConfig::new()
+                        .with_variant(PnmVariant::Pam)
+                        .encode(decoded.as_view())
                 {
-                    let decoded2 = decode(&reencoded, enough::Unstoppable)
+                    let decoded2 = decode(reencoded.data(), enough::Unstoppable)
                         .expect("re-encoded PAM must decode");
                     assert_eq!(
                         decoded.as_view().as_contiguous_bytes().unwrap(),
@@ -115,29 +106,27 @@ fn fuzz_regression() {
 #[cfg(feature = "bmp")]
 fn assert_bmp_roundtrip(input: &[u8]) {
     use zenbitmaps::{
-        BmpDecoderConfig, BmpEncoderConfig, bmp::BmpGrayEncoding, decode_bmp, encode_bmp,
+        BmpDecoderConfig, BmpEncoderConfig, DecoderConfig as _, EncoderConfig as _,
+        bmp::BmpGrayEncoding,
     };
 
-    let Ok(decoded) = decode_bmp(input, &BmpDecoderConfig::new(), enough::Unstoppable) else {
+    let Ok(decoded) = BmpDecoderConfig::new().decode(input) else {
         return;
     };
-    let Ok(reencoded) = encode_bmp(
-        decoded.as_view(),
-        &BmpEncoderConfig::new(),
-        enough::Unstoppable,
-    ) else {
+    let Ok(reencoded) = BmpEncoderConfig::new().encode(decoded.pixels()) else {
         return;
     };
-    let decoded2 = decode_bmp(&reencoded, &BmpDecoderConfig::new(), enough::Unstoppable)
+    let decoded2 = BmpDecoderConfig::new()
+        .decode(reencoded.data())
         .expect("re-encoded BMP must decode");
 
     assert_eq!(decoded.width(), decoded2.width());
     assert_eq!(decoded.height(), decoded2.height());
-    let src = decoded.as_view().as_contiguous_bytes().unwrap();
-    let dst = decoded2.as_view().as_contiguous_bytes().unwrap();
+    let src = decoded.pixels().as_contiguous_bytes().unwrap();
+    let dst = decoded2.pixels().as_contiguous_bytes().unwrap();
 
-    if decoded.format().layout().bytes_per_pixel() == 1 {
-        assert_eq!(decoded2.format().layout().bytes_per_pixel(), 3);
+    if decoded.pixel_format().layout().bytes_per_pixel() == 1 {
+        assert_eq!(decoded2.pixel_format().layout().bytes_per_pixel(), 3);
         assert_eq!(dst.len(), src.len() * 3);
         let (pixels, rem) = dst.as_chunks::<3>();
         assert!(rem.is_empty());
@@ -145,18 +134,17 @@ fn assert_bmp_roundtrip(input: &[u8]) {
             assert_eq!(rgb, &[y, y, y], "BMP palette gray roundtrip pixel mismatch");
         }
 
-        let implicit = encode_bmp(
-            decoded.as_view(),
-            &BmpEncoderConfig::new().with_gray_encoding(BmpGrayEncoding::Implicit),
-            enough::Unstoppable,
-        )
-        .expect("implicit Gray8 BMP encode must succeed");
-        let decoded_implicit = decode_bmp(&implicit, &BmpDecoderConfig::new(), enough::Unstoppable)
+        let implicit = BmpEncoderConfig::new()
+            .with_gray_encoding(BmpGrayEncoding::Implicit)
+            .encode(decoded.pixels())
+            .expect("implicit Gray8 BMP encode must succeed");
+        let decoded_implicit = BmpDecoderConfig::new()
+            .decode(implicit.data())
             .expect("re-encoded implicit Gray8 BMP must decode");
-        assert_eq!(decoded.format(), decoded_implicit.format());
+        assert_eq!(decoded.pixel_format(), decoded_implicit.pixel_format());
         assert_eq!(
             src,
-            decoded_implicit.as_view().as_contiguous_bytes().unwrap(),
+            decoded_implicit.pixels().as_contiguous_bytes().unwrap(),
             "BMP implicit gray roundtrip pixel mismatch"
         );
         assert_eq!(decoded.width(), decoded_implicit.width());

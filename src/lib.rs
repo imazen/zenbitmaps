@@ -9,21 +9,22 @@
 //! ## Architecture
 //!
 //! Each enabled format exposes a canonical `<Fmt>EncoderConfig` / `<Fmt>DecoderConfig`
-//! pair (implementing `zencodec` 0.2 traits when the `zencodec` feature is enabled)
-//! together with a lightweight typed free-function pair (`encode_<fmt>` / `decode_<fmt>`)
-//! over the same options, validation, limits, and cancellation. Direct `encode_<fmt>`
-//! and streaming `RowEncoder` (PNM, farbfeld, QOI, HDR) preserve the caller's declared
-//! pixel layout; one-shot `zencodec` `Encoder::encode` (and full-frame buffered BMP/TGA
-//! `RowEncoder` at finish) may additionally apply lossless dead-lane compaction
-//! (dropping provably all-opaque alpha or chroma-free RGB when no explicit container
-//! variant pins the layout).
+//! pair implementing `zencodec` 0.2 traits unconditionally:
 //!
-//! Where a format has a canonical packed byte layout (for example 8-bit sRGB RGB/RGBA
-//! or native-endian 16-bit/f32 samples), `<Fmt>EncoderConfig` (and `<Fmt>Encoder` with
-//! `zencodec`) provides explicit named byte-slice encode methods such as
-//! `encode_rgb8_srgb`, `encode_rgba8_srgb`, `encode_gray8_srgb`, `encode_rgba16_ne_srgb`,
-//! and `encode_rgbf32_ne_linear` that validate dimensions, overflow, exact byte length,
-//! and alignment before running the same encoding policy.
+//! - One-shot encode/decode: `cfg.encode(view)` / `cfg.decode(&bytes)`
+//! - Limits, cancellation, row/incremental/streaming I/O, and inventory: `cfg.job()...`
+//! - Canonical packed byte-slice helpers directly on the config (and encoder), such as
+//!   `encode_rgb8_srgb`, `encode_rgba8_srgb`, `encode_gray8_srgb`,
+//!   `encode_rgba16_ne_srgb`, and `encode_rgbf32_ne_linear`
+//!
+//! Automatic pixel conversion is opt-in via the `convert` feature (`zenpixels-convert`).
+//! Without `convert`, each codec accepts its exact native `PixelFormat`s (reporting the
+//! accepted list and how to opt in when given another format) and delivers native decoded
+//! formats with minimal dependencies and binary size. Enabling `convert` adds automatic
+//! lossless encode adaptation, dead-lane compaction, and decode preference negotiation;
+//! lossy conversions (such as bit-depth reduction or alpha removal) are always explicit
+//! via `zenpixels-convert` (`ConvertPolicy::permissive()`) or format-specific opt-in
+//! policies.
 //!
 //! Format-specific container or raw-code operations live in their format modules:
 //! `pnm`, `bmp`, `dib`, `tga`, and `ico`.
@@ -35,18 +36,18 @@
 //! ```
 //! # #[cfg(feature = "pnm")]
 //! # {
-//! use zenbitmaps::{PnmDecoderConfig, PnmEncoderConfig, Unstoppable, decode_pnm, encode_pnm};
+//! use zenbitmaps::{DecoderConfig, EncoderConfig, PnmDecoderConfig, PnmEncoderConfig, Unstoppable};
 //! use zenpixels::{PixelFormat, PixelView};
 //!
 //! let samples = [255u8, 0, 0, 0, 255, 0];
 //! let view = PixelView::from_bytes(&samples, 2, 1, PixelFormat::RGB8_SRGB)?;
-//! let encoded = encode_pnm(view, &PnmEncoderConfig::new(), Unstoppable)?;
-//! let decoded = decode_pnm(&encoded, &PnmDecoderConfig::new(), Unstoppable)?;
-//! assert_eq!(decoded.as_view().row(0), &samples);
+//! let encoded = PnmEncoderConfig::new().encode(view)?;
+//! let decoded = PnmDecoderConfig::new().decode(encoded.data())?;
+//! assert_eq!(decoded.pixels().row(0), &samples);
 //!
 //! // Canonical packed byte-slice option over the same config and policy:
 //! let encoded_bytes = PnmEncoderConfig::new().encode_rgb8_srgb(&samples, 2, 1, Unstoppable)?;
-//! assert_eq!(encoded_bytes, encoded);
+//! assert_eq!(encoded_bytes, encoded.data());
 //! # }
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
@@ -70,10 +71,10 @@
 //!
 //! ## Zero-Copy Decoding
 //!
-//! For binary PNM/PAM files with `MAXVAL=255` (the common case), `decode_pnm`
-//! and [`decode`] return `PixelCow::Borrowed` pointing directly into the input
-//! slice with no allocation or copy. Formats requiring transformation (BMP row
-//! flip, farbfeld endian swap, QOI/TGA/HDR/ICO) return owned `PixelBuf` rasters.
+//! For binary PNM/PAM files with `MAXVAL=255` (the common case), [`decode`]
+//! (and `pnm::decode_borrowed`) return `PixelCow::Borrowed` pointing directly
+//! into the input slice with no allocation or copy. `DecoderConfig::decode`
+//! returns an owned `DecodeOutput` (`PixelBuf`).
 //!
 //! ## Cooperative Cancellation & Resource Limits
 //!
@@ -173,17 +174,14 @@ pub mod ico;
 #[cfg(any(feature = "dib-png", feature = "dib-jpeg"))]
 pub mod dib;
 
-#[cfg(all(
-    feature = "zencodec",
-    any(
-        feature = "pnm",
-        feature = "farbfeld",
-        feature = "bmp",
-        feature = "hdr",
-        feature = "qoi",
-        feature = "tga",
-        feature = "ico",
-    ),
+#[cfg(any(
+    feature = "pnm",
+    feature = "farbfeld",
+    feature = "bmp",
+    feature = "hdr",
+    feature = "qoi",
+    feature = "tga",
+    feature = "ico",
 ))]
 mod codec;
 #[cfg(all(
@@ -206,7 +204,7 @@ pub use limits::Limits;
 pub use pixel::ImageFormat;
 #[cfg(any(
     feature = "pnm",
-    all(feature = "farbfeld", feature = "zencodec"),
+    feature = "farbfeld",
     feature = "bmp",
     feature = "qoi",
     feature = "tga",
@@ -216,6 +214,13 @@ use pixel::PixelLayout;
 /// Re-export of [`whereat::At`] so callers can name the public error type
 /// `At<BitmapError>` without depending on `whereat` directly.
 pub use whereat::At;
+/// Re-export of [`zencodec`] and its core codec traits so callers can use
+/// `Config::new().encode(...)` / `.decode(...)` / `.job()` without adding a
+/// separate `zencodec` dependency.
+pub use zencodec;
+pub use zencodec::decode::{Decode, DecodeJob, DecodeOutput, DecoderConfig};
+pub use zencodec::encode::{EncodeJob, EncodeOutput, Encoder, EncoderConfig, RowEncoder};
+pub use zencodec::{CodecError, ResourceLimits, SharedPulse};
 
 // ── Per-format configs & format option types (unconditional per format) ──
 
@@ -254,29 +259,29 @@ pub use ico::{IcoDecoderConfig, IcoEncoderConfig, IcoEntryFormat, IcoEntrySelect
 
 // ── zencodec jobs, encoders, decoders, and collection adapters ───────────
 
-#[cfg(all(feature = "zencodec", feature = "pnm"))]
+#[cfg(feature = "pnm")]
 pub use codec::{PnmDecodeJob, PnmDecoder, PnmEncodeJob, PnmEncoder, PnmRowEncoder};
 
-#[cfg(all(feature = "zencodec", feature = "bmp"))]
+#[cfg(feature = "bmp")]
 pub use codec::{BmpDecodeJob, BmpDecoder, BmpEncodeJob, BmpEncoder, BmpRowEncoder};
 
-#[cfg(all(feature = "zencodec", feature = "farbfeld"))]
+#[cfg(feature = "farbfeld")]
 pub use codec::{
     FarbfeldDecodeJob, FarbfeldDecoder, FarbfeldEncodeJob, FarbfeldEncoder, FarbfeldRowEncoder,
 };
 
-#[cfg(all(feature = "zencodec", feature = "qoi"))]
+#[cfg(feature = "qoi")]
 pub use codec::{
     QoiDecodeJob, QoiDecoder, QoiEncodeJob, QoiEncoder, QoiIncrementalDecoder, QoiRowEncoder,
 };
 
-#[cfg(all(feature = "zencodec", feature = "hdr"))]
+#[cfg(feature = "hdr")]
 pub use codec::{HdrDecodeJob, HdrDecoder, HdrEncodeJob, HdrEncoder, HdrRowEncoder};
 
-#[cfg(all(feature = "zencodec", feature = "tga"))]
+#[cfg(feature = "tga")]
 pub use codec::{TgaDecodeJob, TgaDecoder, TgaEncodeJob, TgaEncoder, TgaRowEncoder};
 
-#[cfg(all(feature = "zencodec", feature = "ico"))]
+#[cfg(feature = "ico")]
 pub use codec::{
     IcoCollectionConfig, IcoDecodeJob, IcoDecoder, IcoEncodeJob, IcoEncoder, IcoRowEncoder,
 };
@@ -555,149 +560,6 @@ fn decode_raster_auto<'a>(
         }
         None => Err(at!(BitmapError::UnrecognizedFormat)),
     }
-}
-
-// ── Lightweight typed encode/decode pair per format ──────────────────
-
-/// Encode a zenpixels view as PNM/PAM/PFM using [`PnmEncoderConfig`].
-#[cfg(feature = "pnm")]
-pub fn encode_pnm(
-    pixels: zenpixels::PixelView<'_>,
-    config: &PnmEncoderConfig,
-    stop: impl Stop,
-) -> Result<alloc::vec::Vec<u8>> {
-    pnm::encode_with_config(pixels, config, &stop)
-}
-
-/// Decode PNM/PAM/PFM using [`PnmDecoderConfig`], borrowing pixels zero-copy
-/// for binary P5/P6/P7 images with `MAXVAL=255`.
-#[cfg(feature = "pnm")]
-pub fn decode_pnm<'a>(
-    data: &'a [u8],
-    config: &PnmDecoderConfig,
-    stop: impl Stop,
-) -> Result<zenpixels::PixelCow<'a>> {
-    pnm::decode_with_config(data, config, &stop)
-}
-
-/// Encode a zenpixels view as farbfeld using [`FarbfeldEncoderConfig`].
-#[cfg(feature = "farbfeld")]
-pub fn encode_farbfeld(
-    pixels: zenpixels::PixelView<'_>,
-    config: &FarbfeldEncoderConfig,
-    stop: impl Stop,
-) -> Result<alloc::vec::Vec<u8>> {
-    farbfeld::encode_with_config(pixels, config, &stop)
-}
-
-/// Decode farbfeld to native-endian sRGB RGBA16 pixels using [`FarbfeldDecoderConfig`].
-#[cfg(feature = "farbfeld")]
-pub fn decode_farbfeld(
-    data: &[u8],
-    config: &FarbfeldDecoderConfig,
-    stop: impl Stop,
-) -> Result<zenpixels::PixelBuf> {
-    farbfeld::decode_with_config(data, config, &stop)
-}
-
-/// Encode a zenpixels view as BMP using [`BmpEncoderConfig`].
-#[cfg(feature = "bmp")]
-pub fn encode_bmp(
-    pixels: zenpixels::PixelView<'_>,
-    config: &BmpEncoderConfig,
-    stop: impl Stop,
-) -> Result<alloc::vec::Vec<u8>> {
-    bmp::encode_with_config(pixels, config, &stop)
-}
-
-/// Decode BMP (including embedded `BI_PNG`/`BI_JPEG` when enabled) using [`BmpDecoderConfig`].
-#[cfg(feature = "bmp")]
-pub fn decode_bmp(
-    data: &[u8],
-    config: &BmpDecoderConfig,
-    stop: impl Stop,
-) -> Result<zenpixels::PixelBuf> {
-    bmp::decode_with_config(data, config, &stop)
-}
-
-/// Encode a zenpixels view as QOI using [`QoiEncoderConfig`].
-#[cfg(feature = "qoi")]
-pub fn encode_qoi(
-    pixels: zenpixels::PixelView<'_>,
-    config: &QoiEncoderConfig,
-    stop: impl Stop,
-) -> Result<alloc::vec::Vec<u8>> {
-    qoi::encode_with_config(pixels, config, &stop)
-}
-
-/// Decode QOI using [`QoiDecoderConfig`] (strict end-marker validation by default).
-#[cfg(feature = "qoi")]
-pub fn decode_qoi(
-    data: &[u8],
-    config: &QoiDecoderConfig,
-    stop: impl Stop,
-) -> Result<zenpixels::PixelBuf> {
-    qoi::decode_with_config(data, config, &stop)
-}
-
-/// Encode a zenpixels view as TGA using [`TgaEncoderConfig`].
-#[cfg(feature = "tga")]
-pub fn encode_tga(
-    pixels: zenpixels::PixelView<'_>,
-    config: &TgaEncoderConfig,
-    stop: impl Stop,
-) -> Result<alloc::vec::Vec<u8>> {
-    tga::encode_with_config(pixels, config, &stop)
-}
-
-/// Decode TGA using [`TgaDecoderConfig`] (honoring TGA 2.0 extension color and alpha by default).
-#[cfg(feature = "tga")]
-pub fn decode_tga(
-    data: &[u8],
-    config: &TgaDecoderConfig,
-    stop: impl Stop,
-) -> Result<zenpixels::PixelBuf> {
-    tga::decode_with_config(data, config, &stop)
-}
-
-/// Encode a zenpixels view as Radiance HDR using [`HdrEncoderConfig`].
-#[cfg(feature = "hdr")]
-pub fn encode_hdr(
-    pixels: zenpixels::PixelView<'_>,
-    config: &HdrEncoderConfig,
-    stop: impl Stop,
-) -> Result<alloc::vec::Vec<u8>> {
-    hdr::encode_with_config(pixels, config, &stop)
-}
-
-/// Decode Radiance HDR using [`HdrDecoderConfig`].
-#[cfg(feature = "hdr")]
-pub fn decode_hdr(
-    data: &[u8],
-    config: &HdrDecoderConfig,
-    stop: impl Stop,
-) -> Result<zenpixels::PixelBuf> {
-    hdr::decode_with_config(data, config, &stop)
-}
-
-/// Encode a single-entry Windows ICO (1..=256 pixels) using [`IcoEncoderConfig`].
-#[cfg(feature = "ico")]
-pub fn encode_ico(
-    pixels: zenpixels::PixelView<'_>,
-    config: &IcoEncoderConfig,
-    stop: impl Stop,
-) -> Result<alloc::vec::Vec<u8>> {
-    ico::encode_with_config(pixels, config, &stop)
-}
-
-/// Decode one selected entry from a Windows ICO using [`IcoDecoderConfig`].
-#[cfg(feature = "ico")]
-pub fn decode_ico(
-    data: &[u8],
-    config: &IcoDecoderConfig,
-    stop: impl Stop,
-) -> Result<zenpixels::PixelBuf> {
-    ico::decode_with_config(data, config, &stop)
 }
 
 #[cfg(any(

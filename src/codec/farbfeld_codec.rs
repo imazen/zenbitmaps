@@ -319,14 +319,33 @@ impl FarbfeldEncoder {
         let w = pixels.width();
         let h = pixels.height();
 
-        if let Some(limits) = self.effective_limits() {
-            limits.check(w, h).map_err(zencodec::CodecError::of)?;
-            let exact = crate::farbfeld::encoded_size(w, h).map_err(zencodec::CodecError::of)?;
-            crate::limits::check_encode_memory(exact, Some(&limits))
+        let limits = self.effective_limits();
+        let exact = crate::farbfeld::encoded_size(w, h).map_err(zencodec::CodecError::of)?;
+        if let Some(ref lim) = limits {
+            lim.check(w, h).map_err(zencodec::CodecError::of)?;
+            crate::limits::check_encode_memory(exact, Some(lim))
                 .map_err(zencodec::CodecError::of)?;
         }
 
         super::validate_carrier_free_encode_color(desc, self.policy, &FF_ENCODE_CAPS)?;
+        if !super::is_encode_format_supported(desc, FF_ENCODE_FORMATS)
+            && let Some(buf) = super::convert_for_encode_bounded(
+                &pixels,
+                FF_ENCODE_FORMATS,
+                limits.as_ref(),
+                exact,
+                stop,
+            )?
+        {
+            let held = buf.held_bytes();
+            if let Some(ref lim) = limits {
+                crate::limits::check_encode_memory(exact.saturating_add(held), Some(lim))
+                    .map_err(zencodec::CodecError::of)?;
+            }
+            let encoded = crate::farbfeld::encode_view(buf.as_view(), stop)
+                .map_err(zencodec::CodecError::of)?;
+            return Ok(EncodeOutput::new(encoded, ImageFormat::Farbfeld));
+        }
         let _ = farbfeld_layout(desc)?;
         super::validate_encode_opacity(&pixels, stop)?;
 

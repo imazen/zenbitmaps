@@ -44,10 +44,13 @@ jobs:
 
       - name: Test PNM and farbfeld independently
         run: |
-          cargo test --locked --no-default-features --features pnm,zencodec
-          cargo test --locked --no-default-features --features farbfeld,zencodec
+          cargo test --locked --no-default-features --features pnm
+          cargo test --locked --no-default-features --features farbfeld
+          cargo test --locked --no-default-features --features pnm,convert
       - name: Shared contracts without inventory
-        run: cargo test --features all,zencodec --test shared_contracts
+        run: |
+          cargo test --features all --test shared_contracts
+          cargo test --features all,convert --test shared_contracts
 
       - name: Test (bmp feature)
         run: cargo test --features bmp
@@ -84,8 +87,10 @@ jobs:
       - name: Check (imgref)
         run: cargo check --features imgref
 
-      - name: Check (zencodec)
-        run: cargo check --features zencodec
+      - name: Check (convert)
+        run: |
+          cargo check --features convert
+          cargo check --no-default-features --features pnm,convert
 
       - name: Check (all)
         run: cargo check --features all
@@ -148,8 +153,11 @@ jobs:
       - name: Clippy
         run: cargo clippy --locked --all-targets -- -D warnings
 
-      - name: Clippy (zencodec)
-        run: cargo clippy --locked --all-targets --features zencodec -- -D warnings
+      - name: Clippy (convert)
+        run: cargo clippy --locked --all-targets --features convert -- -D warnings
+
+      - name: Clippy (all without convert)
+        run: cargo clippy --locked --all-targets --features all -- -D warnings
 
       - name: Clippy (standalone PNM and farbfeld inventory)
         run: |

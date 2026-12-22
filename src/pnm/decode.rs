@@ -664,7 +664,6 @@ pub(crate) fn normalize_u16(value: u32, maxval: u32) -> u16 {
 }
 
 /// Decode one binary PBM (P4) row (`w.div_ceil(8)` bytes) directly into `dst` (`w` bytes).
-#[cfg(feature = "zencodec")]
 pub(crate) fn decode_p4_row_into(src_row: &[u8], w: usize, dst: &mut [u8]) {
     for (col, out) in dst.iter_mut().enumerate().take(w) {
         let byte_idx = col / 8;

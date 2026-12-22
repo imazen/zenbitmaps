@@ -1,10 +1,10 @@
 //! Full BMP image format decoder and encoder.
 //!
-//! Use top-level [`crate::encode_bmp`], [`crate::decode_bmp`],
-//! [`crate::BmpEncoderConfig`], and [`crate::BmpDecoderConfig`] for standard BMP
-//! encoding and decoding. Specialized BMP operations (metadata probing, native
-//! BGR decode, calibrated/linked color resolution, indexed/bitfields/OS/2 writers,
-//! and BMP arrays) live in this module.
+//! Use top-level [`crate::BmpEncoderConfig`] and [`crate::BmpDecoderConfig`]
+//! (via `EncoderConfig::encode` / `DecoderConfig::decode` or `.job()`) for
+//! standard BMP encoding and decoding. Specialized BMP operations (metadata
+//! probing, native BGR decode, calibrated/linked color resolution,
+//! indexed/bitfields/OS/2 writers, and BMP arrays) live in this module.
 
 pub(crate) mod array;
 pub(crate) mod color;
@@ -38,12 +38,11 @@ use zenpixels::{PixelBuf, PixelFormat, PixelView};
 /// bottom-up row order, physical resolution (`pels_per_meter`), and active
 /// RGB ICC profiles (V5).
 ///
-/// With the `zencodec` feature enabled, also implements `zencodec::encode::EncoderConfig`.
+/// Implements [`zencodec::encode::EncoderConfig`].
 #[derive(Clone, Debug)]
 pub struct BmpEncoderConfig {
     pub(crate) options: BmpRasterOptions,
     pub(crate) limits: Option<Limits>,
-    #[cfg(feature = "zencodec")]
     pub(crate) decode_complexity: Option<zencodec::encode::DecodeComplexity>,
 }
 
@@ -59,7 +58,6 @@ impl BmpEncoderConfig {
         Self {
             options: BmpRasterOptions::new(),
             limits: None,
-            #[cfg(feature = "zencodec")]
             decode_complexity: None,
         }
     }
@@ -137,7 +135,7 @@ impl BmpEncoderConfig {
 
 /// Decoding configuration for BMP format.
 ///
-/// With the `zencodec` feature enabled, also implements `zencodec::decode::DecoderConfig`.
+/// Implements [`zencodec::decode::DecoderConfig`].
 #[derive(Clone, Debug)]
 pub struct BmpDecoderConfig {
     pub(crate) limits: Option<Limits>,
@@ -201,23 +199,6 @@ pub(crate) fn encode_with_config(
     let out = encode::encode_view(pixels, config.options, stop)?;
     crate::limits::check_encode_memory(out.len(), config.limits.as_ref())?;
     Ok(out)
-}
-
-pub(crate) fn decode_with_config(
-    data: &[u8],
-    config: &BmpDecoderConfig,
-    stop: &dyn Stop,
-) -> crate::Result<PixelBuf> {
-    #[cfg(any(feature = "dib-png", feature = "dib-jpeg"))]
-    {
-        crate::embedded::stop_check(stop)?;
-        if let Some(pixels) = crate::dib::decode_embedded_bmp(data, config.limits.as_ref(), stop)? {
-            return Ok(pixels);
-        }
-    }
-    decode_with_permissiveness(data, config.limits.as_ref(), config.permissiveness, stop)?
-        .into_pixel_buf()
-        .map_err(buffer_error)
 }
 
 /// Metadata extracted from a BMP file header.

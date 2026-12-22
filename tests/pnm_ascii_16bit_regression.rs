@@ -9,7 +9,6 @@
 //! Exercises the `zencodec` decode layer (`PnmDecoderConfig`), gated behind the
 //! `zencodec` feature.
 #![cfg(feature = "pnm")]
-#![cfg(feature = "zencodec")]
 
 use std::borrow::Cow;
 

@@ -5,6 +5,69 @@ use enough::Unstoppable;
 use zenbitmaps::*;
 
 #[cfg(feature = "pnm")]
+fn encode_pnm(
+    view: zenpixels::PixelView<'_>,
+    cfg: &PnmEncoderConfig,
+    stop: impl Stop + 'static,
+) -> crate::pixel_fixtures::CodecResult<Vec<u8>> {
+    crate::pixel_fixtures::encode_with(cfg.clone(), view, stop)
+}
+
+#[cfg(feature = "bmp")]
+fn encode_bmp(
+    view: zenpixels::PixelView<'_>,
+    cfg: &BmpEncoderConfig,
+    stop: impl Stop + 'static,
+) -> crate::pixel_fixtures::CodecResult<Vec<u8>> {
+    crate::pixel_fixtures::encode_with(cfg.clone(), view, stop)
+}
+
+#[cfg(feature = "bmp")]
+fn decode_bmp(
+    data: &[u8],
+    cfg: &BmpDecoderConfig,
+    stop: impl Stop + 'static,
+) -> crate::pixel_fixtures::CodecResult<zenpixels::PixelBuf> {
+    crate::pixel_fixtures::decode_with(cfg.clone(), data, stop)
+}
+
+#[cfg(feature = "farbfeld")]
+fn decode_farbfeld(
+    data: &[u8],
+    cfg: &FarbfeldDecoderConfig,
+    stop: impl Stop + 'static,
+) -> crate::pixel_fixtures::CodecResult<zenpixels::PixelBuf> {
+    crate::pixel_fixtures::decode_with(cfg.clone(), data, stop)
+}
+
+#[cfg(feature = "qoi")]
+fn decode_qoi(
+    data: &[u8],
+    cfg: &QoiDecoderConfig,
+    stop: impl Stop + 'static,
+) -> crate::pixel_fixtures::CodecResult<zenpixels::PixelBuf> {
+    crate::pixel_fixtures::decode_with(cfg.clone(), data, stop)
+}
+
+#[cfg(feature = "tga")]
+fn decode_tga(
+    data: &[u8],
+    cfg: &TgaDecoderConfig,
+    stop: impl Stop + 'static,
+) -> crate::pixel_fixtures::CodecResult<zenpixels::PixelBuf> {
+    crate::pixel_fixtures::decode_with(cfg.clone(), data, stop)
+}
+
+#[cfg(feature = "hdr")]
+fn decode_hdr(
+    data: &[u8],
+    cfg: &HdrDecoderConfig,
+    stop: impl Stop + 'static,
+) -> crate::pixel_fixtures::CodecResult<zenpixels::PixelBuf> {
+    crate::pixel_fixtures::decode_with(cfg.clone(), data, stop)
+}
+
+#[cfg(feature = "pnm")]
 #[test]
 fn ppm_roundtrip_rgb8() {
     let w = 4;
@@ -179,7 +242,7 @@ fn p3_ascii_ppm_16bit_retains_rgb16() {
     assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap(), expected);
 
     // The exact fuzz invariant: PAM re-encode → re-decode is pixel-lossless.
-    let pam = zenbitmaps::encode_pnm(
+    let pam = encode_pnm(
         decoded.as_view(),
         &zenbitmaps::PnmEncoderConfig::new().with_variant(zenbitmaps::PnmVariant::Pam),
         Unstoppable,
@@ -526,13 +589,20 @@ fn encode_pam_gray16_cancellation_in_loop() {
     for i in 0..80u16 {
         native.extend_from_slice(&i.to_ne_bytes());
     }
-    let stop = StopAfter::new(2);
-    let result =
-        crate::pixel_fixtures::encode_pam(&native, 2, 40, zenpixels::SampleLayout::GRAY16, &stop);
+    let result = crate::pixel_fixtures::encode_pam(
+        &native,
+        2,
+        40,
+        zenpixels::SampleLayout::GRAY16,
+        StopAfter::new(2),
+    );
     assert!(
         matches!(
-            result.as_ref().map_err(|e| e.error()),
-            Err(BitmapError::Cancelled(_))
+            result
+                .as_ref()
+                .err()
+                .and_then(crate::pixel_fixtures::bitmap_error),
+            Some(BitmapError::Cancelled(_))
         ),
         "encode_pam Gray16 must honor cancellation in its byte-swap loop"
     );
@@ -808,8 +878,11 @@ fn encode_pnm_unsupported_layouts_error() {
             Unstoppable
         )
         .as_ref()
-        .map_err(|e| e.error()),
-        Err(BitmapError::UnsupportedVariant(..))
+        .err()
+        .and_then(crate::pixel_fixtures::bitmap_error),
+        Some(BitmapError::UnsupportedOperation(
+            zencodec::UnsupportedOperation::PixelFormat
+        ))
     ));
     // PPM requires RGB samples at this depth.
     assert!(matches!(
@@ -821,8 +894,11 @@ fn encode_pnm_unsupported_layouts_error() {
             Unstoppable
         )
         .as_ref()
-        .map_err(|e| e.error()),
-        Err(BitmapError::UnsupportedVariant(..))
+        .err()
+        .and_then(crate::pixel_fixtures::bitmap_error),
+        Some(BitmapError::UnsupportedOperation(
+            zencodec::UnsupportedOperation::PixelFormat
+        ))
     ));
     // encode_pam rejects float layouts.
     assert!(matches!(
@@ -834,8 +910,11 @@ fn encode_pnm_unsupported_layouts_error() {
             Unstoppable
         )
         .as_ref()
-        .map_err(|e| e.error()),
-        Err(BitmapError::UnsupportedVariant(..))
+        .err()
+        .and_then(crate::pixel_fixtures::bitmap_error),
+        Some(BitmapError::UnsupportedOperation(
+            zencodec::UnsupportedOperation::PixelFormat
+        ))
     ));
     // encode_pfm requires a float layout.
     assert!(matches!(
@@ -847,8 +926,11 @@ fn encode_pnm_unsupported_layouts_error() {
             Unstoppable
         )
         .as_ref()
-        .map_err(|e| e.error()),
-        Err(BitmapError::UnsupportedVariant(..))
+        .err()
+        .and_then(crate::pixel_fixtures::bitmap_error),
+        Some(BitmapError::UnsupportedOperation(
+            zencodec::UnsupportedOperation::PixelFormat
+        ))
     ));
 }
 
@@ -865,8 +947,9 @@ fn encode_pnm_buffer_too_small_errors() {
             Unstoppable
         )
         .as_ref()
-        .map_err(|e| e.error()),
-        Err(BitmapError::BufferTooSmall { .. })
+        .err()
+        .and_then(crate::pixel_fixtures::bitmap_error),
+        Some(BitmapError::BufferTooSmall { .. })
     ));
     // Claims 2×2 Gray8 (4 bytes) but supplies 1.
     assert!(matches!(
@@ -878,8 +961,9 @@ fn encode_pnm_buffer_too_small_errors() {
             Unstoppable
         )
         .as_ref()
-        .map_err(|e| e.error()),
-        Err(BitmapError::BufferTooSmall { .. })
+        .err()
+        .and_then(crate::pixel_fixtures::bitmap_error),
+        Some(BitmapError::BufferTooSmall { .. })
     ));
 }
 
@@ -927,8 +1011,10 @@ fn encode_color_arms_honor_in_loop_cancellation() {
     for r in &attempts {
         assert!(
             matches!(
-                r.as_ref().map_err(|e| e.error()),
-                Err(BitmapError::Cancelled(_))
+                r.as_ref()
+                    .err()
+                    .and_then(crate::pixel_fixtures::bitmap_error),
+                Some(BitmapError::Cancelled(_))
             ),
             "encode color arm must honor in-loop cancellation"
         );
@@ -1876,14 +1962,41 @@ fn qoi_roundtrip_bgra8() {
     let encoded =
         crate::pixel_fixtures::encode_qoi(&bgra, 1, 1, zenpixels::SampleLayout::BGRA8, Unstoppable)
             .unwrap();
-    // QOI stores as RGBA, so decode gives RGBA
     let decoded = decode_qoi(&encoded, &QoiDecoderConfig::new(), Unstoppable).unwrap();
-    assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGBA8);
-    // Should be swizzled: R=200, G=150, B=100, A=255
-    assert_eq!(
-        decoded.as_view().as_contiguous_bytes().unwrap(),
-        &[200, 150, 100, 255]
-    );
+    #[cfg(not(feature = "convert"))]
+    {
+        // Without `convert` compaction, QOI stores RGBA and decodes RGBA.
+        assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGBA8);
+        assert_eq!(
+            decoded.as_view().as_contiguous_bytes().unwrap(),
+            &[200, 150, 100, 255]
+        );
+    }
+    #[cfg(feature = "convert")]
+    {
+        // With `convert`, dead alpha (a=255) compacts to 3-channel RGB8.
+        assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGB8);
+        assert_eq!(
+            decoded.as_view().as_contiguous_bytes().unwrap(),
+            &[200, 150, 100]
+        );
+        // Live alpha stays RGBA8 with swizzled R/G/B/A.
+        let bgra_live = vec![100u8, 150, 200, 128];
+        let enc_live = crate::pixel_fixtures::encode_qoi(
+            &bgra_live,
+            1,
+            1,
+            zenpixels::SampleLayout::BGRA8,
+            Unstoppable,
+        )
+        .unwrap();
+        let dec_live = decode_qoi(&enc_live, &QoiDecoderConfig::new(), Unstoppable).unwrap();
+        assert_eq!(dec_live.format().layout(), zenpixels::SampleLayout::RGBA8);
+        assert_eq!(
+            dec_live.as_view().as_contiguous_bytes().unwrap(),
+            &[200, 150, 100, 128]
+        );
+    }
 }
 
 #[cfg(feature = "qoi")]
@@ -1908,8 +2021,11 @@ fn qoi_limits_reject() {
         Unstoppable,
     );
     assert!(matches!(
-        result.as_ref().map_err(|e| e.error()),
-        Err(BitmapError::LimitExceeded(_))
+        result
+            .as_ref()
+            .err()
+            .and_then(crate::pixel_fixtures::bitmap_error),
+        Some(BitmapError::LimitExceeded(_))
     ));
 }
 
@@ -2130,11 +2246,17 @@ fn qoi_tall_image() {
 #[test]
 fn qoi_large_enough_for_cancellation_check() {
     // 10x32 = 320 pixels, 32 rows — exercises the row%16==0 check path
-    // Use varying pixel data to avoid massive RLE runs
+    // Use varying pixel data (including non-opaque alpha so RGBA stays 4-channel
+    // even under `convert` dead-alpha compaction).
     let pixels: Vec<u8> = (0..10 * 32)
         .flat_map(|i| {
             let v = (i % 256) as u8;
-            [v, v.wrapping_mul(3), v.wrapping_mul(7), 255]
+            [
+                v,
+                v.wrapping_mul(3),
+                v.wrapping_mul(7),
+                if i == 0 { 200 } else { 255 },
+            ]
         })
         .collect();
     let encoded = crate::pixel_fixtures::encode_qoi(
@@ -2241,10 +2363,23 @@ fn qoi_encode_unsupported_layout_gray8() {
         zenpixels::SampleLayout::GRAY8,
         Unstoppable,
     );
-    assert!(matches!(
-        result.as_ref().map_err(|e| e.error()),
-        Err(BitmapError::UnsupportedVariant(..))
-    ));
+    #[cfg(not(feature = "convert"))]
+    {
+        let err = result.unwrap_err();
+        assert!(matches!(
+            crate::pixel_fixtures::bitmap_error(&err),
+            Some(BitmapError::UnsupportedOperation(
+                zencodec::UnsupportedOperation::PixelFormat
+            ))
+        ));
+        assert!(err.to_string().contains("convert"));
+    }
+    #[cfg(feature = "convert")]
+    {
+        let encoded = result.expect("GRAY8 losslessly widens to RGB8 for QOI under convert");
+        let decoded = decode_qoi(&encoded, &QoiDecoderConfig::new(), Unstoppable).unwrap();
+        assert_eq!(decoded.as_view().row(0), &[128, 128, 128]);
+    }
 }
 
 #[cfg(feature = "qoi")]
@@ -2258,8 +2393,13 @@ fn qoi_encode_unsupported_layout_rgba16() {
         Unstoppable,
     );
     assert!(matches!(
-        result.as_ref().map_err(|e| e.error()),
-        Err(BitmapError::UnsupportedVariant(..))
+        result
+            .as_ref()
+            .err()
+            .and_then(crate::pixel_fixtures::bitmap_error),
+        Some(BitmapError::UnsupportedOperation(
+            zencodec::UnsupportedOperation::PixelFormat
+        ))
     ));
 }
 
@@ -2274,8 +2414,13 @@ fn qoi_encode_unsupported_layout_grayf32() {
         Unstoppable,
     );
     assert!(matches!(
-        result.as_ref().map_err(|e| e.error()),
-        Err(BitmapError::UnsupportedVariant(..))
+        result
+            .as_ref()
+            .err()
+            .and_then(crate::pixel_fixtures::bitmap_error),
+        Some(BitmapError::UnsupportedOperation(
+            zencodec::UnsupportedOperation::PixelFormat
+        ))
     ));
 }
 
@@ -2290,8 +2435,13 @@ fn qoi_encode_unsupported_layout_rgbf32() {
         Unstoppable,
     );
     assert!(matches!(
-        result.as_ref().map_err(|e| e.error()),
-        Err(BitmapError::UnsupportedVariant(..))
+        result
+            .as_ref()
+            .err()
+            .and_then(crate::pixel_fixtures::bitmap_error),
+        Some(BitmapError::UnsupportedOperation(
+            zencodec::UnsupportedOperation::PixelFormat
+        ))
     ));
 }
 
@@ -2307,8 +2457,11 @@ fn qoi_encode_buffer_too_small() {
         Unstoppable,
     );
     assert!(matches!(
-        result.as_ref().map_err(|e| e.error()),
-        Err(BitmapError::BufferTooSmall { .. })
+        result
+            .as_ref()
+            .err()
+            .and_then(crate::pixel_fixtures::bitmap_error),
+        Some(BitmapError::BufferTooSmall { .. })
     ));
 }
 
@@ -2336,8 +2489,11 @@ fn qoi_limits_max_width() {
         Unstoppable,
     );
     assert!(matches!(
-        result.as_ref().map_err(|e| e.error()),
-        Err(BitmapError::LimitExceeded(_))
+        result
+            .as_ref()
+            .err()
+            .and_then(crate::pixel_fixtures::bitmap_error),
+        Some(BitmapError::LimitExceeded(_))
     ));
 }
 
@@ -2363,8 +2519,11 @@ fn qoi_limits_max_height() {
         Unstoppable,
     );
     assert!(matches!(
-        result.as_ref().map_err(|e| e.error()),
-        Err(BitmapError::LimitExceeded(_))
+        result
+            .as_ref()
+            .err()
+            .and_then(crate::pixel_fixtures::bitmap_error),
+        Some(BitmapError::LimitExceeded(_))
     ));
 }
 
@@ -2390,8 +2549,11 @@ fn qoi_limits_max_memory() {
         Unstoppable,
     );
     assert!(matches!(
-        result.as_ref().map_err(|e| e.error()),
-        Err(BitmapError::LimitExceeded(_))
+        result
+            .as_ref()
+            .err()
+            .and_then(crate::pixel_fixtures::bitmap_error),
+        Some(BitmapError::LimitExceeded(_))
     ));
 }
 
@@ -2419,8 +2581,11 @@ fn qoi_decode_cancellation() {
 
     let result = decode_qoi(&encoded, &QoiDecoderConfig::new(), AlreadyStopped);
     assert!(matches!(
-        result.as_ref().map_err(|e| e.error()),
-        Err(BitmapError::Cancelled(_))
+        result
+            .as_ref()
+            .err()
+            .and_then(crate::pixel_fixtures::bitmap_error),
+        Some(BitmapError::Cancelled(_))
     ));
 }
 
@@ -2443,8 +2608,11 @@ fn qoi_encode_cancellation() {
         AlreadyStopped,
     );
     assert!(matches!(
-        result.as_ref().map_err(|e| e.error()),
-        Err(BitmapError::Cancelled(_))
+        result
+            .as_ref()
+            .err()
+            .and_then(crate::pixel_fixtures::bitmap_error),
+        Some(BitmapError::Cancelled(_))
     ));
 }
 
@@ -2635,12 +2803,39 @@ fn tga_encode_bgra8() {
         crate::pixel_fixtures::encode_tga(&bgra, 1, 1, zenpixels::SampleLayout::BGRA8, Unstoppable)
             .unwrap();
     let decoded = decode_tga(&encoded, &TgaDecoderConfig::new(), Unstoppable).unwrap();
-    assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGBA8);
-    // Swizzled to RGBA: R=200, G=150, B=100, A=255
-    assert_eq!(
-        decoded.as_view().as_contiguous_bytes().unwrap(),
-        &[200, 150, 100, 255]
-    );
+    #[cfg(not(feature = "convert"))]
+    {
+        assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGBA8);
+        assert_eq!(
+            decoded.as_view().as_contiguous_bytes().unwrap(),
+            &[200, 150, 100, 255]
+        );
+    }
+    #[cfg(feature = "convert")]
+    {
+        // Dead alpha compacts to 24-bit RGB8 under `convert`.
+        assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGB8);
+        assert_eq!(
+            decoded.as_view().as_contiguous_bytes().unwrap(),
+            &[200, 150, 100]
+        );
+        // Live alpha stays 32-bit RGBA8 with swizzled R/G/B/A.
+        let bgra_live = vec![100u8, 150, 200, 128];
+        let enc_live = crate::pixel_fixtures::encode_tga(
+            &bgra_live,
+            1,
+            1,
+            zenpixels::SampleLayout::BGRA8,
+            Unstoppable,
+        )
+        .unwrap();
+        let dec_live = decode_tga(&enc_live, &TgaDecoderConfig::new(), Unstoppable).unwrap();
+        assert_eq!(dec_live.format().layout(), zenpixels::SampleLayout::RGBA8);
+        assert_eq!(
+            dec_live.as_view().as_contiguous_bytes().unwrap(),
+            &[200, 150, 100, 128]
+        );
+    }
 }
 
 #[cfg(feature = "tga")]
@@ -2665,8 +2860,11 @@ fn tga_limits_reject() {
         Unstoppable,
     );
     assert!(matches!(
-        result.as_ref().map_err(|e| e.error()),
-        Err(BitmapError::LimitExceeded(_))
+        result
+            .as_ref()
+            .err()
+            .and_then(crate::pixel_fixtures::bitmap_error),
+        Some(BitmapError::LimitExceeded(_))
     ));
 }
 
@@ -2701,8 +2899,13 @@ fn tga_encode_unsupported_layout() {
         Unstoppable,
     );
     assert!(matches!(
-        result.as_ref().map_err(|e| e.error()),
-        Err(BitmapError::UnsupportedVariant(..))
+        result
+            .as_ref()
+            .err()
+            .and_then(crate::pixel_fixtures::bitmap_error),
+        Some(BitmapError::UnsupportedOperation(
+            zencodec::UnsupportedOperation::PixelFormat
+        ))
     ));
 
     let result = crate::pixel_fixtures::encode_tga(
@@ -2713,8 +2916,13 @@ fn tga_encode_unsupported_layout() {
         Unstoppable,
     );
     assert!(matches!(
-        result.as_ref().map_err(|e| e.error()),
-        Err(BitmapError::UnsupportedVariant(..))
+        result
+            .as_ref()
+            .err()
+            .and_then(crate::pixel_fixtures::bitmap_error),
+        Some(BitmapError::UnsupportedOperation(
+            zencodec::UnsupportedOperation::PixelFormat
+        ))
     ));
 
     let result = crate::pixel_fixtures::encode_tga(
@@ -2725,8 +2933,13 @@ fn tga_encode_unsupported_layout() {
         Unstoppable,
     );
     assert!(matches!(
-        result.as_ref().map_err(|e| e.error()),
-        Err(BitmapError::UnsupportedVariant(..))
+        result
+            .as_ref()
+            .err()
+            .and_then(crate::pixel_fixtures::bitmap_error),
+        Some(BitmapError::UnsupportedOperation(
+            zencodec::UnsupportedOperation::PixelFormat
+        ))
     ));
 }
 
@@ -2939,8 +3152,11 @@ fn hdr_limits_reject() {
         Unstoppable,
     );
     assert!(matches!(
-        result.as_ref().map_err(|e| e.error()),
-        Err(BitmapError::LimitExceeded(_))
+        result
+            .as_ref()
+            .err()
+            .and_then(crate::pixel_fixtures::bitmap_error),
+        Some(BitmapError::LimitExceeded(_))
     ));
 }
 
@@ -3034,8 +3250,13 @@ fn hdr_encode_unsupported_layout() {
         Unstoppable,
     );
     assert!(matches!(
-        result.as_ref().map_err(|e| e.error()),
-        Err(BitmapError::UnsupportedVariant(..))
+        result
+            .as_ref()
+            .err()
+            .and_then(crate::pixel_fixtures::bitmap_error),
+        Some(BitmapError::UnsupportedOperation(
+            zencodec::UnsupportedOperation::PixelFormat
+        ))
     ));
 }
 
@@ -3059,8 +3280,11 @@ fn hdr_cancellation() {
         AlreadyStopped,
     );
     assert!(matches!(
-        result.as_ref().map_err(|e| e.error()),
-        Err(BitmapError::Cancelled(_))
+        result
+            .as_ref()
+            .err()
+            .and_then(crate::pixel_fixtures::bitmap_error),
+        Some(BitmapError::Cancelled(_))
     ));
 
     // Decode should cancel (use a valid encoded file)
@@ -3074,8 +3298,11 @@ fn hdr_cancellation() {
     .unwrap();
     let result = decode_hdr(&encoded, &HdrDecoderConfig::new(), AlreadyStopped);
     assert!(matches!(
-        result.as_ref().map_err(|e| e.error()),
-        Err(BitmapError::Cancelled(_))
+        result
+            .as_ref()
+            .err()
+            .and_then(crate::pixel_fixtures::bitmap_error),
+        Some(BitmapError::Cancelled(_))
     ));
 }
 

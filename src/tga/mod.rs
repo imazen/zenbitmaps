@@ -12,13 +12,13 @@ pub use extension::{TgaDeveloperDirectory, TgaExtension};
 pub use variants::{TgaInterleave, TgaMetadata, TgaOrigin, TgaWriteOptions};
 
 use crate::alloc_util::AllocPref;
-use crate::decode::{DecodeOutput, buffer_error};
+use crate::decode::DecodeOutput;
 use crate::error::BitmapError;
 use crate::limits::{self, Limits};
 use crate::pixel::{PixelLayout, packed_byte_view, validate_opaque_alpha};
 use alloc::{string::String, vec::Vec};
 use enough::Stop;
-use zenpixels::{AlphaMode, PixelBuf, PixelFormat, PixelView};
+use zenpixels::{AlphaMode, PixelFormat, PixelView};
 
 /// Encoding configuration for TGA format.
 ///
@@ -28,7 +28,7 @@ use zenpixels::{AlphaMode, PixelBuf, PixelFormat, PixelView};
 /// or [`with_author`](Self::with_author) to emit TGA 2.0 metadata (which also
 /// enables premultiplied alpha).
 ///
-/// With the `zencodec` feature enabled, also implements `zencodec::encode::EncoderConfig`.
+/// Implements [`zencodec::encode::EncoderConfig`].
 #[derive(Clone, Debug)]
 pub struct TgaEncoderConfig {
     pub(crate) compression: TgaCompression,
@@ -39,7 +39,6 @@ pub struct TgaEncoderConfig {
     pub(crate) aspect: Option<(u16, u16)>,
     pub(crate) author: Option<String>,
     pub(crate) limits: Option<Limits>,
-    #[cfg(feature = "zencodec")]
     pub(crate) decode_complexity: Option<zencodec::encode::DecodeComplexity>,
 }
 
@@ -61,7 +60,6 @@ impl TgaEncoderConfig {
             aspect: None,
             author: None,
             limits: None,
-            #[cfg(feature = "zencodec")]
             decode_complexity: None,
         }
     }
@@ -219,7 +217,7 @@ impl TgaEncoderConfig {
 /// for EOF to read the TGA 2.0 footer unless [`with_extension_color(false)`](Self::with_extension_color)
 /// is selected.
 ///
-/// With the `zencodec` feature enabled, also implements `zencodec::decode::DecoderConfig`.
+/// Implements [`zencodec::decode::DecoderConfig`].
 #[derive(Clone, Debug)]
 pub struct TgaDecoderConfig {
     pub(crate) limits: Option<Limits>,
@@ -266,7 +264,6 @@ impl TgaDecoderConfig {
         self.limits.as_ref()
     }
 
-    #[cfg(feature = "zencodec")]
     pub(crate) fn inspect_extension<'a>(
         &self,
         data: &'a [u8],
@@ -372,19 +369,6 @@ pub(crate) fn encode_with_config(
     };
     limits::check_encode_memory(out.len(), config.limits.as_ref())?;
     Ok(out)
-}
-
-pub(crate) fn decode_with_config(
-    data: &[u8],
-    config: &TgaDecoderConfig,
-    stop: &dyn Stop,
-) -> crate::Result<PixelBuf> {
-    let decoded = if config.extension_color {
-        decode_with_extension(data, config.limits.as_ref(), AllocPref::CodecDefault, stop)?
-    } else {
-        decode_with_alloc_pref(data, config.limits.as_ref(), AllocPref::CodecDefault, stop)?
-    };
-    decoded.into_pixel_buf().map_err(buffer_error)
 }
 
 /// Inspect the developer directory referenced by a TGA 2.0 footer.

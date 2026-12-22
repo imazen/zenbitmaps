@@ -175,7 +175,7 @@ pub(crate) fn packed_byte_view<'a>(
     feature = "qoi",
     feature = "tga",
     feature = "ico",
-    all(feature = "zencodec", feature = "hdr"),
+    feature = "hdr",
 ))]
 #[inline]
 pub(crate) fn validate_opaque_alpha(
@@ -197,7 +197,7 @@ pub(crate) fn validate_opaque_alpha(
     feature = "qoi",
     feature = "tga",
     feature = "ico",
-    all(feature = "zencodec", feature = "hdr"),
+    feature = "hdr",
 ))]
 #[cold]
 #[inline(never)]

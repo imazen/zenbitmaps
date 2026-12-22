@@ -35,13 +35,12 @@ rgb = { version = "0.8.53", default-features = false, features = ["as-bytes"], o
 thiserror = { version = "2.0.21", default-features = false }
 whereat = { version = "0.1.5", default-features = false }
 # The zenpixels 0.6 / zencodec 0.2 family.
-zencodec = { version = ">=0.2.0, <0.3.0", optional = true }
+zencodec = { version = ">=0.2.0, <0.3.0", default-features = false }
 # zennode is not yet published; uncomment when it's on crates.io
 # zennode = { path = "../zennode/zennode", default-features = false, features = ["derive"], optional = true }
 zenpixels = { version = ">=0.6.0, <0.7.0", default-features = false }
-# Load-bearing descriptor narrowing for the zencodec encode path — raw
-# formats pay full price for dead lanes, so the reduction wins more here
-# than for any entropy-coded codec.
+# Opt-in lossless pixel/layout conversion (decode preference negotiation,
+# lossless encode adaptation, and dead-lane compaction).
 zenpixels-convert = { version = ">=0.6.1, <0.7.0", default-features = false, optional = true }
 zenpng = { version = "0.2.0", default-features = false, optional = true }
 zenjpeg = { version = "0.9.1", default-features = false, features = ["extended-jpeg", "metadata"], optional = true }
@@ -71,15 +70,15 @@ codec-corpus = "1.1.0"
 
 [features]
 # Structural metadata inspection is independent of normal decode.
-inventory = ["zencodec"]
+inventory = []
 default = []
-std = ["enough/std", "whereat/std", "zenpixels/std"]
+std = ["enough/std", "whereat/std", "zenpixels/std", "zencodec/std"]
 
 # Format groups
 pnm = []   # Netpbm PBM, PGM, PPM, PAM, and PFM
 farbfeld = []   # big-endian RGBA16 farbfeld
 bmp = ["dep:ccitt"]   # Full BMP support (all bit depths, RLE, bitfields, palettes)
-ico = ["dib-png", "dib-jpeg", "dep:zencodec"]
+ico = ["dib-png", "dib-jpeg"]
 dib-png = ["bmp", "dep:zenpng"]
 dib-jpeg = ["bmp", "dep:zenjpeg"]
 hdr = []   # Radiance HDR/RGBE format support
@@ -91,14 +90,14 @@ simd = ["dep:garb", "dep:archmage"]  # SIMD acceleration
 rgb = ["dep:rgb", "zenpixels/rgb"] # RGB8, RGBA8 etc. typed pixel encode/decode
 imgref = ["dep:imgref", "zenpixels/imgref", "rgb"] # ImgVec/ImgRef 2D buffer support (implies rgb)
 
-# zencodec trait integration
-zencodec = ["dep:zencodec", "dep:zenpixels-convert"]
+# Opt-in automatic lossless pixel conversion (decode preferences + encode narrowing/adaptation)
+convert = ["dep:zenpixels-convert"]
 
 # zennode node definitions (EncodeBmp schema with RIAPI keys)
 # Disabled until zennode is published to crates.io
 # zennode = ["dep:zennode"]
 
-# Built-in bitmap codecs and typed pixel APIs
+# Built-in bitmap codecs and typed pixel APIs (excludes opt-in convert and AGPL/commercial dib-*/ico)
 all = ["pnm", "farbfeld", "bmp", "qoi", "tga", "hdr", "simd", "rgb", "imgref"]
 
 [[example]]
@@ -107,25 +106,25 @@ required-features = ["pnm"]
 
 [[test]]
 name = "qoi_sansio"
-required-features = ["qoi", "zencodec", "std"]
+required-features = ["qoi", "std"]
 
 [[test]]
 name = "sansio_bitmaps"
-required-features = ["pnm", "farbfeld", "zencodec", "std"]
+required-features = ["pnm", "farbfeld", "std"]
 
 [[test]]
 name = "checked_encode_policy"
-required-features = ["bmp", "qoi", "zencodec", "std"]
+required-features = ["bmp", "qoi", "std"]
 
 [[bench]]
 name = "qoi_photos"
 harness = false
-required-features = ["qoi", "zencodec", "std"]
+required-features = ["qoi", "std"]
 
 [[bench]]
 name = "sansio_qoi"
 harness = false
-required-features = ["qoi", "zencodec", "std"]
+required-features = ["qoi", "std"]
 
 [[bench]]
 name = "codecs"

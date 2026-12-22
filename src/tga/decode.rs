@@ -85,7 +85,6 @@ impl TgaHeader {
 
     /// Offset where pixel data starts (after header, image ID, and optional color map),
     /// and the byte range of the color map if present.
-    #[cfg(feature = "zencodec")]
     pub(crate) fn color_map_span(&self) -> crate::Result<(Option<core::ops::Range<usize>>, usize)> {
         let pixel_data_offset = 18 + self.id_length as usize;
         if self.color_map_type == 1 {
@@ -729,7 +728,6 @@ pub(crate) fn decode_raw_row_into(
 
 /// Stateful row-by-row TGA RLE decoder (supports packets crossing scanline
 /// boundaries, zero allocations per row/strip).
-#[cfg(feature = "zencodec")]
 pub(crate) struct TgaRleRowDecoder {
     pending_rle_count: usize,
     pending_rle_pixel: [u8; 4],
@@ -738,7 +736,6 @@ pub(crate) struct TgaRleRowDecoder {
     total_pixels: usize,
 }
 
-#[cfg(feature = "zencodec")]
 impl TgaRleRowDecoder {
     pub(crate) fn new(width: u32, height: u32) -> crate::Result<Self> {
         let total_pixels = (width as usize)

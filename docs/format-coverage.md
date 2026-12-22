@@ -1,11 +1,15 @@
 # Format Support Matrices & Conformance Coverage
 
 Every supported format variant is verified against independent reference readers,
-checked-in fixtures, or conformance tests comparing direct, one-shot `zencodec`,
+checked-in fixtures, or conformance tests comparing one-shot `zencodec`,
 incremental/streaming, and row-encoder paths. See the
 [reference fixture inventory](../tests/fixtures/README.md#format-variant-artifacts)
 for artifact provenance and oracles, and measure source coverage with
 `cargo llvm-cov --locked --all-features`.
+
+All enabled formats implement `zencodec` 0.2 traits unconditionally. Pixel-format
+conversion (lossless encode adaptation, dead-lane compaction, and decode
+preference negotiation) is opt-in via the `convert` feature (`zenpixels-convert`).
 
 ## Cross-format overview
 
@@ -67,7 +71,7 @@ References: [Windows bitmap headers](https://learn.microsoft.com/en-us/windows/w
 
 ## Windows ICO (`ico`)
 
-`ico` enables both `dib-png` and `dib-jpeg` plus `zencodec`. Dimensions are limited to 1–256 pixels per side by the ICO directory format.
+`ico` enables both `dib-png` and `dib-jpeg`. Dimensions are limited to 1–256 pixels per side by the ICO directory format.
 
 | Feature | Decode | Encode | Notes / API |
 | --- | --- | --- | --- |
@@ -107,7 +111,7 @@ a PNM/PFM-only façade re-exporting this exact same implementation.
 | `PnmAlphaPolicy` | `Reject` | `Discard` | Rejects dropping straight alpha for PGM/PPM unless `Discard` is selected |
 | `PnmGrayPolicy` | `Reject` | `WeightedLuma` | Rejects RGB8-to-PGM reduction unless `WeightedLuma` (BT.601) is selected |
 | Multi-image sequences | — | `pnm::decode_next` / `pnm::append_frame` | Binary P4/P5/P6/P7 sequences |
-| Input layouts on encode | — | RGB8, BGR8, BGRX8, RGBA8, BGRA8, Gray8, GrayAlpha8, Gray16, GrayAlpha16, Rgb16, Rgba16, GrayF32, RgbF32 | Direct & streaming preserve declared layout; one-shot `zencodec` may apply lossless dead-lane compaction unless variant is pinned |
+| Input layouts on encode | — | RGB8, BGR8, BGRX8, RGBA8, BGRA8, Gray8, GrayAlpha8, Gray16, GrayAlpha16, Rgb16, Rgba16, GrayF32, RgbF32 | Streaming `RowEncoder` preserves declared layout; with `convert`, one-shot encode also performs lossless adaptation and dead-lane compaction unless variant is pinned |
 
 References: [PBM](https://netpbm.sourceforge.net/doc/pbm.html),
 [PGM](https://netpbm.sourceforge.net/doc/pgm.html),
@@ -144,7 +148,7 @@ Reference: [Truevision TGA 2.0 specification](https://raw.githubusercontent.com/
 | All 8 axis orders & directions (`-Y +X`, `+Y +X`, etc.) | Yes | Yes | `HdrOrientation` |
 | Header metadata (`EXPOSURE`, `COLORCORR`, `PRIMARIES`, `PIXASPECT`, `VIEW`) | Yes | Yes | Cumulative `EXPOSURE` and RGB `COLORCORR` reversed on decode; explicit primaries preserved (BT.709/D65 default) |
 | Quantization policy (`HdrSamplePolicy`) | — | `Exact` (default) / `Quantize` | Rejects lossy RGBE/XYZE quantization by default; negative/NaN/Inf/overflow rejected under both |
-| Input layouts on encode | — | `RGBF32_LINEAR`, `BGRF32_LINEAR`, `XYZ_F32`, plus sRGB8 linearization on `zencodec` | Direct `encode_hdr` requires matching float format |
+| Input layouts on encode | — | `RGBF32_LINEAR`, `XYZ_F32`, `RGB8_SRGB` (linearized), linear `RGB8` | With `convert`, lossless adaptation from `GRAY8_SRGB` etc. is also enabled; lossy inputs require explicit `zenpixels-convert` (`ConvertPolicy::permissive()`) |
 | `zencodec` delivery & inventory | Pull streaming, incremental, push | Streaming `RowEncoder` (`-Y +X`) / buffered (other axes) | Top-down `-Y +X` streams in bounded strips; other axes require whole frame; `inventory` supported |
 
 Reference: [Radiance file formats](https://floyd.lbl.gov/radiance/refer/filefmts.pdf).

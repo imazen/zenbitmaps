@@ -1,6 +1,6 @@
 #![cfg(feature = "bmp")]
 
-use zenbitmaps::{BmpDecoderConfig, Unstoppable, bmp, decode_bmp};
+use zenbitmaps::{BmpDecoderConfig, DecoderConfig as _, Unstoppable, bmp};
 use zenpixels::{PixelFormat, PixelView};
 
 #[test]
@@ -14,16 +14,13 @@ fn os2_rle24_reads_both_literal_count_conventions() {
     for count in [3, 9] {
         let mut file = bitmap.clone();
         file[79] = count;
-        let image = decode_bmp(&file, &BmpDecoderConfig::new(), Unstoppable).unwrap();
-        assert_eq!(image.format(), &format);
-        assert_eq!(image.as_view().row(0), pixels);
+        let image = BmpDecoderConfig::new().decode(&file).unwrap();
+        assert_eq!(image.pixel_format(), &format);
+        assert_eq!(image.pixels().row(0), pixels);
         assert!(
-            decode_bmp(
-                &file[..file.len() - 1],
-                &BmpDecoderConfig::new(),
-                Unstoppable
-            )
-            .is_err()
+            BmpDecoderConfig::new()
+                .decode(&file[..file.len() - 1])
+                .is_err()
         );
     }
 }
@@ -59,15 +56,12 @@ fn os2_rle24_uses_full_payload_when_both_literal_counts_parse() {
 
     // Interpreting the count as pixels would mistake the fifth run's green
     // and red values for an end marker, six bytes before the real marker.
-    let image = decode_bmp(&file, &BmpDecoderConfig::new(), Unstoppable).unwrap();
-    assert_eq!(image.as_view().row(0), pixels.as_flattened());
+    let image = BmpDecoderConfig::new().decode(&file).unwrap();
+    assert_eq!(image.pixels().row(0), pixels.as_flattened());
     assert!(
-        decode_bmp(
-            &file[..payload_end - 1],
-            &BmpDecoderConfig::new(),
-            Unstoppable
-        )
-        .is_err()
+        BmpDecoderConfig::new()
+            .decode(&file[..payload_end - 1])
+            .is_err()
     );
     #[cfg(feature = "inventory")]
     {
@@ -104,9 +98,9 @@ fn os2_rle24_keeps_uneven_rows_and_repeat_orientation() {
     let view = PixelView::from_bytes(pixels.as_flattened(), 5, 2, &format).unwrap();
     let file = bmp::encode_os2_rle24(view, Unstoppable).unwrap();
     assert_eq!(&file[78..82], &[3, 18, 116, 39]);
-    let image = decode_bmp(&file, &BmpDecoderConfig::new(), Unstoppable).unwrap();
+    let image = BmpDecoderConfig::new().decode(&file).unwrap();
     assert_eq!(
-        image.as_view().as_contiguous_bytes().unwrap(),
+        image.pixels().as_contiguous_bytes().unwrap(),
         pixels.as_flattened()
     );
 }
@@ -136,9 +130,8 @@ fn shortened_os2_header_stops_at_complete_fields() {
         assert_eq!((info.width, info.height), (3, 1));
         assert_eq!(info.dpi_x.is_some(), size >= 28);
         assert_eq!(info.dpi_y.is_some(), size >= 32);
-        let image = decode_bmp(&file, &BmpDecoderConfig::new(), Unstoppable).unwrap();
-        assert_eq!(image.as_view().row(0), pixels);
-        #[cfg(feature = "zencodec")]
+        let image = BmpDecoderConfig::new().decode(&file).unwrap();
+        assert_eq!(image.pixels().row(0), pixels);
         {
             use zencodec::decode::{DecodeJob, DecoderConfig};
             use zencodec_io::{CollectSink, drive_from_slice};
@@ -160,9 +153,9 @@ fn os2_huffman_roundtrips_bilevel_rows() {
     let view = PixelView::from_bytes(&data, 7, 2, &format).unwrap();
     let file = bmp::encode_os2_huffman(view, Unstoppable).unwrap();
     assert_eq!(&file[30..34], &[3, 0, 0, 0]);
-    let decoded = decode_bmp(&file, &BmpDecoderConfig::new(), Unstoppable).unwrap();
+    let decoded = BmpDecoderConfig::new().decode(&file).unwrap();
     let expected: Vec<_> = data.into_iter().flat_map(|value| [value; 3]).collect();
-    assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap(), expected);
+    assert_eq!(decoded.pixels().as_contiguous_bytes().unwrap(), expected);
     #[cfg(feature = "inventory")]
     {
         use zencodec::decode::{DecodeJob, DecoderConfig};
@@ -172,12 +165,10 @@ fn os2_huffman_roundtrips_bilevel_rows() {
             ..Default::default()
         };
         assert!(
-            decode_bmp(
-                &file,
-                &BmpDecoderConfig::new().with_limits(limits),
-                Unstoppable
-            )
-            .is_err()
+            BmpDecoderConfig::new()
+                .with_limits(limits)
+                .decode(&file)
+                .is_err()
         );
         let inventory = zenbitmaps::BmpDecoderConfig::new()
             .job()
@@ -215,8 +206,8 @@ fn os2_huffman_row_alignment_with_a_single_palette_color() {
     encoder.finish(&mut file).unwrap();
     let payload_size = (file.len() - 82) as u32;
     file[34..38].copy_from_slice(&payload_size.to_le_bytes());
-    let decoded = decode_bmp(&file, &BmpDecoderConfig::new(), Unstoppable).unwrap();
-    assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap(), [255; 153]);
+    let decoded = BmpDecoderConfig::new().decode(&file).unwrap();
+    assert_eq!(decoded.pixels().as_contiguous_bytes().unwrap(), [255; 153]);
 }
 
 #[test]
@@ -230,6 +221,6 @@ fn os2_rle24_with_40_byte_header_dispatches_as_bitmap() {
     file[2..6].copy_from_slice(&file_len.to_le_bytes());
     file[10..14].copy_from_slice(&54u32.to_le_bytes());
     file[14..18].copy_from_slice(&40u32.to_le_bytes());
-    let decoded = decode_bmp(&file, &BmpDecoderConfig::new(), Unstoppable).unwrap();
-    assert_eq!(decoded.as_view().row(0), pixels);
+    let decoded = BmpDecoderConfig::new().decode(&file).unwrap();
+    assert_eq!(decoded.pixels().row(0), pixels);
 }

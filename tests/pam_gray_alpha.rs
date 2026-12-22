@@ -4,9 +4,7 @@ mod pixel_fixtures;
 
 use enough::Unstoppable;
 use zenbitmaps::decode;
-#[cfg(feature = "zencodec")]
-use zenpixels::PixelFormat;
-use zenpixels::SampleLayout;
+use zenpixels::{PixelFormat, SampleLayout};
 
 #[test]
 fn pam_preserves_standard_bilevel_alpha_and_deep_alpha_tuples() {
@@ -49,7 +47,6 @@ fn pam_preserves_standard_bilevel_alpha_and_deep_alpha_tuples() {
         let roundtrip = decode(&encoded, Unstoppable).unwrap();
         assert_eq!(roundtrip.format(), format);
         assert_eq!(roundtrip.as_view().as_contiguous_bytes().unwrap(), expected);
-        #[cfg(feature = "zencodec")]
         {
             use zenbitmaps::PnmEncoderConfig;
             use zencodec::encode::{
@@ -80,14 +77,12 @@ fn pam_rejects_invalid_maxvals_and_unidentified_two_channel_tuples() {
     }
 }
 
-#[cfg(feature = "zencodec")]
 #[test]
 fn pnm_rgb_transfer_matches_preflight_on_owned_and_incremental_paths() {
     let bytes = b"P6\n2 1\n255\n\x14\x50\x8c\xb4\x28\x64";
     check_decode_paths(bytes, &PixelFormat::RGB8_SRGB, &bytes[bytes.len() - 6..]);
 }
 
-#[cfg(feature = "zencodec")]
 fn check_decode_paths(file: &[u8], format: &PixelFormat, expected: &[u8]) {
     use std::borrow::Cow;
     use zenbitmaps::PnmDecoderConfig;
@@ -129,7 +124,7 @@ fn check_decode_paths(file: &[u8], format: &PixelFormat, expected: &[u8]) {
     assert_eq!(sink.bytes(), expected);
 }
 
-#[cfg(feature = "zencodec")]
+#[cfg(feature = "convert")]
 #[test]
 fn pam_expands_gray_alpha_without_losing_color_under_transparency() {
     use std::borrow::Cow;

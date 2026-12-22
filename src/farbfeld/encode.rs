@@ -290,7 +290,6 @@ fn expand_rows<const N: usize>(
 /// Append `rows` packed rows of `pixels` (`width` wide) to `out` without a
 /// header: the bytes [`encode_farbfeld`] writes after its header for those
 /// rows. The streaming encoder writes each strip this way.
-#[cfg(feature = "zencodec")]
 pub(crate) fn append_rows(
     pixels: &[u8],
     width: u32,

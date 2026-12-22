@@ -182,7 +182,7 @@ fn validate_ico_format(
 ) -> Result<(), At<zencodec::CodecError>> {
     use zenpixels::{AlphaMode, ColorSpace, SampleLayout};
 
-    let reject = || BitmapError::from(zencodec::UnsupportedOperation::PixelFormat).into();
+    let reject = || super::unsupported_encode_format(format, ICO_ENCODE_FORMATS);
     if !matches!(format.alpha(), AlphaMode::Straight | AlphaMode::Opaque) {
         return Err(reject());
     }
@@ -475,6 +475,42 @@ impl IcoEncoder {
         let limits = self.effective_limits();
         if let Some(lim) = &limits {
             lim.check(w, h).map_err(zencodec::CodecError::of)?;
+        }
+        if validate_ico_format(&self.config, pixels.format(), self.policy, &self.metadata).is_err()
+            && !matches!(pixels.format().color(), zenpixels::ColorSpace::Icc { .. })
+            && let Some(buf) = super::convert_for_encode_bounded(
+                &pixels,
+                ICO_ENCODE_FORMATS,
+                limits.as_ref(),
+                70,
+                &self.pulse,
+            )?
+        {
+            let held = buf.held_bytes();
+            let mut sub_limits = limits.clone();
+            if let Some(ref mut lim) = sub_limits
+                && let Some(max) = lim.max_memory_bytes
+            {
+                let Some(rem) = max.checked_sub(held as u64) else {
+                    return Err(BitmapError::LimitExceeded(alloc::format!(
+                        "ICO encode memory {held} bytes exceeds memory limit {max}"
+                    ))
+                    .into());
+                };
+                lim.max_memory_bytes = Some(rem);
+            }
+            let view = buf.as_view();
+            validate_ico_format(&self.config, view.format(), self.policy, &self.metadata)?;
+            super::validate_encode_opacity(&view, &self.pulse)?;
+            let encoded = crate::ico::encode_with_config_pulse(
+                view,
+                &self.config,
+                sub_limits.as_ref(),
+                self.pulse.clone(),
+            )
+            .map_err(zencodec::CodecError::of)?;
+            super::check_output_total(self.limits.as_ref(), encoded.len() as u64)?;
+            return Ok(EncodeOutput::new(encoded, ImageFormat::Ico));
         }
         validate_ico_format(&self.config, pixels.format(), self.policy, &self.metadata)?;
         super::validate_encode_opacity(&pixels, &self.pulse)?;

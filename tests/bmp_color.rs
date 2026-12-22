@@ -1,6 +1,7 @@
 #![cfg(feature = "bmp")]
 
 use enough::Unstoppable;
+use zenbitmaps::{DecoderConfig as _, EncoderConfig as _};
 use zenpixels::{ColorSpace, PixelFormat, RenderingIntent};
 
 const BMP: &[u8] = include_bytes!("fixtures/bmp-v5-display-p3.bmp");
@@ -21,9 +22,8 @@ fn assert_profile(format: &PixelFormat) {
 
 #[test]
 fn standalone_bmp_view_keeps_the_profile_and_original_samples() {
-    let decoded =
-        zenbitmaps::decode_bmp(BMP, &zenbitmaps::BmpDecoderConfig::new(), Unstoppable).unwrap();
-    let view = decoded.as_view();
+    let decoded = zenbitmaps::BmpDecoderConfig::new().decode(BMP).unwrap();
+    let view = decoded.pixels();
     assert_profile(view.format());
     assert_eq!(
         zenbitmaps::bmp::probe(BMP).unwrap().pixel_format,
@@ -32,7 +32,7 @@ fn standalone_bmp_view_keeps_the_profile_and_original_samples() {
     assert_eq!((view.width(), view.height()), (2, 2));
     assert_eq!(view.row(0), &RGB[..6]);
     assert_eq!(view.row(1), &RGB[6..]);
-    let owned: zenpixels::PixelBuf = decoded;
+    let owned: zenpixels::PixelBuf = decoded.into_buffer();
     assert_profile(owned.format());
     assert_eq!(owned.as_view().row(0), &RGB[..6]);
 
@@ -63,12 +63,10 @@ fn unavailable_bmp_color_is_untagged() {
         &damaged_profile,
         &calibrated,
     ] {
-        let decoded =
-            zenbitmaps::decode_bmp(input, &zenbitmaps::BmpDecoderConfig::new(), Unstoppable)
-                .unwrap();
-        assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap(), RGB);
+        let decoded = zenbitmaps::BmpDecoderConfig::new().decode(input).unwrap();
+        assert_eq!(decoded.pixels().as_contiguous_bytes().unwrap(), RGB);
         assert!(matches!(
-            decoded.format().color(),
+            decoded.pixel_format().color(),
             ColorSpace::Untagged { .. }
         ));
     }
@@ -91,16 +89,14 @@ fn rle8_reads_embedded_profile_at_the_end_of_the_compressed_pixels() {
     file.extend_from_slice(&rle);
     file.extend_from_slice(&BMP[PROFILE_START..]);
     let expected = [44, 188, 123, 44, 188, 123, 180, 89, 32, 180, 89, 32];
-    let decoded =
-        zenbitmaps::decode_bmp(&file, &zenbitmaps::BmpDecoderConfig::new(), Unstoppable).unwrap();
-    assert_profile(decoded.format());
-    assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap(), expected);
+    let decoded = zenbitmaps::BmpDecoderConfig::new().decode(&file).unwrap();
+    assert_profile(decoded.pixel_format());
+    assert_eq!(decoded.pixels().as_contiguous_bytes().unwrap(), expected);
     for size in [0u32, 2, 1024] {
         file[34..38].copy_from_slice(&size.to_le_bytes());
-        let same = zenbitmaps::decode_bmp(&file, &zenbitmaps::BmpDecoderConfig::new(), Unstoppable)
-            .unwrap();
-        assert_profile(same.format());
-        assert_eq!(same.as_view().as_contiguous_bytes().unwrap(), expected);
+        let same = zenbitmaps::BmpDecoderConfig::new().decode(&file).unwrap();
+        assert_profile(same.pixel_format());
+        assert_eq!(same.pixels().as_contiguous_bytes().unwrap(), expected);
     }
 }
 
@@ -113,10 +109,12 @@ fn bmp_all_zero_bitfield_masks_produce_opaque_alpha() {
         170, 120, 12, 0, 240, 32, 52, 0, 32, 89, 180, 0, 123, 188, 44, 0,
     ]);
     for decoded in [
-        zenbitmaps::decode_bmp(&file, &zenbitmaps::BmpDecoderConfig::new(), Unstoppable),
-        zenbitmaps::bmp::decode_native(&file, None, Unstoppable),
+        zenbitmaps::BmpDecoderConfig::new()
+            .decode(&file)
+            .map(zenbitmaps::DecodeOutput::into_buffer)
+            .unwrap(),
+        zenbitmaps::bmp::decode_native(&file, None, Unstoppable).unwrap(),
     ] {
-        let decoded = decoded.unwrap();
         assert_eq!(decoded.format().alpha(), zenpixels::AlphaMode::Opaque);
         assert!(
             decoded
@@ -129,7 +127,6 @@ fn bmp_all_zero_bitfield_masks_produce_opaque_alpha() {
                 .all(|pixel| pixel[3] == 255)
         );
     }
-    #[cfg(feature = "zencodec")]
     {
         use zencodec::decode::{DecodeJob, DecoderConfig};
         use zencodec_io::{CollectSink, drive_from_slice};
@@ -156,17 +153,17 @@ fn bmp_profile_counts_toward_the_decode_memory_limit() {
         max_memory_bytes: Some(RGB.len() as u64),
         ..Default::default()
     };
-    let error = zenbitmaps::decode_bmp(
-        BMP,
-        &zenbitmaps::BmpDecoderConfig::new().with_limits(limits),
-        Unstoppable,
-    )
-    .unwrap_err();
+    let error = zenbitmaps::BmpDecoderConfig::new()
+        .with_limits(limits)
+        .decode(BMP)
+        .unwrap_err();
     assert!(matches!(
-        error.error(),
-        zenbitmaps::BitmapError::LimitExceeded(_)
+        error
+            .error()
+            .detail()
+            .and_then(|d| d.downcast_ref::<zenbitmaps::BitmapError>()),
+        Some(zenbitmaps::BitmapError::LimitExceeded(_))
     ));
-    #[cfg(feature = "zencodec")]
     {
         use zencodec::decode::{DecodeJob, DecoderConfig};
         let job = zenbitmaps::BmpDecoderConfig::new()
@@ -184,12 +181,10 @@ fn bmp_profile_excludes_container_padding() {
     let file_len = file.len();
     file[2..6].copy_from_slice(&(file_len as u32).to_le_bytes());
     file[130..134].copy_from_slice(&((file_len - PROFILE_START) as u32).to_le_bytes());
-    let decoded =
-        zenbitmaps::decode_bmp(&file, &zenbitmaps::BmpDecoderConfig::new(), Unstoppable).unwrap();
-    assert_profile(decoded.format());
+    let decoded = zenbitmaps::BmpDecoderConfig::new().decode(&file).unwrap();
+    assert_profile(decoded.pixel_format());
 }
 
-#[cfg(feature = "zencodec")]
 #[test]
 fn bmp_profile_reaches_probe_preflight_owned_and_row_delivery() {
     use std::borrow::Cow;
@@ -247,24 +242,29 @@ fn bmp_profile_reaches_probe_preflight_owned_and_row_delivery() {
     assert_eq!(info.native_format, preflight.native_format);
     assert_eq!(sink.bytes(), RGB);
 
-    let same_profile = preflight
-        .native_format
-        .with_layout_adapting_alpha(zenpixels::SampleLayout::RGBA8, zenpixels::AlphaMode::Opaque)
-        .unwrap();
-    let decoded = cfg
-        .job()
-        .decoder(Cow::Borrowed(BMP), core::slice::from_ref(&same_profile))
-        .unwrap()
-        .decode()
-        .unwrap();
-    assert_eq!(decoded.pixel_format(), &same_profile);
-    assert_eq!(
-        decoded.pixels().row(0),
-        &[180, 89, 32, 255, 44, 188, 123, 255]
-    );
+    #[cfg(feature = "convert")]
+    {
+        let same_profile = preflight
+            .native_format
+            .with_layout_adapting_alpha(
+                zenpixels::SampleLayout::RGBA8,
+                zenpixels::AlphaMode::Opaque,
+            )
+            .unwrap();
+        let decoded = cfg
+            .job()
+            .decoder(Cow::Borrowed(BMP), core::slice::from_ref(&same_profile))
+            .unwrap()
+            .decode()
+            .unwrap();
+        assert_eq!(decoded.pixel_format(), &same_profile);
+        assert_eq!(
+            decoded.pixels().row(0),
+            &[180, 89, 32, 255, 44, 188, 123, 255]
+        );
+    }
 }
 
-#[cfg(feature = "zencodec")]
 #[test]
 fn profile_after_pixels_announces_color_before_rows() {
     use zenbitmaps::BmpDecoderConfig;
@@ -311,7 +311,6 @@ fn inventory_marks_the_embedded_profile_as_delivered_metadata() {
     assert_eq!(profile.range(), PROFILE_START as u64..BMP.len() as u64);
 }
 
-#[cfg(feature = "zencodec")]
 #[test]
 fn bmp_write_keeps_the_active_profile_through_one_shot_and_rows() {
     use zenbitmaps::BmpEncoderConfig;
@@ -319,8 +318,10 @@ fn bmp_write_keeps_the_active_profile_through_one_shot_and_rows() {
         EncodeDeclaration, EncodeJob, EncodePolicy, Encoder, EncoderConfig, RowEncoder,
     };
 
-    let image =
-        zenbitmaps::decode_bmp(BMP, &zenbitmaps::BmpDecoderConfig::new(), Unstoppable).unwrap();
+    let image = zenbitmaps::BmpDecoderConfig::new()
+        .decode(BMP)
+        .unwrap()
+        .into_buffer();
     let job = || {
         BmpEncoderConfig::new()
             .job()
@@ -355,28 +356,23 @@ fn bmp_write_keeps_the_active_profile_through_one_shot_and_rows() {
         rows.push_rows(view).unwrap();
         assert_eq!(rows.finish().unwrap().data(), encoded.data());
         assert_eq!(&encoded.data()[122..126], &code.to_le_bytes());
-        let decoded = zenbitmaps::decode_bmp(
-            encoded.data(),
-            &zenbitmaps::BmpDecoderConfig::new(),
-            Unstoppable,
-        )
-        .unwrap();
-        assert_eq!(decoded.format().color(), format.color());
-        assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap(), RGB);
+        let decoded = zenbitmaps::BmpDecoderConfig::new()
+            .decode(encoded.data())
+            .unwrap();
+        assert_eq!(decoded.pixel_format().color(), format.color());
+        assert_eq!(decoded.pixels().as_contiguous_bytes().unwrap(), RGB);
     }
 }
 
-#[cfg(feature = "zencodec")]
 #[test]
 fn bmp_profiled_bgra_writes_v5_alpha_masks_and_keeps_hidden_rgb() {
     use zenbitmaps::BmpEncoderConfig;
     use zencodec::encode::{EncodeDeclaration, EncodeJob, Encoder, EncoderConfig, RowEncoder};
     use zenpixels::{AlphaMode, PixelView, SampleLayout};
 
-    let source =
-        zenbitmaps::decode_bmp(BMP, &zenbitmaps::BmpDecoderConfig::new(), Unstoppable).unwrap();
+    let source = zenbitmaps::BmpDecoderConfig::new().decode(BMP).unwrap();
     let color = source
-        .format()
+        .pixel_format()
         .color()
         .clone()
         .with_alpha(AlphaMode::Straight);
@@ -404,14 +400,12 @@ fn bmp_profiled_bgra_writes_v5_alpha_masks_and_keeps_hidden_rgb() {
     let mut row_encoder = job().row_encoder(&decl).unwrap();
     row_encoder.push_rows(view).unwrap();
     assert_eq!(row_encoder.finish().unwrap().data(), bytes);
-    let decoded =
-        zenbitmaps::decode_bmp(bytes, &zenbitmaps::BmpDecoderConfig::new(), Unstoppable).unwrap();
-    assert_profile(decoded.format());
-    assert_eq!(decoded.format().alpha(), AlphaMode::Straight);
-    assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap(), rgba);
+    let decoded = zenbitmaps::BmpDecoderConfig::new().decode(bytes).unwrap();
+    assert_profile(decoded.pixel_format());
+    assert_eq!(decoded.pixel_format().alpha(), AlphaMode::Straight);
+    assert_eq!(decoded.pixels().as_contiguous_bytes().unwrap(), rgba);
 }
 
-#[cfg(feature = "zencodec")]
 #[test]
 fn bmp_rejects_a_malformed_profile_and_a_policy_that_would_drop_it() {
     use zenbitmaps::BmpEncoderConfig;
@@ -420,8 +414,7 @@ fn bmp_rejects_a_malformed_profile_and_a_policy_that_would_drop_it() {
     use zencodec::{CodecErrorExt, ColorEmitPolicy, IccRetention, UnsupportedOperation};
     use zenpixels::{AlphaMode, PixelView, SampleLayout};
 
-    let source =
-        zenbitmaps::decode_bmp(BMP, &zenbitmaps::BmpDecoderConfig::new(), Unstoppable).unwrap();
+    let source = zenbitmaps::BmpDecoderConfig::new().decode(BMP).unwrap();
     let mut invalid_pcs = BMP[PROFILE_START..].to_vec();
     invalid_pcs[20..24].copy_from_slice(b"RGB ");
     let color = ColorSpace::icc(
@@ -437,7 +430,7 @@ fn bmp_rejects_a_malformed_profile_and_a_policy_that_would_drop_it() {
     )));
     for (format, policy) in [
         (malformed, EncodePolicy::none()),
-        (source.format().clone(), drop),
+        (source.pixel_format().clone(), drop),
     ] {
         let decl = EncodeDeclaration::new(2, 2, format.clone());
         let view = PixelView::new(&RGB, 2, 2, 6, &format).unwrap();
@@ -456,7 +449,6 @@ fn bmp_rejects_a_malformed_profile_and_a_policy_that_would_drop_it() {
     }
 }
 
-#[cfg(feature = "zencodec")]
 #[test]
 fn bmp_checked_icc_retention_requires_the_same_active_pixel_profile() {
     use zenbitmaps::BmpEncoderConfig;
@@ -464,9 +456,8 @@ fn bmp_checked_icc_retention_requires_the_same_active_pixel_profile() {
     use zencodec::{CodecErrorExt, Metadata, MetadataPolicy, ResourceLimits, UnsupportedOperation};
     use zenpixels::PixelView;
 
-    let source =
-        zenbitmaps::decode_bmp(BMP, &zenbitmaps::BmpDecoderConfig::new(), Unstoppable).unwrap();
-    let format = source.format().clone();
+    let source = zenbitmaps::BmpDecoderConfig::new().decode(BMP).unwrap();
+    let format = source.pixel_format().clone();
     let profile = &BMP[PROFILE_START..];
     let metadata = Metadata::none().with_icc(profile);
     let job = || {
@@ -530,9 +521,10 @@ fn bmp_keeps_calibrated_endpoints_and_resolves_linked_profiles_explicitly() {
             Some(reference)
         );
         assert_eq!(
-            zenbitmaps::decode_bmp(&file, &zenbitmaps::BmpDecoderConfig::new(), Unstoppable)
+            zenbitmaps::BmpDecoderConfig::new()
+                .decode(&file)
                 .unwrap()
-                .as_view()
+                .pixels()
                 .as_contiguous_bytes()
                 .unwrap(),
             RGB
@@ -602,11 +594,9 @@ fn bmp_indexed_writer_roundtrips_padded_rows_and_palette_order() {
         .unwrap();
         assert_eq!(&file[38..42], &1234u32.to_le_bytes());
         assert_eq!(&file[42..46], &4321u32.to_le_bytes());
-        let decoded =
-            zenbitmaps::decode_bmp(&file, &zenbitmaps::BmpDecoderConfig::new(), Unstoppable)
-                .unwrap();
-        assert_eq!(decoded.format(), &rgb);
-        assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap(), expected);
+        let decoded = zenbitmaps::BmpDecoderConfig::new().decode(&file).unwrap();
+        assert_eq!(decoded.pixel_format(), &rgb);
+        assert_eq!(decoded.pixels().as_contiguous_bytes().unwrap(), expected);
     }
 }
 
@@ -626,17 +616,16 @@ fn bmp_bitfield_writer_preserves_words_and_writes_masks() {
         .map(|&mask| u32::from_le_bytes(mask))
         .collect::<Vec<_>>();
     assert_eq!(masks, [0xf800, 0x07e0, 0x001f]);
-    let decoded =
-        zenbitmaps::decode_bmp(&file, &zenbitmaps::BmpDecoderConfig::new(), Unstoppable).unwrap();
+    let decoded = zenbitmaps::BmpDecoderConfig::new().decode(&file).unwrap();
     assert_eq!(
-        decoded.as_view().as_contiguous_bytes().unwrap(),
+        decoded.pixels().as_contiguous_bytes().unwrap(),
         &[255, 0, 0, 0, 255, 0, 0, 0, 255]
     );
 }
 
 #[test]
 fn bmp_typed_view_writes_rgba_orientation_and_density() {
-    use zenbitmaps::{BmpDecoderConfig, BmpEncoderConfig, decode_bmp, encode_bmp};
+    use zenbitmaps::{BmpDecoderConfig, BmpEncoderConfig};
     use zenpixels::PixelView;
 
     let rgba = [19, 25, 49, 0, 100, 22, 14, 128, 90, 14, 33, 255, 7, 1, 3, 0];
@@ -649,32 +638,30 @@ fn bmp_typed_view_writes_rgba_orientation_and_density() {
         let cfg = BmpEncoderConfig::new()
             .with_top_down(top_down)
             .with_pels_per_meter(1200, 2400);
-        let file = encode_bmp(view.clone(), &cfg, Unstoppable).unwrap();
-        assert_eq!(&file[14..18], &108u32.to_le_bytes());
+        let file = cfg.encode(view.clone()).unwrap();
+        assert_eq!(&file.data()[14..18], &108u32.to_le_bytes());
         assert_eq!(
-            &file[22..26],
+            &file.data()[22..26],
             &(if top_down { -2i32 } else { 2 }).to_le_bytes()
         );
-        assert_eq!(&file[38..42], &1200u32.to_le_bytes());
-        assert_eq!(&file[42..46], &2400u32.to_le_bytes());
-        let output = decode_bmp(&file, &BmpDecoderConfig::new(), Unstoppable).unwrap();
-        assert_eq!(output.format(), &PixelFormat::RGBA8_SRGB);
-        assert_eq!(output.as_view().as_contiguous_bytes().unwrap(), rgba);
+        assert_eq!(&file.data()[38..42], &1200u32.to_le_bytes());
+        assert_eq!(&file.data()[42..46], &2400u32.to_le_bytes());
+        let output = BmpDecoderConfig::new().decode(file.data()).unwrap();
+        assert_eq!(output.pixel_format(), &PixelFormat::RGBA8_SRGB);
+        assert_eq!(output.pixels().as_contiguous_bytes().unwrap(), rgba);
     }
 }
 
 #[test]
 fn bmp_typed_view_retains_icc_through_top_down_rgb() {
-    use zenbitmaps::{BmpDecoderConfig, BmpEncoderConfig, decode_bmp, encode_bmp};
+    use zenbitmaps::{BmpDecoderConfig, BmpEncoderConfig};
 
-    let original = decode_bmp(BMP, &BmpDecoderConfig::new(), Unstoppable).unwrap();
-    let bytes = encode_bmp(
-        original.as_view(),
-        &BmpEncoderConfig::new().with_top_down(true),
-        Unstoppable,
-    )
-    .unwrap();
-    let decoded = decode_bmp(&bytes, &BmpDecoderConfig::new(), Unstoppable).unwrap();
-    assert_profile(decoded.format());
-    assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap(), RGB);
+    let original = BmpDecoderConfig::new().decode(BMP).unwrap();
+    let bytes = BmpEncoderConfig::new()
+        .with_top_down(true)
+        .encode(original.pixels())
+        .unwrap();
+    let decoded = BmpDecoderConfig::new().decode(bytes.data()).unwrap();
+    assert_profile(decoded.pixel_format());
+    assert_eq!(decoded.pixels().as_contiguous_bytes().unwrap(), RGB);
 }

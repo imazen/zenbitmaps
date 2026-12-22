@@ -8,7 +8,7 @@
 //! rejects an output far larger than the compressed stream could encode
 //! (decompression-bomb ratio guard). The bomb must now be rejected, not slow.
 //!
-//! Uses `decode_bmp`, which is gated behind the `bmp` feature.
+//! Uses `BmpDecoderConfig::decode`, which is gated behind the `bmp` feature.
 #![cfg(feature = "bmp")]
 
 use std::time::Instant;
@@ -25,13 +25,10 @@ const BOMB: &[u8] = &[
 
 #[test]
 fn rle_decompression_bomb_rejected_fast() {
+    use zenbitmaps::DecoderConfig as _;
     let t = Instant::now();
     // A 158-byte file cannot legitimately encode a ~134 MB image: reject it.
-    let r = zenbitmaps::decode_bmp(
-        BOMB,
-        &zenbitmaps::BmpDecoderConfig::new(),
-        enough::Unstoppable,
-    );
+    let r = zenbitmaps::BmpDecoderConfig::new().decode(BOMB);
     assert!(
         r.is_err(),
         "tiny RLE BMP declaring a huge image must be rejected"

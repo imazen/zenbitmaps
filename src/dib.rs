@@ -1,7 +1,7 @@
 //! Embedded JPEG and PNG payloads in Windows device-independent bitmaps.
 //!
 //! GDI accepts the bitmap information header and compressed payload separately.
-//! For a file that includes the BMP file header, use [`crate::decode_bmp`].
+//! For a file that includes the BMP file header, use [`crate::BmpDecoderConfig`].
 
 use alloc::{sync::Arc, vec::Vec};
 use whereat::at;
@@ -384,13 +384,10 @@ pub(crate) struct EmbeddedBmpProbe {
     pub(crate) width: u32,
     pub(crate) height: u32,
     pub(crate) pixel_format: PixelFormat,
-    #[cfg(feature = "zencodec")]
     pub(crate) bit_depth: u8,
-    #[cfg(feature = "zencodec")]
     pub(crate) has_alpha: bool,
     pub(crate) x_pels_per_meter: u32,
     pub(crate) y_pels_per_meter: u32,
-    #[cfg(feature = "zencodec")]
     pub(crate) is_png: bool,
 }
 
@@ -437,7 +434,6 @@ pub(crate) fn inspect_embedded_bmp_inventory(data: &[u8]) -> Option<Result<Embed
     })())
 }
 
-#[cfg(feature = "zencodec")]
 pub(crate) fn inspect_embedded_bmp_prefix(
     prefix: &[u8],
 ) -> Option<Result<(u32, u32, Compression)>> {
@@ -575,20 +571,14 @@ pub(crate) fn probe_embedded_bmp(
         check_output_size(out_bytes, Some(lim))?;
     }
 
-    #[cfg(not(feature = "zencodec"))]
-    let _ = (bit_depth, has_alpha, is_png);
-
     Ok(Some(EmbeddedBmpProbe {
         width,
         height,
         pixel_format: format,
-        #[cfg(feature = "zencodec")]
         bit_depth,
-        #[cfg(feature = "zencodec")]
         has_alpha,
         x_pels_per_meter,
         y_pels_per_meter,
-        #[cfg(feature = "zencodec")]
         is_png,
     }))
 }

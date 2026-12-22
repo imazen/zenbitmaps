@@ -1,5 +1,5 @@
 # zenpnm public API — additions from non-default features
-# features: inventory,std,zencodec
+# features: convert,inventory,std
 # (regenerated on every `cargo test` by zenutils-apidoc; ZEN_API_DOC=check verifies, =off skips).
 # Encodings: crate-name prefix stripped; auto traits collapse to a
 # count + exceptions; trait impls collapse to one roster line per
@@ -7,17 +7,4 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 
-## summary
-#
-#   re-exports                                  5
-#
-# per-module pub lines:
-#   (root)                            5
-
-## items (5 lines)
-
-pub use PnmDecodeJob
-pub use PnmDecoder
-pub use PnmEncodeJob
-pub use PnmEncoder
-pub use PnmRowEncoder
+(no additional public surface)

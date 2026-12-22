@@ -6,7 +6,7 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zenbitmaps.txt 47 lines (supported surface) | zenbitmaps.features.txt 681 added (features: all,bmp,dib-jpeg,dib-png,farbfeld,hdr,ico,imgref,inventory,pnm,qoi,rgb,simd,std,tga,zencodec) | zenbitmaps.internal.txt 41 lines (41 hidden + 0 excluded-feature)
+# files: zenbitmaps.txt 62 lines (supported surface) | zenbitmaps.features.txt 665 added (features: all,bmp,convert,dib-jpeg,dib-png,farbfeld,hdr,ico,imgref,inventory,pnm,qoi,rgb,simd,std,tga) | zenbitmaps.internal.txt 41 lines (41 hidden + 0 excluded-feature)
 
 ## summary
 #
@@ -14,20 +14,33 @@
 #   pub types (struct/enum/trait/alias)         5
 #   free functions                              4
 #   struct fields                               8
-#   enum variants                              21
-#   re-exports                                  3
-#   trait roster entries (type × trait)        19
+#   enum variants                              22
+#   re-exports                                 16
+#   trait roster entries (type × trait)        22
 #   auto-trait-complete types                   4
 #
 # per-module pub lines:
-#   (root)                           42
+#   (root)                           56
 
-## items (42 lines)
+## items (56 lines)
 
 pub mod zenbitmaps
 pub use At
+pub use CodecError
+pub use Decode
+pub use DecodeJob
+pub use DecodeOutput
+pub use DecoderConfig
+pub use EncodeJob
+pub use EncodeOutput
+pub use Encoder
+pub use EncoderConfig
+pub use ResourceLimits
+pub use RowEncoder
+pub use SharedPulse
 pub use Stop
 pub use Unstoppable
+pub use zencodec
 #[non_exhaustive] pub enum BitmapError
 pub BitmapError::BufferTooSmall
 pub BitmapError::BufferTooSmall::actual: usize
@@ -44,6 +57,7 @@ pub BitmapError::OutOfMemory(alloc::string::String)
 pub BitmapError::UnexpectedEof
 pub BitmapError::UnrecognizedFormat
 pub BitmapError::Unrepresentable(&'static str)
+pub BitmapError::UnsupportedOperation(zencodec::capabilities::UnsupportedOperation)
 pub BitmapError::UnsupportedVariant(UnsupportedKind, alloc::string::String)
 #[non_exhaustive] pub enum ImageFormat
 pub ImageFormat::Bmp
@@ -67,12 +81,13 @@ pub fn decode_with_limits<'a>(&'a [u8], &Limits, impl enough::Stop) -> Result<ze
 pub fn detect_format(&[u8]) -> core::option::Option<ImageFormat>
 pub type Result<T> = core::result::Result<T, whereat::at::At<BitmapError>>
 
-## trait impls (4 types)
+## trait impls (5 types)
 
-BitmapError: Debug, Display, Error, From<enough::reason::StopReason>
+BitmapError: Debug, Display, Error, From<enough::reason::StopReason>, From<zencodec::capabilities::UnsupportedOperation>, zencodec::error::CategorizedError
 ImageFormat: Clone, Copy, Debug, Eq, Hash, PartialEq
 Limits: Clone, Debug, Default, PartialEq
 UnsupportedKind: Clone, Copy, Debug, Eq, PartialEq
+whereat::at::At<zencodec::error::CodecError>: From<BitmapError>
 
 ## auto traits
 

@@ -6,39 +6,55 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zenpnm.txt 24 lines (supported surface) | zenpnm.features.txt 5 added (features: inventory,std,zencodec) | zenpnm.internal.txt 0 lines (0 hidden + 0 excluded-feature)
+# files: zenpnm.txt 40 lines (supported surface) | zenpnm.features.txt 0 added (features: convert,inventory,std) | zenpnm.internal.txt 0 lines (0 hidden + 0 excluded-feature)
 
 ## summary
 #
 #   pub modules                                 1
-#   re-exports                                 23
+#   re-exports                                 39
 #
 # per-module pub lines:
-#   (root)                           24
+#   (root)                           40
 
-## items (24 lines)
+## items (40 lines)
 
 pub mod zenpnm
 pub use At
 pub use BitmapError
+pub use CodecError
+pub use Decode
+pub use DecodeJob
+pub use DecodeOutput
+pub use DecoderConfig
+pub use EncodeJob
+pub use EncodeOutput
+pub use Encoder
+pub use EncoderConfig
 pub use Limits
 pub use PamInfo
 pub use PfmByteOrder
 pub use PfmOptions
 pub use PfmScaleConvention
 pub use PnmAlphaPolicy
+pub use PnmDecodeJob
+pub use PnmDecoder
 pub use PnmDecoderConfig
+pub use PnmEncodeJob
+pub use PnmEncoder
 pub use PnmEncoderConfig
 pub use PnmGrayPolicy
 pub use PnmIntegerOptions
+pub use PnmRowEncoder
 pub use PnmSamplePolicy
 pub use PnmTransfer
 pub use PnmVariant
+pub use ResourceLimits
 pub use Result
+pub use RowEncoder
+pub use SharedPulse
 pub use Stop
 pub use Unstoppable
 pub use UnsupportedKind
-pub use decode_pnm
-pub use encode_pnm
 pub use pnm
+pub use zencodec
 pub use zenpixels

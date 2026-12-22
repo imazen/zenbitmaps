@@ -241,13 +241,10 @@ zenbench::main!(|suite| {
             g.config()
                 .max_time(Duration::from_secs(budget))
                 .max_rounds(40);
-            g.bench("one-shot decode_qoi", move |b| {
+            g.bench("one-shot QoiDecoderConfig::decode", move |b| {
                 b.iter(|| {
                     for p in photos {
-                        black_box(
-                            zenbitmaps::decode_qoi(&p.qoi, &QoiDecoderConfig::new(), Unstoppable)
-                                .unwrap(),
-                        );
+                        black_box(QoiDecoderConfig::new().decode(&p.qoi).unwrap());
                     }
                 })
             });
@@ -328,19 +325,8 @@ zenbench::main!(|suite| {
             g.bench("one-shot decode + encode", move |b| {
                 b.iter(|| {
                     for p in photos {
-                        let out =
-                            zenbitmaps::decode_qoi(&p.qoi, &QoiDecoderConfig::new(), Unstoppable)
-                                .unwrap();
-                        black_box(
-                            crate::pixel_fixtures::encode_qoi(
-                                out.as_view().as_contiguous_bytes().unwrap(),
-                                p.width,
-                                p.height,
-                                layout(p.channels),
-                                Unstoppable,
-                            )
-                            .unwrap(),
-                        );
+                        let out = QoiDecoderConfig::new().decode(&p.qoi).unwrap();
+                        black_box(QoiEncoderConfig::new().encode(out.pixels()).unwrap());
                     }
                 })
             });

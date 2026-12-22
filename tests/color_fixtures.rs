@@ -44,7 +44,6 @@ fn pam_cmyk_is_not_misread_as_rgba() {
 }
 
 #[cfg(feature = "farbfeld")]
-#[cfg(feature = "zencodec")]
 #[test]
 fn an_exact_color_preference_beats_an_earlier_layout_only_match() {
     use std::borrow::Cow;
@@ -160,12 +159,10 @@ fn qoi_hash_state_keeps_alpha_and_indexes_run_and_index_pixels() {
         file.extend_from_slice(&[channels, 0]);
         file.extend_from_slice(chunks);
         file.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 1]);
-        let output =
-            zenbitmaps::decode_qoi(&file, &zenbitmaps::QoiDecoderConfig::new(), Unstoppable)
-                .unwrap();
-        assert_eq!(output.as_view().as_contiguous_bytes().unwrap(), expected);
+        use zenbitmaps::DecoderConfig as _;
+        let output = zenbitmaps::QoiDecoderConfig::new().decode(&file).unwrap();
+        assert_eq!(output.pixels().as_contiguous_bytes().unwrap(), expected);
 
-        #[cfg(feature = "zencodec")]
         {
             use std::borrow::Cow;
             use zencodec::decode::{Decode, DecodeJob, DecoderConfig, StreamingDecode};

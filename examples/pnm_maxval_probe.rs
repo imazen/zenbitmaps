@@ -110,12 +110,10 @@ fn main() {
         disagreements += usize::from(native != independent);
     }
     assert_eq!(disagreements, 0, "MAXVAL interpretation disagrees");
-    #[cfg(feature = "zencodec")]
     native_deep_encode();
 }
 
 /// Read native encoder output as numeric samples using Netpbm alone.
-#[cfg(feature = "zencodec")]
 fn native_deep_encode() {
     use zencodec::encode::{EncodeJob as _, Encoder as _, EncoderConfig as _};
     use zenpixels::{PixelFormat, PixelView};

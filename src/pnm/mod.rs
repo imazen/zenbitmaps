@@ -32,14 +32,13 @@ pub use variants::{
 /// and explicit loss opt-ins ([`PnmSamplePolicy::Round`], [`PnmAlphaPolicy::Discard`],
 /// [`PnmGrayPolicy::WeightedLuma`]).
 ///
-/// With the `zencodec` feature enabled, also implements `zencodec::encode::EncoderConfig`.
+/// Implements [`zencodec::encode::EncoderConfig`].
 #[derive(Clone, Debug)]
 pub struct PnmEncoderConfig {
     pub(crate) variant: Option<PnmVariant>,
     pub(crate) pfm_options: PfmOptions,
     pub(crate) integer_options: PnmIntegerOptions,
     pub(crate) limits: Option<Limits>,
-    #[cfg(feature = "zencodec")]
     pub(crate) decode_complexity: Option<zencodec::encode::DecodeComplexity>,
 }
 
@@ -57,7 +56,6 @@ impl PnmEncoderConfig {
             pfm_options: PfmOptions::new(),
             integer_options: PnmIntegerOptions::new(),
             limits: None,
-            #[cfg(feature = "zencodec")]
             decode_complexity: None,
         }
     }
@@ -126,7 +124,6 @@ impl PnmEncoderConfig {
         }
     }
 
-    #[cfg(feature = "zencodec")]
     pub(crate) fn explicit_variant_writer(
         &self,
         format: &PixelFormat,
@@ -195,7 +192,7 @@ impl PnmEncoderConfig {
 
 /// Decoding configuration for PNM/PAM/PFM formats.
 ///
-/// With the `zencodec` feature enabled, also implements `zencodec::decode::DecoderConfig`.
+/// Implements [`zencodec::decode::DecoderConfig`].
 #[derive(Clone, Debug)]
 pub struct PnmDecoderConfig {
     pub(crate) limits: Option<Limits>,
@@ -355,6 +352,18 @@ pub(crate) fn encode_with_config(
     };
     limits::check_encode_memory(out.len(), config.limits.as_ref())?;
     Ok(out)
+}
+
+/// Decode PNM/PAM/PFM, borrowing pixels zero-copy (`PixelCow::Borrowed`) when
+/// the file stores native 8-bit binary samples (`P5`/`P6`/`P7` with `MAXVAL=255`).
+///
+/// For the standard owned `zencodec` path, use `PnmDecoderConfig::decode`.
+pub fn decode_borrowed<'a>(
+    data: &'a [u8],
+    config: &PnmDecoderConfig,
+    stop: impl Stop,
+) -> crate::Result<PixelCow<'a>> {
+    decode_with_config(data, config, &stop)
 }
 
 pub(crate) fn decode_with_config<'a>(

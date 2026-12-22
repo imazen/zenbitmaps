@@ -18,7 +18,6 @@
     feature = "tga",
     feature = "hdr"
 ))]
-#![cfg(feature = "zencodec")]
 
 use zencodec::encode::{EncodeJob, Encoder, EncoderConfig};
 use zenpixels::{PixelView, formats};

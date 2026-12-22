@@ -45,15 +45,12 @@ pub(crate) enum AllocPref {
     #[default]
     CodecDefault,
     /// Force the fallible `try_reserve` path everywhere (graceful OOM error).
-    #[cfg_attr(not(feature = "zencodec"), allow(dead_code))]
     Fallible,
     /// Force the infallible `vec!` / `Vec::with_capacity` path everywhere
     /// (faster single `calloc`; aborts on OOM).
-    #[cfg_attr(not(feature = "zencodec"), allow(dead_code))]
     Infallible,
 }
 
-#[cfg(feature = "zencodec")]
 impl From<zencodec::resources::AllocPreference> for AllocPref {
     fn from(p: zencodec::resources::AllocPreference) -> Self {
         match p {
@@ -235,7 +232,6 @@ mod tests {
         ));
     }
 
-    #[cfg(feature = "zencodec")]
     #[test]
     fn from_zencodec_alloc_preference_maps_each_mode() {
         use zencodec::resources::AllocPreference;

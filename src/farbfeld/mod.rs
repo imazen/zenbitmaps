@@ -11,25 +11,24 @@ mod encode;
 pub(crate) use encode::encode_view;
 
 use crate::alloc_util::AllocPref;
-use crate::decode::{DecodeOutput, buffer_error};
+use crate::decode::DecodeOutput;
 use crate::error::BitmapError;
 use crate::limits::{self, Limits};
 use crate::pixel::{PixelLayout, packed_byte_view, validate_opaque_alpha};
 use alloc::vec::Vec;
 use enough::Stop;
 use whereat::at;
-use zenpixels::{PixelBuf, PixelFormat, PixelView};
+use zenpixels::{PixelFormat, PixelView};
 
 /// Encoding configuration for farbfeld format.
 ///
 /// Accepts `RGBA16`, `RGBA8`, `RGB8`, `BGRA8`, `BGRX8`, `BGR8`, and `GRAY8` sRGB views
 /// (8-bit samples widen exactly via `v * 257`).
 ///
-/// With the `zencodec` feature enabled, also implements `zencodec::encode::EncoderConfig`.
+/// Implements [`zencodec::encode::EncoderConfig`].
 #[derive(Clone, Debug)]
 pub struct FarbfeldEncoderConfig {
     pub(crate) limits: Option<Limits>,
-    #[cfg(feature = "zencodec")]
     pub(crate) decode_complexity: Option<zencodec::encode::DecodeComplexity>,
 }
 
@@ -44,7 +43,6 @@ impl FarbfeldEncoderConfig {
     pub const fn new() -> Self {
         Self {
             limits: None,
-            #[cfg(feature = "zencodec")]
             decode_complexity: None,
         }
     }
@@ -94,7 +92,7 @@ impl FarbfeldEncoderConfig {
 
 /// Decoding configuration for farbfeld format.
 ///
-/// With the `zencodec` feature enabled, also implements `zencodec::decode::DecoderConfig`.
+/// Implements [`zencodec::decode::DecoderConfig`].
 #[derive(Clone, Debug)]
 pub struct FarbfeldDecoderConfig {
     pub(crate) limits: Option<Limits>,
@@ -146,16 +144,6 @@ pub(crate) fn encode_with_config(
     encode_view(pixels, stop)
 }
 
-pub(crate) fn decode_with_config(
-    data: &[u8],
-    config: &FarbfeldDecoderConfig,
-    stop: &dyn Stop,
-) -> crate::Result<PixelBuf> {
-    decode(data, config.limits.as_ref(), stop)?
-        .into_pixel_buf()
-        .map_err(buffer_error)
-}
-
 /// Decode farbfeld data to RGBA16 pixels (native endian).
 ///
 /// Allocations use each site's default fallibility; for the zencodec path that
@@ -199,7 +187,6 @@ pub(crate) fn decode_with_alloc_pref<'a>(
 }
 
 /// Append encoded farbfeld rows to `out`, without a header (streaming encode).
-#[cfg(feature = "zencodec")]
 pub(crate) fn append_rows(
     pixels: &[u8],
     width: u32,

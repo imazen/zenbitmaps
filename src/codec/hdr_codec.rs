@@ -305,17 +305,39 @@ impl HdrEncoder {
         let h = pixels.height();
 
         let limits = self.effective_limits();
+        let min_bytes = crate::hdr::estimate_encode_min_bytes(
+            w,
+            h,
+            self.config.column_major,
+            pixels.format().layout().bytes_per_pixel(),
+        )
+        .map_err(zencodec::CodecError::of)?;
         if let Some(lim) = &limits {
             lim.check(w, h).map_err(zencodec::CodecError::of)?;
-            let min_bytes = crate::hdr::estimate_encode_min_bytes(
-                w,
-                h,
-                self.config.column_major,
-                pixels.format().layout().bytes_per_pixel(),
-            )
-            .map_err(zencodec::CodecError::of)?;
             crate::limits::check_encode_memory(min_bytes, Some(lim))
                 .map_err(zencodec::CodecError::of)?;
+        }
+
+        if hdr_samples(pixels.format()).is_err()
+            && let Some(buf) = super::convert_for_encode_bounded(
+                &pixels,
+                HDR_ENCODE_FORMATS,
+                limits.as_ref(),
+                min_bytes,
+                stop,
+            )?
+        {
+            let held = buf.held_bytes();
+            let mut config = self.config;
+            let (rem_limits, rem_cfg) =
+                super::deduct_encode_memory(self.limits, config.limits.take(), held)?;
+            config.limits = rem_cfg;
+            let sub = HdrEncoder {
+                config,
+                limits: rem_limits,
+                pulse: self.pulse,
+            };
+            return sub.encode_inner(buf.as_view());
         }
 
         let samples = hdr_samples(pixels.format())?;
@@ -382,7 +404,7 @@ fn hdr_samples(desc: &PixelFormat) -> Result<HdrSamples, At<zencodec::CodecError
         {
             Ok(HdrSamples::LinearF32)
         }
-        _ => Err(BitmapError::from(zencodec::UnsupportedOperation::PixelFormat).into()),
+        _ => Err(super::unsupported_encode_format(desc, HDR_ENCODE_FORMATS)),
     }
 }
 

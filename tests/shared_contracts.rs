@@ -7,7 +7,6 @@
     feature = "hdr",
     feature = "ico"
 ))]
-#![cfg(feature = "zencodec")]
 use std::borrow::Cow;
 use zencodec::Metadata;
 use zencodec::decode::{Decode, DecodeJob, DecodePolicy, DecoderConfig};

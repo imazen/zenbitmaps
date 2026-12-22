@@ -23,6 +23,7 @@ use zenpixels::ChannelOrder;
 #[cfg(all(test, feature = "rgb", feature = "imgref"))]
 use zenpixels::ColorSpace;
 #[cfg(any(
+    feature = "convert",
     feature = "pnm",
     feature = "farbfeld",
     feature = "bmp",
@@ -323,7 +324,10 @@ mod tga_codec;
 /// encodes the original (broader) view. Narrowing only ever loses
 /// encodability via the →Gray path, so codecs that support grayscale can
 /// pass `|_| true` safely.
-#[cfg(any(feature = "pnm", feature = "bmp", feature = "tga", feature = "qoi"))]
+#[cfg(all(
+    feature = "convert",
+    any(feature = "pnm", feature = "bmp", feature = "tga", feature = "qoi")
+))]
 pub(crate) fn reduce_for_raw_encode(
     pixels: &PixelView<'_>,
     can_encode: impl Fn(&PixelFormat) -> bool,
@@ -336,18 +340,18 @@ pub(crate) fn reduce_for_raw_encode(
     }
 }
 
-/// Compacted single-slab pixel buffer whose `Arc<ColorOrigin>` and
-/// `Arc<HdrMetadata>` heap wrappers have been unwrapped onto the stack via
-/// [`PixelBuf::try_into_parts`], leaving only `parts.storage` on the heap.
-#[cfg(any(feature = "pnm", feature = "bmp", feature = "qoi", feature = "tga"))]
+/// Compacted or losslessly converted single-slab pixel buffer whose
+/// `Arc<ColorOrigin>` and `Arc<HdrMetadata>` heap wrappers have been unwrapped
+/// onto the stack via [`PixelBuf::try_into_parts`], leaving only `parts.storage`
+/// on the heap.
 pub(crate) struct CompactedPixels {
     parts: zenpixels::PixelBufParts,
     claims: zenpixels::SampleClaims,
 }
 
-#[cfg(any(feature = "pnm", feature = "bmp", feature = "qoi", feature = "tga"))]
+#[allow(dead_code)]
 impl CompactedPixels {
-    /// Exact live heap capacity held by this compacted raster buffer.
+    /// Exact live heap capacity held by this buffer.
     pub(crate) fn held_bytes(&self) -> usize {
         self.parts.storage.byte_capacity()
     }
@@ -370,15 +374,15 @@ impl CompactedPixels {
     }
 }
 
-/// Attempt optional lossless dead-lane compaction only when the active
-/// `max_memory_bytes` cap (if any) leaves enough headroom for the temporary
-/// compacted buffer plus its encoded output (`min_output_bytes`).
+/// Attempt optional lossless dead-lane compaction only when the `convert`
+/// feature is enabled and the active `max_memory_bytes` cap (if any) leaves
+/// enough headroom for the temporary compacted buffer plus its encoded output
+/// (`min_output_bytes`).
 ///
 /// Unwraps `PixelBuf` into [`CompactedPixels`] immediately so the converter's
 /// `Arc<ColorOrigin>` and `Arc<HdrMetadata>` heap allocations are freed before
-/// any encoded output buffer is allocated. When `max_memory_bytes` is tight,
-/// skips optional compaction rather than allocating a second raster buffer
-/// alongside the output.
+/// any encoded output buffer is allocated. When `convert` is disabled or
+/// `max_memory_bytes` is tight, returns `None` and encodes the original view.
 #[cfg(any(feature = "pnm", feature = "bmp", feature = "qoi", feature = "tga"))]
 pub(crate) fn reduce_for_raw_encode_bounded(
     pixels: &PixelView<'_>,
@@ -386,24 +390,115 @@ pub(crate) fn reduce_for_raw_encode_bounded(
     min_output_bytes: usize,
     can_encode: impl Fn(&PixelFormat) -> bool,
 ) -> Option<CompactedPixels> {
-    if let Some(max) = limits.and_then(|l| l.max_memory_bytes) {
-        let frame = (pixels.width() as u64)
-            .saturating_mul(pixels.height() as u64)
-            .saturating_mul(pixels.format().layout().bytes_per_pixel() as u64);
-        // Reserve headroom for alignment rounding (up to 63 B) plus the
-        // temporary `Arc<ColorOrigin>` / `Arc<HdrMetadata>` allocated by
-        // `compact_to_buf` before `try_into_parts` frees them.
-        let needed = frame
-            .saturating_add(min_output_bytes as u64)
-            .saturating_add(256);
-        if needed > max {
-            return None;
-        }
+    #[cfg(not(feature = "convert"))]
+    {
+        let _ = (pixels, limits, min_output_bytes, can_encode);
+        None
     }
-    let buf = reduce_for_raw_encode(pixels, can_encode)?;
-    let claims = buf.attached_claims();
-    let parts = buf.try_into_parts().ok()?;
-    Some(CompactedPixels { parts, claims })
+    #[cfg(feature = "convert")]
+    {
+        if let Some(max) = limits.and_then(|l| l.max_memory_bytes) {
+            let frame = (pixels.width() as u64)
+                .saturating_mul(pixels.height() as u64)
+                .saturating_mul(pixels.format().layout().bytes_per_pixel() as u64);
+            // Reserve headroom for alignment rounding (up to 63 B) plus the
+            // temporary `Arc<ColorOrigin>` / `Arc<HdrMetadata>` allocated by
+            // `compact_to_buf` before `try_into_parts` frees them.
+            let needed = frame
+                .saturating_add(min_output_bytes as u64)
+                .saturating_add(256);
+            if needed > max {
+                return None;
+            }
+        }
+        let buf = reduce_for_raw_encode(pixels, can_encode)?;
+        let claims = buf.attached_claims();
+        let parts = buf.try_into_parts().ok()?;
+        Some(CompactedPixels { parts, claims })
+    }
+}
+
+/// When the `convert` feature is enabled and `pixels.format()` is not already
+/// accepted by `supported`, attempt a strictly lossless conversion to the first
+/// compatible format in `supported` (respecting `limits.max_memory_bytes` and
+/// cooperative cancellation).
+///
+/// Returns `Ok(None)` when `convert` is disabled, when `pixels.format()` is
+/// already natively supported, or when no lossless conversion exists (so the
+/// caller falls through to [`unsupported_encode_format`] with opt-in guidance).
+#[allow(dead_code)]
+pub(crate) fn convert_for_encode_bounded(
+    pixels: &PixelView<'_>,
+    supported: &[PixelFormat],
+    limits: Option<&Limits>,
+    min_output_bytes: usize,
+    stop: &dyn Stop,
+) -> Result<Option<CompactedPixels>, whereat::At<zencodec::CodecError>> {
+    #[cfg(not(feature = "convert"))]
+    {
+        let _ = (pixels, supported, limits, min_output_bytes, stop);
+        Ok(None)
+    }
+    #[cfg(feature = "convert")]
+    {
+        use zenpixels_convert::{AlphaPolicy, ConvertPolicy, RowPlan};
+
+        if !pixels.format().packing().is_full()
+            || is_encode_format_supported(pixels.format(), supported)
+        {
+            return Ok(None);
+        }
+        let policy = ConvertPolicy::lossless().with_alpha(AlphaPolicy::DiscardIfOpaque);
+        let plan = supported
+            .iter()
+            .find_map(|target| RowPlan::build(pixels.format(), target.clone(), &policy, None).ok());
+        let Some(plan) = plan else {
+            return Ok(None);
+        };
+        let width = pixels.width();
+        let height = pixels.height();
+        let dst_fmt = plan.destination_format();
+        let dst_bpp = dst_fmt.layout().bytes_per_pixel();
+        let dst_bytes = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|n| n.checked_mul(dst_bpp))
+            .ok_or(BitmapError::DimensionsTooLarge { width, height })?;
+        if let Some(lim) = limits {
+            lim.check(width, height).map_err(zencodec::CodecError::of)?;
+            crate::limits::check_encode_memory(
+                dst_bytes.saturating_add(min_output_bytes),
+                Some(lim),
+            )
+            .map_err(zencodec::CodecError::of)?;
+        }
+        stop.check().map_err(BitmapError::from)?;
+        let mut target = PixelBuf::new(width, height, dst_fmt.clone())
+            .map_err(buffer_err_to_bitmap)
+            .map_err(zencodec::CodecError::of)?;
+        let src_bpp = pixels.format().layout().bytes_per_pixel();
+        const PIXELS_PER_BATCH: usize = 4096;
+        {
+            let mut dst_view = target.as_view_mut();
+            for y in 0..height {
+                let src_row = pixels.row(y);
+                let dst_row = dst_view.row_mut(y);
+                for x in (0..width as usize).step_by(PIXELS_PER_BATCH) {
+                    stop.check().map_err(BitmapError::from)?;
+                    let count = (width as usize - x).min(PIXELS_PER_BATCH) as u32;
+                    plan.convert_row(&src_row[x * src_bpp..], &mut dst_row[x * dst_bpp..], count)
+                        .map_err(|e| {
+                            BitmapError::InvalidData(alloc::string::ToString::to_string(&e))
+                        })?;
+                }
+            }
+        }
+        target.assume_claims(plan.output_claims());
+        let claims = target.attached_claims();
+        let parts = target.try_into_parts().map_err(|_| {
+            BitmapError::InvalidData("converted encode raster was not single-slab".into())
+        })?;
+        Ok(Some(CompactedPixels { parts, claims }))
+    }
 }
 #[cfg(feature = "tga")]
 pub use tga_codec::*;
@@ -748,27 +843,113 @@ pub(crate) fn wrap_sink_error(
     BitmapError::InvalidData(err.to_string()).into()
 }
 
+#[cfg(any(
+    feature = "convert",
+    feature = "pnm",
+    feature = "farbfeld",
+    feature = "bmp",
+    feature = "qoi",
+    feature = "tga",
+    feature = "ico"
+))]
+pub(crate) fn is_encode_format_supported(format: &PixelFormat, supported: &[PixelFormat]) -> bool {
+    let supported_opaque = format.alpha() == zenpixels::AlphaMode::Opaque
+        && format
+            .clone()
+            .with_alpha(zenpixels::AlphaMode::Straight)
+            .is_ok_and(|straight| supported.contains(&straight));
+    supported.contains(format) || supported_opaque
+}
+
+#[derive(Debug)]
+struct PixelFormatUnsupportedError {
+    inner: BitmapError,
+    message: alloc::string::String,
+}
+
+impl core::fmt::Display for PixelFormatUnsupportedError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl core::error::Error for PixelFormatUnsupportedError {
+    fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
+        Some(&self.inner)
+    }
+}
+
+impl zencodec::errors::CategorizedError for PixelFormatUnsupportedError {
+    fn codec_name(&self) -> Option<&'static str> {
+        Some("zenbitmaps")
+    }
+
+    fn category(&self) -> zencodec::ErrorCategory {
+        self.inner.category()
+    }
+}
+
+/// Build an `UnsupportedOperation::PixelFormat` error with an actionable
+/// message listing the accepted native formats and explaining how to opt in to
+/// automatic lossless conversion (`convert` feature) or explicit lossy
+/// conversion (`zenpixels-convert` with `ConvertPolicy::permissive()`).
+#[cold]
+#[inline(never)]
+#[track_caller]
+pub(crate) fn unsupported_encode_format(
+    got: &PixelFormat,
+    supported: &[PixelFormat],
+) -> whereat::At<zencodec::CodecError> {
+    use core::fmt::Write as _;
+    use whereat::ErrorAtExt as _;
+
+    let mut list = alloc::string::String::new();
+    for (i, fmt) in supported.iter().enumerate() {
+        if i > 0 {
+            list.push_str(", ");
+        }
+        let _ = write!(list, "{fmt:?}");
+    }
+    #[cfg(not(feature = "convert"))]
+    let message = alloc::format!(
+        "unsupported pixel format {got:?}; accepted native formats: [{list}]. \
+         Enable the `convert` feature on `zenbitmaps` for automatic lossless conversion, \
+         or convert explicitly with `zenpixels-convert` \
+         (`ConvertPolicy::permissive()` to opt in to lossy conversions)."
+    );
+    #[cfg(feature = "convert")]
+    let message = alloc::format!(
+        "cannot losslessly represent {got:?}; accepted native formats: [{list}]. \
+         Convert explicitly with `zenpixels-convert` \
+         (e.g. `view.convert_to(&target, &ConvertPolicy::permissive())`) \
+         to opt in to lossy conversions."
+    );
+    zencodec::CodecError::of(
+        PixelFormatUnsupportedError {
+            inner: BitmapError::from(zencodec::UnsupportedOperation::PixelFormat),
+            message,
+        }
+        .start_at(),
+    )
+}
+
 /// Require a stored layout and color interpretation the file writer can carry.
 #[cfg(any(
     feature = "pnm",
     feature = "farbfeld",
     feature = "bmp",
     feature = "qoi",
-    feature = "tga"
+    feature = "tga",
+    feature = "ico"
 ))]
 fn validate_encode_format(
     format: &PixelFormat,
     supported: &[PixelFormat],
 ) -> Result<(), whereat::At<zencodec::CodecError>> {
-    let supported_opaque = format.alpha() == zenpixels::AlphaMode::Opaque
-        && format
-            .clone()
-            .with_alpha(zenpixels::AlphaMode::Straight)
-            .is_ok_and(|straight| supported.contains(&straight));
-    if supported.contains(format) || supported_opaque {
+    if is_encode_format_supported(format, supported) {
         Ok(())
     } else {
-        Err(BitmapError::from(zencodec::UnsupportedOperation::PixelFormat).into())
+        Err(unsupported_encode_format(format, supported))
     }
 }
 
@@ -1005,7 +1186,7 @@ fn retains_icc(profile: Option<&[u8]>, policy: zencodec::MetadataPolicy) -> bool
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "convert"))]
 mod raw_narrowing_tests {
     #[cfg(feature = "pnm")]
     #[test]
@@ -1267,19 +1448,63 @@ mod tests {
 
         let decoded = decode_bytes(output.data());
         let buf = decoded.into_buffer();
-        let rgb_img = buf.as_view().as_imgref::<rgb::Rgb<u8>>().unwrap();
-        let rgb_buf = rgb_img.buf();
-        assert_eq!(rgb_buf[0], rgb::Rgb { r: 255, g: 0, b: 0 });
-        assert_eq!(rgb_buf[1], rgb::Rgb { r: 0, g: 255, b: 0 });
-        assert_eq!(rgb_buf[2], rgb::Rgb { r: 0, g: 0, b: 255 });
-        assert_eq!(
-            rgb_buf[3],
-            rgb::Rgb {
-                r: 128,
-                g: 128,
-                b: 128
-            }
-        );
+        #[cfg(feature = "convert")]
+        {
+            let rgb_img = buf.as_view().as_imgref::<rgb::Rgb<u8>>().unwrap();
+            let rgb_buf = rgb_img.buf();
+            assert_eq!(rgb_buf[0], rgb::Rgb { r: 255, g: 0, b: 0 });
+            assert_eq!(rgb_buf[1], rgb::Rgb { r: 0, g: 255, b: 0 });
+            assert_eq!(rgb_buf[2], rgb::Rgb { r: 0, g: 0, b: 255 });
+            assert_eq!(
+                rgb_buf[3],
+                rgb::Rgb {
+                    r: 128,
+                    g: 128,
+                    b: 128
+                }
+            );
+        }
+        #[cfg(not(feature = "convert"))]
+        {
+            let rgba_img = buf.as_view().as_imgref::<rgb::Rgba<u8>>().unwrap();
+            let rgba_buf = rgba_img.buf();
+            assert_eq!(
+                rgba_buf[0],
+                rgb::Rgba {
+                    r: 255,
+                    g: 0,
+                    b: 0,
+                    a: 255
+                }
+            );
+            assert_eq!(
+                rgba_buf[1],
+                rgb::Rgba {
+                    r: 0,
+                    g: 255,
+                    b: 0,
+                    a: 255
+                }
+            );
+            assert_eq!(
+                rgba_buf[2],
+                rgb::Rgba {
+                    r: 0,
+                    g: 0,
+                    b: 255,
+                    a: 255
+                }
+            );
+            assert_eq!(
+                rgba_buf[3],
+                rgb::Rgba {
+                    r: 128,
+                    g: 128,
+                    b: 128,
+                    a: 255
+                }
+            );
+        }
     }
 
     #[cfg(feature = "pnm")]
@@ -3165,13 +3390,31 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(
+    test,
+    any(
+        feature = "convert",
+        all(
+            feature = "pnm",
+            feature = "bmp",
+            feature = "farbfeld",
+            feature = "qoi",
+            feature = "tga",
+            feature = "hdr"
+        )
+    )
+))]
 mod bitmap_negotiate_tests {
     use super::*;
+    #[cfg(feature = "convert")]
     use alloc::vec;
+    #[cfg(feature = "convert")]
     use zencodec::decode::DecodeOutput;
-    use zenpixels::{AlphaMode, PixelBuf, PixelFormat, SampleLayout};
+    use zenpixels::PixelFormat;
+    #[cfg(feature = "convert")]
+    use zenpixels::{AlphaMode, PixelBuf, SampleLayout};
 
+    #[cfg(feature = "convert")]
     #[test]
     fn bitmap_negotiation_preserves_farbfeld_16bit_and_hdr_f32_and_expands_rgb8() {
         // 1. RGB8 -> RGBA8 / BGRA8 expansion succeeds with Opaque alpha.
