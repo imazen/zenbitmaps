@@ -1,7 +1,5 @@
 #[cfg(any(feature = "farbfeld", feature = "hdr"))]
 use zenbitmaps::DecoderConfig as _;
-#[cfg(feature = "pnm")]
-use zenbitmaps::Unstoppable;
 #[cfg(any(feature = "farbfeld", feature = "pnm", feature = "hdr"))]
 use zenbitmaps::{BitmapError, EncoderConfig as _};
 #[cfg(feature = "farbfeld")]
@@ -39,14 +37,14 @@ fn pnm_maxval_rejects_loss_until_rounding_is_requested() {
             .with_variant(variant)
             .with_integer_options(options.with_sample_policy(PnmSamplePolicy::Round));
         let file = round_cfg.encode(view.clone()).unwrap();
-        let (codes, maxval) = pnm::decode_codes(file.data(), None, Unstoppable).unwrap();
+        let (codes, maxval) = pnm::decode_codes(file.data(), None, None).unwrap();
         assert_eq!(maxval, 15);
         assert_eq!(codes.row(0), &[0, 6, 15]);
 
         let exact = [0, 102, 255];
         let exact = PixelView::from_bytes(&exact, 3, 1, &zenpixels::formats::GRAY8_SRGB).unwrap();
         let file = cfg.encode(exact).unwrap();
-        let decoded = zenbitmaps::decode(file.data(), Unstoppable).unwrap();
+        let decoded = zenbitmaps::decode(file.data(), None).unwrap();
         assert_eq!(decoded.as_view().row(0), &[0, 102, 255]);
     }
 }

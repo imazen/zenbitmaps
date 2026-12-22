@@ -957,7 +957,7 @@ impl IcoDecoder<'_> {
             .probe_entry(index, limits, stop)
             .map_err(zencodec::CodecError::of)?;
         let pixels = ico
-            .decode(index, limits, stop)
+            .decode(index, limits, Some(stop))
             .map_err(zencodec::CodecError::of)?;
         let info = ico_probe_to_image_info(&probed);
         let output =

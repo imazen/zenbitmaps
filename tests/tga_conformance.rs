@@ -836,7 +836,7 @@ fn grayscale_alpha_roundtrips_native_samples_in_raw_and_rle() {
     let rle = build_simple_tga(11, 2, 2, 16, 0x28, &[1, 190, 1, 23, 128, 0x81, 84, 0]);
     for file in [raw, rle] {
         assert_eq!(detect_format(&file), Some(ImageFormat::Tga));
-        let decoded = decode(&file, Unstoppable).unwrap();
+        let decoded = decode(&file, None).unwrap();
         assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::GRAYA8);
         assert_eq!(decoded.format(), &zenpixels::PixelFormat::GRAYA8_SRGB);
         assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap(), pixels);
@@ -1213,7 +1213,7 @@ fn tga_writer_handles_packed_rgb_and_all_origins() {
                 TgaWriteOptions::new()
                     .with_origin(origin)
                     .with_compression(compression),
-                Unstoppable,
+                None,
             )
             .unwrap();
             assert_eq!(bytes[16], 15);
@@ -1245,7 +1245,7 @@ fn tga_writer_accepts_16_bit_indices_with_nonzero_palette_origin() {
     let options = TgaWriteOptions::new()
         .with_origin(TgaOrigin::TopRight)
         .with_compression(TgaCompression::RunLength);
-    let bytes = encode_indexed(indices, palette, 256, options, Unstoppable).unwrap();
+    let bytes = encode_indexed(indices, palette, 256, options, None).unwrap();
     let decoded = decode_tga(&bytes, &TgaDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(
         decoded.as_view().as_contiguous_bytes().unwrap(),
@@ -1264,7 +1264,7 @@ fn tga_aspect_only_extension_preserves_default_color() {
     let pixels = [87, 75, 13, 117, 67, 98, 113, 0];
     let view = PixelView::from_bytes(&pixels, 2, 1, &format).unwrap();
     let options = TgaWriteOptions::new().with_pixel_aspect_ratio(4, 3);
-    let bytes = encode_with_options(view, options, Unstoppable).unwrap();
+    let bytes = encode_with_options(view, options, None).unwrap();
     let extension = inspect_extension(&bytes).unwrap().unwrap();
     assert_eq!(extension.gamma(), None);
     assert_eq!(extension.pixel_aspect_ratio(), Some((4, 3)));
@@ -1292,12 +1292,8 @@ fn tga_ancillary_fields_preserve_offsets_and_payloads() {
         .with_scanline_table(true)
         .with_postage_stamp(&stamp)
         .with_developer_entries(&developer);
-    let bytes = encode_with_options(
-        view,
-        TgaWriteOptions::new().with_metadata(metadata),
-        Unstoppable,
-    )
-    .unwrap();
+    let bytes =
+        encode_with_options(view, TgaWriteOptions::new().with_metadata(metadata), None).unwrap();
 
     let extension = inspect_extension(&bytes).unwrap().unwrap();
     assert_eq!(extension.author(), b"Bitmap Test");
@@ -1355,7 +1351,7 @@ fn tga_legacy_interleave_reorders_uneven_scanline_groups() {
                     .with_interleave(interleave)
                     .with_compression(compression)
                     .with_origin(origin);
-                let file = encode_with_options(view.clone(), options, Unstoppable).unwrap();
+                let file = encode_with_options(view.clone(), options, None).unwrap();
                 assert_eq!(file[17] & 0xc0, descriptor);
                 if compression == TgaCompression::Uncompressed && origin == TgaOrigin::TopLeft {
                     assert_eq!(file[27], pixels[second_y * 9 + 2]);
@@ -1363,8 +1359,7 @@ fn tga_legacy_interleave_reorders_uneven_scanline_groups() {
                 let decoded = decode_tga(&file, &TgaDecoderConfig::new(), Unstoppable).unwrap();
                 assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap(), pixels);
                 assert!(
-                    encode_with_options(view.clone(), options.with_extension(true), Unstoppable)
-                        .is_err()
+                    encode_with_options(view.clone(), options.with_extension(true), None).is_err()
                 );
                 assert_tga_interleave_codec_paths(&file, &pixels);
             }

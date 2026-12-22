@@ -2,7 +2,6 @@
 
 use super::delivery::check_delivery;
 use super::pnm_codec;
-use pnm_codec::Unstoppable;
 use zenpixels::PixelFormat;
 
 macro_rules! pnm_fixture {
@@ -95,7 +94,7 @@ fn pfm_refuses_a_scale_that_loses_a_sample() {
 fn pam_reference_sequence_with_interleaved_and_wide_frames() {
     use pnm_codec::pnm::decode_pam_next_codes;
     let mut remaining = pnm_fixture!("pam-wide-sequence.pam");
-    let (info, codes) = decode_pam_next_codes(&mut remaining, None, Unstoppable)
+    let (info, codes) = decode_pam_next_codes(&mut remaining, None, None)
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -113,13 +112,13 @@ fn pam_reference_sequence_with_interleaved_and_wide_frames() {
     for (index, &word) in words.iter().enumerate() {
         assert_eq!(u16::from_ne_bytes(word), ((index * 253) % 4096) as u16);
     }
-    let (info, codes) = decode_pam_next_codes(&mut remaining, None, Unstoppable)
+    let (info, codes) = decode_pam_next_codes(&mut remaining, None, None)
         .unwrap()
         .unwrap();
     assert_eq!((info.width(), info.height(), info.depth()), (1, 1, 1));
     assert_eq!(codes.row(0), 0x1234u16.to_ne_bytes());
     assert!(
-        decode_pam_next_codes(&mut remaining, None, Unstoppable)
+        decode_pam_next_codes(&mut remaining, None, None)
             .unwrap()
             .is_none()
     );

@@ -7,7 +7,6 @@
     feature = "hdr"
 ))]
 
-use enough::Unstoppable;
 #[cfg(feature = "farbfeld")]
 use zenbitmaps::FarbfeldEncoderConfig;
 #[cfg(feature = "pnm")]
@@ -310,7 +309,7 @@ where
     let pixels = PixelView::new(&RGB, 2, 1, 6, &zenpixels::formats::RGB8_SRGB).unwrap();
     let encoded = verify(config, pixels, Some(Fidelity::Lossless));
     assert!(encoded.starts_with(magic));
-    let decoded = zenbitmaps::decode(&encoded, Unstoppable).unwrap();
+    let decoded = zenbitmaps::decode(&encoded, None).unwrap();
     let expected = if C::format() == ImageFormat::Farbfeld {
         let (rgb_pixels, _) = RGB.as_chunks::<3>();
         rgb_pixels
@@ -376,7 +375,7 @@ fn hdr_operating_points() {
         .unwrap();
         let encoded = verify(config.clone(), pixels, None);
         assert!(encoded.starts_with(b"#?RADIANCE\n"));
-        let decoded = zenbitmaps::decode(&encoded, Unstoppable).unwrap();
+        let decoded = zenbitmaps::decode(&encoded, None).unwrap();
         assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap(), bytes);
     }
 }

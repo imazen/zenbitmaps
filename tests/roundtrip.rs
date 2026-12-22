@@ -1,6 +1,14 @@
 #[path = "support/pixels.rs"]
 mod pixel_fixtures;
 
+#[cfg(any(
+    feature = "pnm",
+    feature = "farbfeld",
+    feature = "bmp",
+    feature = "qoi",
+    feature = "tga",
+    feature = "hdr"
+))]
 use enough::Unstoppable;
 use zenbitmaps::*;
 
@@ -96,7 +104,7 @@ fn ppm_roundtrip_rgb8() {
         Unstoppable,
     )
     .unwrap();
-    let decoded = decode(&encoded, Unstoppable).unwrap();
+    let decoded = decode(&encoded, None).unwrap();
     assert_eq!(decoded.width(), w as u32);
     assert_eq!(decoded.height(), h as u32);
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGB8);
@@ -113,7 +121,7 @@ fn ppm_roundtrip_rgb8() {
 #[test]
 fn p1_ascii_pbm_2x2() {
     let data = b"P1\n2 2\n1 0\n0 1\n";
-    let decoded = decode(data, Unstoppable).unwrap();
+    let decoded = decode(data, None).unwrap();
     assert_eq!(decoded.width(), 2);
     assert_eq!(decoded.height(), 2);
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::GRAY8);
@@ -128,7 +136,7 @@ fn p1_ascii_pbm_2x2() {
 #[test]
 fn p1_ascii_pbm_with_comments() {
     let data = b"P1\n# comment\n3 1\n1 0 1\n";
-    let decoded = decode(data, Unstoppable).unwrap();
+    let decoded = decode(data, None).unwrap();
     assert_eq!(
         decoded.as_view().as_contiguous_bytes().unwrap(),
         &[0, 255, 0]
@@ -139,7 +147,7 @@ fn p1_ascii_pbm_with_comments() {
 #[test]
 fn p1_ascii_pbm_1x1() {
     let data = b"P1\n1 1\n0\n";
-    let decoded = decode(data, Unstoppable).unwrap();
+    let decoded = decode(data, None).unwrap();
     assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap(), &[255]);
 }
 
@@ -149,7 +157,7 @@ fn p1_ascii_pbm_1x1() {
 #[test]
 fn p2_ascii_pgm_3x2() {
     let data = b"P2\n3 2\n255\n0 128 255\n64 192 32\n";
-    let decoded = decode(data, Unstoppable).unwrap();
+    let decoded = decode(data, None).unwrap();
     assert_eq!(decoded.width(), 3);
     assert_eq!(decoded.height(), 2);
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::GRAY8);
@@ -164,7 +172,7 @@ fn p2_ascii_pgm_3x2() {
 fn p2_ascii_pgm_maxval_scaling() {
     // maxval=15, values scale: 0→0, 8→136, 15→255
     let data = b"P2\n3 1\n15\n0 8 15\n";
-    let decoded = decode(data, Unstoppable).unwrap();
+    let decoded = decode(data, None).unwrap();
     assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap()[0], 0);
     assert!(
         decoded.as_view().as_contiguous_bytes().unwrap()[1] > 120
@@ -177,7 +185,7 @@ fn p2_ascii_pgm_maxval_scaling() {
 #[test]
 fn p2_ascii_pgm_with_comments() {
     let data = b"P2\n# A comment\n2 1\n# maxval\n255\n100 200\n";
-    let decoded = decode(data, Unstoppable).unwrap();
+    let decoded = decode(data, None).unwrap();
     assert_eq!(
         decoded.as_view().as_contiguous_bytes().unwrap(),
         &[100, 200]
@@ -190,7 +198,7 @@ fn p2_ascii_pgm_with_comments() {
 #[test]
 fn p3_ascii_ppm_2x1() {
     let data = b"P3\n2 1\n255\n255 0 0 0 255 0\n";
-    let decoded = decode(data, Unstoppable).unwrap();
+    let decoded = decode(data, None).unwrap();
     assert_eq!(decoded.width(), 2);
     assert_eq!(decoded.height(), 1);
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGB8);
@@ -205,7 +213,7 @@ fn p3_ascii_ppm_2x1() {
 fn p3_ascii_ppm_multiline() {
     // Values can span multiple lines
     let data = b"P3\n1 2\n255\n10\n20\n30\n40\n50\n60\n";
-    let decoded = decode(data, Unstoppable).unwrap();
+    let decoded = decode(data, None).unwrap();
     assert_eq!(
         decoded.as_view().as_contiguous_bytes().unwrap(),
         &[10, 20, 30, 40, 50, 60]
@@ -216,7 +224,7 @@ fn p3_ascii_ppm_multiline() {
 #[test]
 fn p3_ascii_ppm_maxval_scaling() {
     let data = b"P3\n1 1\n100\n50 100 0\n";
-    let decoded = decode(data, Unstoppable).unwrap();
+    let decoded = decode(data, None).unwrap();
     // 50/100*255 ≈ 128, 100/100*255 = 255, 0/100*255 = 0
     assert!(
         decoded.as_view().as_contiguous_bytes().unwrap()[0] > 125
@@ -232,7 +240,7 @@ fn p3_ascii_ppm_maxval_scaling() {
 #[test]
 fn p3_ascii_ppm_16bit_retains_rgb16() {
     let data = b"P3\n1 1\n1000\n500 500 500\n";
-    let decoded = decode(data, Unstoppable).unwrap();
+    let decoded = decode(data, None).unwrap();
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGB16);
     assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap().len(), 6);
     let expected: Vec<u8> = [32768_u16; 3]
@@ -248,7 +256,7 @@ fn p3_ascii_ppm_16bit_retains_rgb16() {
         Unstoppable,
     )
     .unwrap();
-    let decoded2 = decode(&pam, Unstoppable).unwrap();
+    let decoded2 = decode(&pam, None).unwrap();
     assert_eq!(
         decoded.as_view().as_contiguous_bytes().unwrap(),
         decoded2.as_view().as_contiguous_bytes().unwrap(),
@@ -263,14 +271,14 @@ fn p3_ascii_ppm_16bit_retains_rgb16() {
 #[test]
 fn p3_ascii_and_p6_binary_16bit_agree() {
     let ascii = b"P3\n2 1\n65535\n65535 0 32768 0 65535 32768\n";
-    let a = decode(ascii, Unstoppable).unwrap();
+    let a = decode(ascii, None).unwrap();
 
     // Same image as binary P6 (big-endian 16-bit samples).
     let mut bin = Vec::from(&b"P6\n2 1\n65535\n"[..]);
     for s in [65535u16, 0, 32768, 0, 65535, 32768] {
         bin.extend_from_slice(&s.to_be_bytes());
     }
-    let b = decode(&bin, Unstoppable).unwrap();
+    let b = decode(&bin, None).unwrap();
 
     assert_eq!(a.format().layout(), zenpixels::SampleLayout::RGB16);
     assert_eq!(b.format().layout(), zenpixels::SampleLayout::RGB16);
@@ -317,7 +325,7 @@ fn gray16_p2_ascii() -> String {
 #[test]
 fn p5_binary_gray16_decodes_native_endian() {
     let bin = gray16_p5_binary();
-    let d = decode(&bin, Unstoppable).unwrap();
+    let d = decode(&bin, None).unwrap();
     assert_eq!(d.format().layout(), zenpixels::SampleLayout::GRAY16);
     assert_eq!(
         d.as_view().as_contiguous_bytes().unwrap().len(),
@@ -342,8 +350,8 @@ fn p5_binary_gray16_decodes_native_endian() {
 fn p5_binary_and_p2_ascii_gray16_agree() {
     let bin = gray16_p5_binary();
     let ascii = gray16_p2_ascii();
-    let b = decode(&bin, Unstoppable).unwrap();
-    let a = decode(ascii.as_bytes(), Unstoppable).unwrap();
+    let b = decode(&bin, None).unwrap();
+    let a = decode(ascii.as_bytes(), None).unwrap();
     assert_eq!(b.format().layout(), zenpixels::SampleLayout::GRAY16);
     assert_eq!(a.format().layout(), zenpixels::SampleLayout::GRAY16);
     assert_eq!(
@@ -364,8 +372,8 @@ fn p7_pam_binary_gray16_agrees_with_ascii() {
         pam_in.extend_from_slice(&v.to_be_bytes());
     }
     let ascii = gray16_p2_ascii();
-    let p = decode(&pam_in, Unstoppable).unwrap();
-    let a = decode(ascii.as_bytes(), Unstoppable).unwrap();
+    let p = decode(&pam_in, None).unwrap();
+    let a = decode(ascii.as_bytes(), None).unwrap();
     assert_eq!(p.format().layout(), zenpixels::SampleLayout::GRAY16);
     assert_eq!(
         p.as_view().as_contiguous_bytes().unwrap(),
@@ -382,14 +390,14 @@ fn pam_roundtrip_gray16_lossless() {
     // agree; with the pre-#12 verbatim encode against a native-endian decode it
     // would byte-swap on every round.
     let bin = gray16_p5_binary();
-    let d = decode(&bin, Unstoppable).unwrap();
+    let d = decode(&bin, None).unwrap();
     let pam = encode_pnm(
         d.as_view(),
         &PnmEncoderConfig::new().with_variant(zenbitmaps::PnmVariant::Pam),
         Unstoppable,
     )
     .unwrap();
-    let d2 = decode(&pam, Unstoppable).unwrap();
+    let d2 = decode(&pam, None).unwrap();
     assert_eq!(d2.format().layout(), zenpixels::SampleLayout::GRAY16);
     assert_eq!(
         d.as_view().as_contiguous_bytes().unwrap(),
@@ -429,7 +437,7 @@ fn encode_pam_gray16_writes_big_endian_on_disk() {
     }
 
     // And it re-decodes losslessly back to the native-endian buffer.
-    let decoded = decode(&pam, Unstoppable).unwrap();
+    let decoded = decode(&pam, None).unwrap();
     assert_eq!(
         decoded.as_view().as_contiguous_bytes().unwrap(),
         &native[..]
@@ -450,8 +458,8 @@ fn gray16_nonmax_maxval_binary_ascii_agree() {
         vals[0], vals[1], vals[2], vals[3]
     );
 
-    let b = decode(&bin, Unstoppable).unwrap();
-    let a = decode(ascii.as_bytes(), Unstoppable).unwrap();
+    let b = decode(&bin, None).unwrap();
+    let a = decode(ascii.as_bytes(), None).unwrap();
     assert_eq!(b.format().layout(), zenpixels::SampleLayout::GRAY16);
     assert_eq!(a.format().layout(), zenpixels::SampleLayout::GRAY16);
     assert_eq!(
@@ -488,7 +496,7 @@ fn gray16_tall_crosses_stop_interval_and_roundtrips() {
         bin.extend_from_slice(&v.to_be_bytes());
     }
 
-    let d = decode(&bin, Unstoppable).unwrap();
+    let d = decode(&bin, None).unwrap();
     assert_eq!(d.format().layout(), zenpixels::SampleLayout::GRAY16);
     assert_eq!(
         d.as_view().as_contiguous_bytes().unwrap().len(),
@@ -512,7 +520,7 @@ fn gray16_tall_crosses_stop_interval_and_roundtrips() {
         Unstoppable,
     )
     .unwrap();
-    let d2 = decode(&pam, Unstoppable).unwrap();
+    let d2 = decode(&pam, None).unwrap();
     assert_eq!(
         d.as_view().as_contiguous_bytes().unwrap(),
         d2.as_view().as_contiguous_bytes().unwrap(),
@@ -570,7 +578,7 @@ fn gray16_decode_cancellation_in_loop() {
     // and i=0, then trips inside the loop → Cancelled (and never completes).
     let bin = gray16_tall_p5(2, 40);
     let stop = StopAfter::new(2);
-    let result = decode(&bin, &stop);
+    let result = decode(&bin, Some(&stop));
     assert!(
         matches!(
             result.as_ref().map_err(|e| e.error()),
@@ -614,7 +622,7 @@ fn gray16_ascii_source_pam_roundtrip_lossless() {
     // Complements pam_roundtrip_gray16_lossless: an ASCII-sourced Gray16 buffer
     // must also survive decode → encode_pam → decode unchanged.
     let ascii = gray16_p2_ascii();
-    let d = decode(ascii.as_bytes(), Unstoppable).unwrap();
+    let d = decode(ascii.as_bytes(), None).unwrap();
     assert_eq!(d.format().layout(), zenpixels::SampleLayout::GRAY16);
     let pam = encode_pnm(
         d.as_view(),
@@ -622,7 +630,7 @@ fn gray16_ascii_source_pam_roundtrip_lossless() {
         Unstoppable,
     )
     .unwrap();
-    let d2 = decode(&pam, Unstoppable).unwrap();
+    let d2 = decode(&pam, None).unwrap();
     assert_eq!(
         d.as_view().as_contiguous_bytes().unwrap(),
         d2.as_view().as_contiguous_bytes().unwrap(),
@@ -641,7 +649,7 @@ fn gray16_edge_dimensions() {
         v.extend_from_slice(&0xBEEFu16.to_be_bytes());
         v
     };
-    let d = decode(&one_bin, Unstoppable).unwrap();
+    let d = decode(&one_bin, None).unwrap();
     assert_eq!(d.as_view().as_contiguous_bytes().unwrap().len(), 2);
     assert_eq!(
         u16::from_ne_bytes([
@@ -658,8 +666,8 @@ fn gray16_edge_dimensions() {
         three_bin.extend_from_slice(&v.to_be_bytes());
     }
     let three_ascii = format!("P2\n3 1\n65535\n{} {} {}\n", three[0], three[1], three[2]);
-    let tb = decode(&three_bin, Unstoppable).unwrap();
-    let ta = decode(three_ascii.as_bytes(), Unstoppable).unwrap();
+    let tb = decode(&three_bin, None).unwrap();
+    let ta = decode(three_ascii.as_bytes(), None).unwrap();
     assert_eq!(
         tb.as_view().as_contiguous_bytes().unwrap(),
         ta.as_view().as_contiguous_bytes().unwrap(),
@@ -675,7 +683,7 @@ fn gray16_binary_truncated_errors() {
     // a clean Err (UnexpectedEof), not a panic or a short buffer.
     let mut data = Vec::from(&b"P5\n2 2\n65535\n"[..]);
     data.extend_from_slice(&[0x00, 0x10, 0x00, 0x20, 0x00]); // 5 bytes, need 8
-    let result = decode(&data, Unstoppable);
+    let result = decode(&data, None);
     assert!(
         matches!(
             result.as_ref().map_err(|e| e.error()),
@@ -701,7 +709,7 @@ fn assert_pgm_luma(
     expected: &[u8],
 ) {
     let pgm = crate::pixel_fixtures::encode_pgm(pixels, w, h, layout, Unstoppable).unwrap();
-    let d = decode(&pgm, Unstoppable).unwrap();
+    let d = decode(&pgm, None).unwrap();
     assert_eq!(d.format().layout(), zenpixels::SampleLayout::GRAY8);
     assert_eq!(
         d.as_view().as_contiguous_bytes().unwrap(),
@@ -719,7 +727,7 @@ fn assert_ppm_rgb(
     expected_rgb: &[u8],
 ) {
     let ppm = crate::pixel_fixtures::encode_ppm(pixels, w, h, layout, Unstoppable).unwrap();
-    let d = decode(&ppm, Unstoppable).unwrap();
+    let d = decode(&ppm, None).unwrap();
     assert_eq!(d.format().layout(), zenpixels::SampleLayout::RGB8);
     assert_eq!(
         d.as_view().as_contiguous_bytes().unwrap(),
@@ -841,7 +849,7 @@ fn pfm_roundtrip_grayf32_and_rgbf32() {
         Unstoppable,
     )
     .unwrap();
-    let dg = decode(&pfm_g, Unstoppable).unwrap();
+    let dg = decode(&pfm_g, None).unwrap();
     assert_eq!(dg.format().layout(), zenpixels::SampleLayout::GRAYF32);
     assert_eq!(
         dg.as_view().as_contiguous_bytes().unwrap(),
@@ -856,7 +864,7 @@ fn pfm_roundtrip_grayf32_and_rgbf32() {
     let pfm_r =
         crate::pixel_fixtures::encode_pfm(&rgb, 2, 1, zenpixels::SampleLayout::RGBF32, Unstoppable)
             .unwrap();
-    let dr = decode(&pfm_r, Unstoppable).unwrap();
+    let dr = decode(&pfm_r, None).unwrap();
     assert_eq!(dr.format().layout(), zenpixels::SampleLayout::RGBF32);
     assert_eq!(
         dr.as_view().as_contiguous_bytes().unwrap(),
@@ -1050,7 +1058,7 @@ fn pam_header_validation_errors() {
     ];
     for (data, what) in cases {
         assert!(
-            decode(data, Unstoppable).is_err(),
+            decode(data, None).is_err(),
             "PAM with {what} must be rejected"
         );
     }
@@ -1065,7 +1073,7 @@ fn pfm_big_endian_scale_applies_magnitude() {
     for f in [1.0f32, 2.0, 3.0] {
         data.extend_from_slice(&f.to_be_bytes());
     }
-    let d = decode(&data, Unstoppable).unwrap();
+    let d = decode(&data, None).unwrap();
     assert_eq!(d.format().layout(), zenpixels::SampleLayout::RGBF32);
     let px = d.as_view().as_contiguous_bytes().unwrap();
     let got: Vec<f32> = px
@@ -1108,7 +1116,7 @@ fn pfm_odd_rows_decode_exactly_in_both_byte_orders() {
         let mut input = format!("Pf\n9 2\n{scale}\n").into_bytes();
         input.extend(lower.into_iter().chain(upper).flat_map(file_bytes));
         input.extend(b"trailing");
-        let decoded = decode(&input, Unstoppable).unwrap();
+        let decoded = decode(&input, None).unwrap();
         assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap(), expected);
     }
 }
@@ -1122,7 +1130,7 @@ fn pfm_truncated_pixel_data_errors() {
     data.extend_from_slice(&1.0f32.to_ne_bytes()); // 4 of 16 bytes
     assert!(
         matches!(
-            decode(&data, Unstoppable).as_ref().map_err(|e| e.error()),
+            decode(&data, None).as_ref().map_err(|e| e.error()),
             Err(BitmapError::UnexpectedEof)
         ),
         "truncated PFM must return UnexpectedEof"
@@ -1138,7 +1146,7 @@ fn pam_16bit_rgb_and_rgba_retain_u16() {
     for v in [65535u16, 0, 32768] {
         rgb.extend_from_slice(&v.to_be_bytes());
     }
-    let d = decode(&rgb, Unstoppable).unwrap();
+    let d = decode(&rgb, None).unwrap();
     assert_eq!(d.format().layout(), zenpixels::SampleLayout::RGB16);
     assert_eq!(
         d.as_view().as_contiguous_bytes().unwrap(),
@@ -1154,7 +1162,7 @@ fn pam_16bit_rgb_and_rgba_retain_u16() {
     for v in [65535u16, 0, 32768, 65535] {
         rgba.extend_from_slice(&v.to_be_bytes());
     }
-    let d = decode(&rgba, Unstoppable).unwrap();
+    let d = decode(&rgba, None).unwrap();
     assert_eq!(d.format().layout(), zenpixels::SampleLayout::RGBA16);
     assert_eq!(
         d.as_view().as_contiguous_bytes().unwrap(),
@@ -1170,7 +1178,7 @@ fn pam_16bit_rgb_and_rgba_retain_u16() {
     )
     .unwrap();
     assert_eq!(
-        decode(&encoded, Unstoppable)
+        decode(&encoded, None)
             .unwrap()
             .as_view()
             .as_contiguous_bytes()
@@ -1187,7 +1195,7 @@ fn p4_binary_pbm_8x1() {
     // 8 pixels in one byte: 0b10101010 = pixels: B,W,B,W,B,W,B,W
     let mut data = Vec::from(&b"P4\n8 1\n"[..]);
     data.push(0b10101010);
-    let decoded = decode(&data, Unstoppable).unwrap();
+    let decoded = decode(&data, None).unwrap();
     assert_eq!(decoded.width(), 8);
     assert_eq!(decoded.height(), 1);
     assert_eq!(
@@ -1203,7 +1211,7 @@ fn p4_binary_pbm_3x1_padded() {
     // 0b11100000 = pixels: B,B,B (+ 5 padding bits)
     let mut data = Vec::from(&b"P4\n3 1\n"[..]);
     data.push(0b11100000);
-    let decoded = decode(&data, Unstoppable).unwrap();
+    let decoded = decode(&data, None).unwrap();
     assert_eq!(decoded.width(), 3);
     assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap(), &[0, 0, 0]);
 }
@@ -1216,7 +1224,7 @@ fn p4_binary_pbm_2x2() {
     let mut data = Vec::from(&b"P4\n2 2\n"[..]);
     data.push(0b10000000);
     data.push(0b01000000);
-    let decoded = decode(&data, Unstoppable).unwrap();
+    let decoded = decode(&data, None).unwrap();
     assert_eq!(
         decoded.as_view().as_contiguous_bytes().unwrap(),
         &[0, 255, 255, 0]
@@ -1230,7 +1238,7 @@ fn p4_binary_pbm_16x1() {
     let mut data = Vec::from(&b"P4\n16 1\n"[..]);
     data.push(0x00);
     data.push(0x00);
-    let decoded = decode(&data, Unstoppable).unwrap();
+    let decoded = decode(&data, None).unwrap();
     assert_eq!(decoded.width(), 16);
     assert!(
         decoded
@@ -1247,7 +1255,7 @@ fn p4_binary_pbm_16x1() {
 fn p4_binary_pbm_all_black() {
     let mut data = Vec::from(&b"P4\n8 1\n"[..]);
     data.push(0xFF);
-    let decoded = decode(&data, Unstoppable).unwrap();
+    let decoded = decode(&data, None).unwrap();
     assert!(
         decoded
             .as_view()
@@ -1265,37 +1273,37 @@ fn p4_binary_pbm_all_black() {
 #[cfg(feature = "pnm")]
 #[test]
 fn p1_truncated() {
-    assert!(decode(b"P1\n2 2\n1 0\n", Unstoppable).is_err()); // only 2 of 4 pixels
+    assert!(decode(b"P1\n2 2\n1 0\n", None).is_err()); // only 2 of 4 pixels
 }
 
 #[cfg(feature = "pnm")]
 #[test]
 fn p1_invalid_char() {
-    assert!(decode(b"P1\n1 1\n2\n", Unstoppable).is_err()); // '2' invalid for PBM
+    assert!(decode(b"P1\n1 1\n2\n", None).is_err()); // '2' invalid for PBM
 }
 
 #[cfg(feature = "pnm")]
 #[test]
 fn p2_truncated() {
-    assert!(decode(b"P2\n2 1\n255\n42\n", Unstoppable).is_err()); // 1 of 2 samples
+    assert!(decode(b"P2\n2 1\n255\n42\n", None).is_err()); // 1 of 2 samples
 }
 
 #[cfg(feature = "pnm")]
 #[test]
 fn p3_truncated() {
-    assert!(decode(b"P3\n1 1\n255\n10 20\n", Unstoppable).is_err()); // 2 of 3 channels
+    assert!(decode(b"P3\n1 1\n255\n10 20\n", None).is_err()); // 2 of 3 channels
 }
 
 #[cfg(feature = "pnm")]
 #[test]
 fn p4_truncated() {
-    assert!(decode(b"P4\n16 1\n\x00", Unstoppable).is_err()); // need 2 bytes, got 1
+    assert!(decode(b"P4\n16 1\n\x00", None).is_err()); // need 2 bytes, got 1
 }
 
 #[cfg(feature = "pnm")]
 #[test]
 fn p2_zero_dimensions() {
-    assert!(decode(b"P2\n0 1\n255\n", Unstoppable).is_err());
+    assert!(decode(b"P2\n0 1\n255\n", None).is_err());
 }
 
 #[test]
@@ -1323,7 +1331,7 @@ fn pam_roundtrip_rgba8() {
         Unstoppable,
     )
     .unwrap();
-    let decoded = decode(&encoded, Unstoppable).unwrap();
+    let decoded = decode(&encoded, None).unwrap();
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGBA8);
     assert_eq!(
         decoded.as_view().as_contiguous_bytes().unwrap(),
@@ -1344,7 +1352,7 @@ fn pgm_roundtrip_gray8() {
         Unstoppable,
     )
     .unwrap();
-    let decoded = decode(&encoded, Unstoppable).unwrap();
+    let decoded = decode(&encoded, None).unwrap();
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::GRAY8);
     assert_eq!(
         decoded.as_view().as_contiguous_bytes().unwrap(),
@@ -1380,7 +1388,7 @@ fn bmp_roundtrip_rgb8() {
     let _owned: zenpixels::PixelBuf = decoded;
 
     // Auto-detect now recognizes BMP via "BM" magic
-    let auto_decoded = decode(&encoded, Unstoppable).unwrap();
+    let auto_decoded = decode(&encoded, None).unwrap();
     assert_eq!(
         auto_decoded.as_view().as_contiguous_bytes().unwrap(),
         &pixels[..]
@@ -1435,7 +1443,7 @@ fn bmp32_top_down_and_partial_pixel() {
             .unwrap(),
         pixels
     );
-    let native = bmp::decode_native(&bmp, None, Unstoppable).unwrap();
+    let native = bmp::decode_native(&bmp, None, None).unwrap();
     assert!(
         native
             .as_view()
@@ -1660,7 +1668,7 @@ fn crafted_p3_oversized_dimensions_returns_error() {
         0x31, 0x30, 0x31, 0x31, 0x30, 0x0a, 0x30, 0x31, 0x31, 0x32, 0x32, 0x32, 0x32, 0x32, 0x30,
         0x30, 0x30,
     ];
-    let result = decode(artifact, Unstoppable);
+    let result = decode(artifact, None);
     assert!(
         result.is_err(),
         "crafted P3 with huge dimensions must return error, not OOM"
@@ -1682,7 +1690,7 @@ fn limits_reject_large() {
         max_pixels: Some(1),
         ..Default::default()
     };
-    let result = decode_with_limits(&encoded, &limits, Unstoppable);
+    let result = decode_with_limits(&encoded, &limits, None);
     assert!(result.is_err());
     match result.unwrap_err().error() {
         BitmapError::LimitExceeded(_) => {}
@@ -1771,7 +1779,7 @@ fn detect_format_unknown() {
 
 #[test]
 fn decode_unrecognized_format() {
-    let result = decode(b"NOTAFORMAT", Unstoppable);
+    let result = decode(b"NOTAFORMAT", None);
     assert!(matches!(
         result.as_ref().map_err(|e| e.error()),
         Err(BitmapError::UnrecognizedFormat)
@@ -1786,7 +1794,7 @@ fn pam_encode_bgra8() {
     let encoded =
         crate::pixel_fixtures::encode_pam(&bgra, 1, 1, zenpixels::SampleLayout::BGRA8, Unstoppable)
             .unwrap();
-    let decoded = decode(&encoded, Unstoppable).unwrap();
+    let decoded = decode(&encoded, None).unwrap();
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGBA8);
     // Should be swizzled to RGBA: red=200, green=150, blue=100, alpha=255
     assert_eq!(
@@ -1803,7 +1811,7 @@ fn pam_encode_bgrx8() {
     let encoded =
         crate::pixel_fixtures::encode_pam(&bgrx, 1, 1, zenpixels::SampleLayout::BGRX8, Unstoppable)
             .unwrap();
-    let decoded = decode(&encoded, Unstoppable).unwrap();
+    let decoded = decode(&encoded, None).unwrap();
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGBA8);
     // Should be swizzled to RGBA with A=255
     assert_eq!(
@@ -1820,7 +1828,7 @@ fn pam_encode_bgr8() {
     let encoded =
         crate::pixel_fixtures::encode_pam(&bgr, 1, 1, zenpixels::SampleLayout::BGR8, Unstoppable)
             .unwrap();
-    let decoded = decode(&encoded, Unstoppable).unwrap();
+    let decoded = decode(&encoded, None).unwrap();
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGB8);
     // Should be swizzled to RGB
     assert_eq!(
@@ -1928,7 +1936,7 @@ fn qoi_roundtrip_rgb8() {
     );
 
     // Auto-detect
-    let auto = decode(&encoded, Unstoppable).unwrap();
+    let auto = decode(&encoded, None).unwrap();
     assert_eq!(auto.as_view().as_contiguous_bytes().unwrap(), &pixels[..]);
 }
 
@@ -2078,7 +2086,7 @@ fn qoi_decode_run_to_edge_rgb_no_panic() {
     );
 
     // Auto-detect path must also be correct.
-    let auto = decode(QOI_RUN_RGB_4X4, Unstoppable).unwrap();
+    let auto = decode(QOI_RUN_RGB_4X4, None).unwrap();
     assert_eq!(auto.as_view().as_contiguous_bytes().unwrap(), &expected[..]);
 }
 
@@ -2631,7 +2639,7 @@ fn qoi_auto_detect_decode() {
     )
     .unwrap();
     // decode() should auto-detect QOI from magic and dispatch
-    let decoded = decode(&encoded, Unstoppable).unwrap();
+    let decoded = decode(&encoded, None).unwrap();
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGB8);
     assert_eq!(
         decoded.as_view().as_contiguous_bytes().unwrap(),
@@ -2655,7 +2663,7 @@ fn qoi_auto_detect_with_limits() {
         max_pixels: Some(100),
         ..Default::default()
     };
-    let decoded = decode_with_limits(&encoded, &limits, Unstoppable).unwrap();
+    let decoded = decode_with_limits(&encoded, &limits, None).unwrap();
     assert_eq!(decoded.width(), 1);
 }
 
@@ -2671,7 +2679,7 @@ fn into_owned_works() {
         Unstoppable,
     )
     .unwrap();
-    let decoded = decode(&encoded, Unstoppable).unwrap();
+    let decoded = decode(&encoded, None).unwrap();
     assert!(decoded.is_borrowed());
     let original = decoded.as_view().as_contiguous_bytes().unwrap().as_ptr();
     let owned = decoded.into_owned().unwrap();
@@ -2971,7 +2979,7 @@ fn tga_auto_detect_decode() {
     )
     .unwrap();
     // decode() should auto-detect TGA from header heuristics and dispatch
-    let decoded = decode(&encoded, Unstoppable).unwrap();
+    let decoded = decode(&encoded, None).unwrap();
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGB8);
     assert_eq!(
         decoded.as_view().as_contiguous_bytes().unwrap(),
@@ -3198,7 +3206,7 @@ fn hdr_auto_detect_decode() {
     )
     .unwrap();
     // decode() should auto-detect HDR from magic and dispatch
-    let decoded = decode(&encoded, Unstoppable).unwrap();
+    let decoded = decode(&encoded, None).unwrap();
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGBF32);
     let result = read_rgbf32_pixels(decoded.as_view().as_contiguous_bytes().unwrap());
     assert_f32_close(result[0].0, 0.5, "R");
@@ -3351,7 +3359,7 @@ fn deep_pnm_limits_count_both_sample_bytes() {
         .concat(),
     ];
     for input in fixtures {
-        let error = zenbitmaps::decode_with_limits(&input, &limits, Unstoppable).unwrap_err();
+        let error = zenbitmaps::decode_with_limits(&input, &limits, None).unwrap_err();
         assert!(
             matches!(error.error(), BitmapError::LimitExceeded(_)),
             "{error}"
@@ -3375,7 +3383,7 @@ fn deep_pam_normalizes_all_channels_and_roundtrips() {
                 format!("P7\nWIDTH 2\nHEIGHT 2\nDEPTH {channels}\nMAXVAL {maxval}\nENDHDR\n")
                     .into_bytes();
             input.extend(values.iter().flat_map(|v| v.to_be_bytes()));
-            let decoded = decode(&input, Unstoppable).unwrap();
+            let decoded = decode(&input, None).unwrap();
             assert_eq!(decoded.format().layout(), layout);
             let expected: Vec<u8> = values
                 .iter()
@@ -3395,7 +3403,7 @@ fn deep_pam_normalizes_all_channels_and_roundtrips() {
             )
             .unwrap();
             assert_eq!(
-                decode(&pam, Unstoppable)
+                decode(&pam, None)
                     .unwrap()
                     .as_view()
                     .as_contiguous_bytes()

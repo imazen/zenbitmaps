@@ -75,9 +75,9 @@ pub Limits::max_height: core::option::Option<u64>
 pub Limits::max_memory_bytes: core::option::Option<u64>
 pub Limits::max_pixels: core::option::Option<u64>
 pub Limits::max_width: core::option::Option<u64>
-pub fn decode(&[u8], impl enough::Stop) -> Result<zenpixels::pixel::PixelCow<'_>>
-pub fn decode_into(&[u8], zenpixels::pixel::view::PixelViewMut<'_>, impl enough::Stop) -> Result<()>
-pub fn decode_with_limits<'a>(&'a [u8], &Limits, impl enough::Stop) -> Result<zenpixels::pixel::PixelCow<'a>>
+pub fn decode<'a>(&'a [u8], core::option::Option<&dyn enough::Stop>) -> Result<zenpixels::pixel::PixelCow<'a>>
+pub fn decode_into(&[u8], zenpixels::pixel::view::PixelViewMut<'_>, core::option::Option<&dyn enough::Stop>) -> Result<()>
+pub fn decode_with_limits<'a>(&'a [u8], &Limits, core::option::Option<&dyn enough::Stop>) -> Result<zenpixels::pixel::PixelCow<'a>>
 pub fn detect_format(&[u8]) -> core::option::Option<ImageFormat>
 pub type Result<T> = core::result::Result<T, whereat::at::At<BitmapError>>
 

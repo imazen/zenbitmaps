@@ -2,7 +2,7 @@
 //! Fixture provenance and reference tools are recorded in fixtures/README.md.
 
 #[cfg(any(feature = "bmp", feature = "hdr", feature = "qoi", feature = "tga"))]
-use zenbitmaps::{DecoderConfig as _, EncoderConfig as _, Unstoppable};
+use zenbitmaps::{DecoderConfig as _, EncoderConfig as _};
 #[cfg(any(feature = "bmp", feature = "hdr", feature = "tga"))]
 use zenpixels::PixelFormat;
 
@@ -213,7 +213,7 @@ fn tga_deark_reference_auxiliary_records() {
     let copied = tga::encode_with_options(
         image.pixels(),
         tga::TgaWriteOptions::new().with_metadata(tga::TgaMetadata::new().with_records_from(ext)),
-        Unstoppable,
+        None,
     )
     .unwrap();
     let copied = tga::inspect_extension(&copied).unwrap().unwrap();
@@ -265,13 +265,13 @@ fn os2_reference_rle24_huffman_and_array() {
     }
     check_delivery(zenbitmaps::BmpDecoderConfig::new(), file, image.pixels());
 
-    let array = BmpArray::parse(fixture!("os2-short-palette-array.bmp"), Unstoppable).unwrap();
+    let array = BmpArray::parse(fixture!("os2-short-palette-array.bmp"), None).unwrap();
     assert_eq!(array.entries().len(), 2);
     for (index, rgb) in [[10, 20, 30, 40, 50, 60], [40, 50, 60, 10, 20, 30]]
         .into_iter()
         .enumerate()
     {
-        assert_eq!(array.decode(index, None, Unstoppable).unwrap().row(0), rgb);
+        assert_eq!(array.decode(index, None, None).unwrap().row(0), rgb);
     }
 }
 
@@ -281,7 +281,7 @@ fn windows_bitmap_reference_profiles_and_bitfields() {
     use zenbitmaps::{BmpColorReference, BmpDecoderConfig, bmp::inspect_color_reference};
     let calibrated = fixture!("bmp-calibrated-v4.bmp");
     let Some(BmpColorReference::Calibrated(fields)) =
-        inspect_color_reference(calibrated, Unstoppable).unwrap()
+        inspect_color_reference(calibrated, None).unwrap()
     else {
         panic!("missing calibration")
     };
@@ -296,7 +296,7 @@ fn windows_bitmap_reference_profiles_and_bitfields() {
     );
     let linked = fixture!("bmp-linked-v5.bmp");
     assert_eq!(
-        inspect_color_reference(linked, Unstoppable).unwrap(),
+        inspect_color_reference(linked, None).unwrap(),
         Some(BmpColorReference::Linked {
             name: b"Display P3.icc",
             intent: 2
@@ -334,7 +334,7 @@ fn windows_icon_reference_rle_and_wide_masks() {
     use zenbitmaps::ico::Ico;
     let file = fixture!("ico-rle8-and-mask.ico");
     let icon = Ico::parse(file).unwrap();
-    let image = icon.decode(0, None, Unstoppable).unwrap();
+    let image = icon.decode(0, None, None).unwrap();
     assert_eq!(
         image.row(0),
         [15, 110, 190, 255, 90, 60, 40, 0, 90, 60, 40, 255]
@@ -346,15 +346,12 @@ fn windows_icon_reference_rle_and_wide_masks() {
     for end in 0..file.len() {
         assert!(
             Ico::parse(&file[..end])
-                .and_then(|ico| ico.decode(0, None, Unstoppable))
+                .and_then(|ico| ico.decode(0, None, None))
                 .is_err()
         );
     }
     let file = fixture!("ico-rgb10a2.ico");
-    let image = Ico::parse(file)
-        .unwrap()
-        .decode(0, None, Unstoppable)
-        .unwrap();
+    let image = Ico::parse(file).unwrap().decode(0, None, None).unwrap();
     let expected = [65535u16, 32800, 21845, 0, 43690, 64, 64062, 43690].map(u16::to_ne_bytes);
     assert_eq!(image.format().layout(), zenpixels::SampleLayout::RGBA16);
     assert_eq!(image.row(0), expected.as_flattened());
@@ -387,10 +384,7 @@ fn windows_rgb24_icon_writer_keeps_native_bgr_and_binary_opacity() {
     assert_eq!(&payload[40..49], &bgr[9..]);
     assert_eq!(&payload[52..61], &bgr[..9]);
     assert_eq!(&payload[64..], &[0x80, 0, 0, 0, 0x40, 0, 0, 0]);
-    let image = Ico::parse(&icon)
-        .unwrap()
-        .decode(0, None, Unstoppable)
-        .unwrap();
+    let image = Ico::parse(&icon).unwrap().decode(0, None, None).unwrap();
     assert_eq!(image.row(0), [15, 30, 45, 255, 3, 6, 9, 0, 22, 55, 77, 255]);
     assert_eq!(
         image.row(1),
@@ -405,23 +399,18 @@ fn compressed_dib_reference_icc_and_linked_profile() {
     use zenpixels::ColorSpace;
     let file = fixture!("dib-png-padded-icc.bmp");
     let image = BmpDecoderConfig::new().decode(file).unwrap().into_buffer();
-    let linked = decode_resolving_color(
-        fixture!("dib-png-linked.bmp"),
-        None,
-        Unstoppable,
-        |reference| {
-            assert_eq!(
-                reference,
-                BmpColorReference::Linked {
-                    name: b"Display P3.icc",
-                    intent: 2
-                }
-            );
-            Ok(Some(
-                include_bytes!("fixtures/bmp-v5-display-p3.bmp")[154..].into(),
-            ))
-        },
-    )
+    let linked = decode_resolving_color(fixture!("dib-png-linked.bmp"), None, None, |reference| {
+        assert_eq!(
+            reference,
+            BmpColorReference::Linked {
+                name: b"Display P3.icc",
+                intent: 2
+            }
+        );
+        Ok(Some(
+            include_bytes!("fixtures/bmp-v5-display-p3.bmp")[154..].into(),
+        ))
+    })
     .unwrap();
     for image in [image, linked] {
         assert_eq!((image.width(), image.height()), (16, 16));
@@ -452,7 +441,7 @@ fn progressive_grayscale_jpeg_in_a_bitmap_container() {
         dib::{Compression, wrap_bmp},
     };
     let file = fixture!("dib-gray-progressive.jpg");
-    let wrapped = wrap_bmp(Compression::Jpeg, file, None, Unstoppable).unwrap();
+    let wrapped = wrap_bmp(Compression::Jpeg, file, None, None).unwrap();
     assert_eq!(&wrapped[54..], file);
     let image = BmpDecoderConfig::new().decode(&wrapped).unwrap();
     assert_eq!((image.width(), image.height()), (17, 9));

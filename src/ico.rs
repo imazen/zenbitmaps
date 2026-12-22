@@ -111,10 +111,10 @@ impl IcoEncoderConfig {
         bytes: &[u8],
         width: u32,
         height: u32,
-        stop: impl Stop,
+        stop: Option<&dyn Stop>,
     ) -> Result<Vec<u8>> {
         let view = packed_byte_view(bytes, width, height, PixelFormat::RGBA8_SRGB)?;
-        encode_with_config(view, self, &stop)
+        encode_with_config(view, self, stop.unwrap_or(&enough::Unstoppable))
     }
 }
 
@@ -332,7 +332,7 @@ pub(crate) fn decode_with_config(
     stop_check(stop)?;
     let ico = Ico::parse(data)?;
     let index = ico.select(config.selection)?;
-    ico.decode(index, config.limits.as_ref(), stop)
+    ico.decode(index, config.limits.as_ref(), Some(stop))
 }
 
 pub(crate) fn probe_with_config(
@@ -503,12 +503,18 @@ impl<'a> Ico<'a> {
     /// Decode one image, applying the AND mask for classic entries without
     /// meaningful per-pixel alpha. Screen-invert pixels become transparent
     /// while retaining their XOR color samples.
-    pub fn decode(&self, index: u16, limits: Option<&Limits>, stop: impl Stop) -> Result<PixelBuf> {
-        stop_check(&stop)?;
+    pub fn decode(
+        &self,
+        index: u16,
+        limits: Option<&Limits>,
+        stop: Option<&dyn Stop>,
+    ) -> Result<PixelBuf> {
+        let stop = stop.unwrap_or(&enough::Unstoppable);
+        stop_check(stop)?;
         let range = self.entry_range(index)?;
         let payload = &self.data[range];
         let dimensions = self.dimensions(index)?;
-        decode_entry_payload(payload, dimensions, limits, &stop)
+        decode_entry_payload(payload, dimensions, limits, stop)
     }
 
     fn entry(&self, index: u16) -> Result<&[u8]> {

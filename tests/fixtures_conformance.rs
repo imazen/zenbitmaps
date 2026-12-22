@@ -39,7 +39,7 @@ fn reference_rgb8() -> Vec<u8> {
 #[test]
 fn fixture_p1_ascii_pbm() {
     let data = fixture("p1_ascii.pbm");
-    let decoded = decode(&data, Unstoppable).unwrap();
+    let decoded = decode(&data, None).unwrap();
     assert_eq!((decoded.width(), decoded.height()), (8, 8));
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::GRAY8);
     assert!(
@@ -56,7 +56,7 @@ fn fixture_p1_ascii_pbm() {
 #[test]
 fn fixture_p2_ascii_pgm() {
     let data = fixture("p2_ascii.pgm");
-    let decoded = decode(&data, Unstoppable).unwrap();
+    let decoded = decode(&data, None).unwrap();
     assert_eq!((decoded.width(), decoded.height()), (8, 8));
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::GRAY8);
     // Just verify reasonable grayscale values
@@ -82,7 +82,7 @@ fn fixture_p2_ascii_pgm() {
 #[test]
 fn fixture_p3_ascii_ppm() {
     let data = fixture("p3_ascii.ppm");
-    let decoded = decode(&data, Unstoppable).unwrap();
+    let decoded = decode(&data, None).unwrap();
     assert_eq!((decoded.width(), decoded.height()), (8, 8));
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGB8);
     // P3 and P6 should produce identical pixels (same image, different encoding)
@@ -96,7 +96,7 @@ fn fixture_p3_ascii_ppm() {
 #[test]
 fn fixture_p4_binary_pbm() {
     let data = fixture("p4_binary.pbm");
-    let decoded = decode(&data, Unstoppable).unwrap();
+    let decoded = decode(&data, None).unwrap();
     assert_eq!((decoded.width(), decoded.height()), (8, 8));
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::GRAY8);
     // PBM: all pixels are 0 (black) or 255 (white)
@@ -114,12 +114,12 @@ fn fixture_p4_binary_pbm() {
 #[test]
 fn fixture_p5_binary_pgm() {
     let data = fixture("p5_binary.pgm");
-    let decoded = decode(&data, Unstoppable).unwrap();
+    let decoded = decode(&data, None).unwrap();
     assert_eq!((decoded.width(), decoded.height()), (8, 8));
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::GRAY8);
     // P2 and P5 should produce identical output
     let p2 = fixture("p2_ascii.pgm");
-    let p2_decoded = decode(&p2, Unstoppable).unwrap();
+    let p2_decoded = decode(&p2, None).unwrap();
     assert_eq!(
         decoded.as_view().as_contiguous_bytes().unwrap(),
         p2_decoded.as_view().as_contiguous_bytes().unwrap()
@@ -130,7 +130,7 @@ fn fixture_p5_binary_pgm() {
 #[test]
 fn fixture_p6_binary_ppm() {
     let data = fixture("p6_binary.ppm");
-    let decoded = decode(&data, Unstoppable).unwrap();
+    let decoded = decode(&data, None).unwrap();
     assert_eq!((decoded.width(), decoded.height()), (8, 8));
     assert_eq!(decoded.format().layout(), zenpixels::SampleLayout::RGB8);
     // Verify known quadrant colors: top-left should be red (255,0,0)

@@ -235,10 +235,10 @@ impl HdrEncoderConfig {
         bytes: &[u8],
         width: u32,
         height: u32,
-        stop: impl Stop,
+        stop: Option<&dyn Stop>,
     ) -> crate::Result<Vec<u8>> {
         let view = packed_byte_view(bytes, width, height, PixelFormat::RGBF32_LINEAR)?;
-        encode_with_config(view, self, &stop)
+        encode_with_config(view, self, stop.unwrap_or(&enough::Unstoppable))
     }
 }
 

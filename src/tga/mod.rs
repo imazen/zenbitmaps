@@ -188,10 +188,10 @@ impl TgaEncoderConfig {
         bytes: &[u8],
         width: u32,
         height: u32,
-        stop: impl Stop,
+        stop: Option<&dyn Stop>,
     ) -> crate::Result<Vec<u8>> {
         let view = packed_byte_view(bytes, width, height, PixelFormat::RGB8_SRGB)?;
-        encode_with_config(view, self, &stop)
+        encode_with_config(view, self, stop.unwrap_or(&enough::Unstoppable))
     }
 
     /// Encode tightly packed 8-bit sRGB straight-alpha RGBA bytes (`4 * width * height`).
@@ -202,10 +202,10 @@ impl TgaEncoderConfig {
         bytes: &[u8],
         width: u32,
         height: u32,
-        stop: impl Stop,
+        stop: Option<&dyn Stop>,
     ) -> crate::Result<Vec<u8>> {
         let view = packed_byte_view(bytes, width, height, PixelFormat::RGBA8_SRGB)?;
-        encode_with_config(view, self, &stop)
+        encode_with_config(view, self, stop.unwrap_or(&enough::Unstoppable))
     }
 }
 
@@ -387,13 +387,14 @@ pub fn inspect_extension(data: &[u8]) -> crate::Result<Option<TgaExtension<'_>>>
 pub fn encode_with_options(
     pixels: PixelView<'_>,
     options: TgaWriteOptions<'_>,
-    stop: impl Stop,
+    stop: Option<&dyn Stop>,
 ) -> crate::Result<Vec<u8>> {
-    validate_opaque_alpha(&pixels, &stop)?;
+    let stop = stop.unwrap_or(&enough::Unstoppable);
+    validate_opaque_alpha(&pixels, stop)?;
     if let Some(stamp) = options.postage_stamp() {
-        validate_opaque_alpha(stamp, &stop)?;
+        validate_opaque_alpha(stamp, stop)?;
     }
-    variants::encode(pixels, None, options, &stop)
+    variants::encode(pixels, None, options, stop)
 }
 
 /// Encode indexed TGA from exact U8 or U16 generic indices and a one-row palette.
@@ -403,14 +404,15 @@ pub fn encode_indexed(
     palette: PixelView<'_>,
     palette_start: u16,
     options: TgaWriteOptions<'_>,
-    stop: impl Stop,
+    stop: Option<&dyn Stop>,
 ) -> crate::Result<Vec<u8>> {
-    validate_opaque_alpha(&indices, &stop)?;
-    validate_opaque_alpha(&palette, &stop)?;
+    let stop = stop.unwrap_or(&enough::Unstoppable);
+    validate_opaque_alpha(&indices, stop)?;
+    validate_opaque_alpha(&palette, stop)?;
     if let Some(stamp) = options.postage_stamp() {
-        validate_opaque_alpha(stamp, &stop)?;
+        validate_opaque_alpha(stamp, stop)?;
     }
-    variants::encode(indices, Some((palette, palette_start)), options, &stop)
+    variants::encode(indices, Some((palette, palette_start)), options, stop)
 }
 
 /// Decode TGA data, honoring an explicit [`AllocPref`] at the output-buffer

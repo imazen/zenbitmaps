@@ -1,6 +1,6 @@
 #![cfg(feature = "bmp")]
 
-use zenbitmaps::{BmpDecoderConfig, DecoderConfig as _, Unstoppable, bmp};
+use zenbitmaps::{BmpDecoderConfig, DecoderConfig as _, bmp};
 use zenpixels::{PixelFormat, PixelView};
 
 #[test]
@@ -8,7 +8,7 @@ fn os2_rle24_reads_both_literal_count_conventions() {
     let pixels = [15, 23, 28, 8, 19, 132, 87, 3, 200];
     let format = PixelFormat::RGB8_SRGB;
     let view = PixelView::from_bytes(&pixels, 3, 1, &format).unwrap();
-    let bitmap = bmp::encode_os2_rle24(view, Unstoppable).unwrap();
+    let bitmap = bmp::encode_os2_rle24(view, None).unwrap();
     assert_eq!(&bitmap[78..80], &[0, 3]);
     assert_eq!(&bitmap[89..], &[0, 0, 1]);
     for count in [3, 9] {
@@ -40,7 +40,7 @@ fn os2_rle24_uses_full_payload_when_both_literal_counts_parse() {
     ];
     let format = PixelFormat::RGB8_SRGB;
     let view = PixelView::from_bytes(pixels.as_flattened(), 9, 1, &format).unwrap();
-    let mut file = bmp::encode_os2_rle24(view, Unstoppable).unwrap();
+    let mut file = bmp::encode_os2_rle24(view, None).unwrap();
     file.truncate(78);
     file.extend_from_slice(&[0, 9, 28, 23, 15, 132, 19, 8, 200, 3, 87, 0]);
     for &[r, g, b] in &pixels[3..] {
@@ -96,7 +96,7 @@ fn os2_rle24_keeps_uneven_rows_and_repeat_orientation() {
     ];
     let format = PixelFormat::RGB8_SRGB;
     let view = PixelView::from_bytes(pixels.as_flattened(), 5, 2, &format).unwrap();
-    let file = bmp::encode_os2_rle24(view, Unstoppable).unwrap();
+    let file = bmp::encode_os2_rle24(view, None).unwrap();
     assert_eq!(&file[78..82], &[3, 18, 116, 39]);
     let image = BmpDecoderConfig::new().decode(&file).unwrap();
     assert_eq!(
@@ -110,7 +110,7 @@ fn shortened_os2_header_stops_at_complete_fields() {
     let pixels = [15, 23, 28, 8, 19, 132, 87, 3, 200];
     let format = PixelFormat::RGB8_SRGB;
     let view = PixelView::from_bytes(&pixels, 3, 1, &format).unwrap();
-    let full = bmp::encode_os2_rle24(view, Unstoppable).unwrap();
+    let full = bmp::encode_os2_rle24(view, None).unwrap();
     for size in [
         16usize, 20, 24, 28, 32, 36, 40, 42, 44, 46, 48, 52, 56, 60, 64,
     ] {
@@ -151,7 +151,7 @@ fn os2_huffman_roundtrips_bilevel_rows() {
     let data = [0, 255, 255, 0, 255, 0, 255, 255, 0, 0, 0, 0, 255, 255];
     let format = PixelFormat::GRAY8_SRGB;
     let view = PixelView::from_bytes(&data, 7, 2, &format).unwrap();
-    let file = bmp::encode_os2_huffman(view, Unstoppable).unwrap();
+    let file = bmp::encode_os2_huffman(view, None).unwrap();
     assert_eq!(&file[30..34], &[3, 0, 0, 0]);
     let decoded = BmpDecoderConfig::new().decode(&file).unwrap();
     let expected: Vec<_> = data.into_iter().flat_map(|value| [value; 3]).collect();
@@ -191,7 +191,7 @@ fn os2_huffman_row_alignment_with_a_single_palette_color() {
     let pixels = [255u8; 51];
     let format = PixelFormat::GRAY8_SRGB;
     let view = PixelView::from_bytes(&pixels, width, rows, &format).unwrap();
-    let mut file = bmp::encode_os2_huffman(view, Unstoppable).unwrap();
+    let mut file = bmp::encode_os2_huffman(view, None).unwrap();
     file.truncate(82);
     file[10..14].copy_from_slice(&82u32.to_le_bytes());
     file[46..50].copy_from_slice(&1u32.to_le_bytes());
@@ -215,7 +215,7 @@ fn os2_rle24_with_40_byte_header_dispatches_as_bitmap() {
     let pixels = [15, 23, 28, 8, 19, 132, 87, 3, 200];
     let format = PixelFormat::RGB8_SRGB;
     let view = PixelView::from_bytes(&pixels, 3, 1, &format).unwrap();
-    let mut file = bmp::encode_os2_rle24(view, Unstoppable).unwrap();
+    let mut file = bmp::encode_os2_rle24(view, None).unwrap();
     file.drain(54..78);
     let file_len = file.len() as u32;
     file[2..6].copy_from_slice(&file_len.to_le_bytes());

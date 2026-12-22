@@ -18,7 +18,6 @@ zenpnm = "0.2"
 ```rust
 use zenpnm::{
     DecoderConfig, EncoderConfig, PnmDecoderConfig, PnmEncoderConfig, PnmTransfer, PnmVariant,
-    Unstoppable,
     zenpixels::{PixelFormat, PixelView},
 };
 
@@ -35,11 +34,11 @@ assert_eq!(image.pixels().row(0), &rgb);
 assert_eq!(image.pixel_format(), &format);
 
 // Zero-copy borrow for binary P5/P6/P7 with MAXVAL=255:
-let borrowed = zenpnm::pnm::decode_borrowed(file.data(), &PnmDecoderConfig::new(), Unstoppable)?;
+let borrowed = zenpnm::pnm::decode_borrowed(file.data(), &PnmDecoderConfig::new(), None)?;
 assert!(borrowed.is_borrowed());
 
 // Canonical packed 8-bit sRGB byte-slice option over the same config:
-let from_bytes = PnmEncoderConfig::new().encode_rgb8_srgb(&rgb, 2, 1, Unstoppable)?;
+let from_bytes = PnmEncoderConfig::new().encode_rgb8_srgb(&rgb, 2, 1, None)?;
 assert_eq!(from_bytes, file.data());
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```

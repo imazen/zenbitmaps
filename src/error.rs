@@ -12,9 +12,8 @@ use whereat::At;
 ///
 /// ```
 /// use zenbitmaps::{decode, BitmapError};
-/// use enough::Unstoppable;
 ///
-/// match decode(b"not an image", Unstoppable) {
+/// match decode(b"not an image", None) {
 ///     Ok(_) => {}
 ///     Err(e) => {
 ///         // `e` is `At<BitmapError>`; the inner enum is `e.error()`.

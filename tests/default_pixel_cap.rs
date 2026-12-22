@@ -16,7 +16,6 @@
 //! fine: rejection is on the pixel count, not on EOF.
 #![cfg(feature = "bmp")]
 
-use enough::Unstoppable;
 use zenbitmaps::{BitmapError, BmpDecoderConfig, CodecError, DecoderConfig as _, Limits};
 
 /// Build a minimal uncompressed 24-bit BMP header declaring `width`x`height`.
@@ -158,7 +157,7 @@ fn explicit_lower_cap_overrides_default() {
 fn pnm_binary_over_cap_header_rejected_without_huge_alloc() {
     // Binary P6 (PPM): 20000×20000, maxval 255 → Rgb8. ~1.1 GB if allocated.
     let data = b"P6\n20000 20000\n255\n";
-    let r = zenbitmaps::decode(data, Unstoppable);
+    let r = zenbitmaps::decode(data, None);
     assert!(
         r.is_err(),
         "over-cap binary PPM header must be rejected, got {r:?}"
@@ -175,7 +174,7 @@ fn pnm_ascii_over_cap_header_rejected_without_huge_alloc() {
     // ASCII P3 (PPM), 16-bit (maxval 65535): pre-fix this path sized capacity
     // from declared dims with a 2× sample width. The pixel cap fires first.
     let data = b"P3\n20000 20000\n65535\n1 2 3 ";
-    let r = zenbitmaps::decode(data, Unstoppable);
+    let r = zenbitmaps::decode(data, None);
     assert!(
         is_pixel_count_limit_err(&r),
         "over-cap ASCII PPM must hit the pixel-count cap before allocating, got {r:?}"
@@ -205,7 +204,7 @@ fn farbfeld_over_cap_header_rejected_without_huge_alloc() {
 fn pnm_binary_truncated_under_cap_fails_on_eof_not_alloc() {
     // 5000×5000 = 25 MP (< 120 MP), Rgb8 → ~75 MB declared, but zero pixel data.
     let data = b"P6\n5000 5000\n255\n";
-    let r = zenbitmaps::decode(data, Unstoppable);
+    let r = zenbitmaps::decode(data, None);
     assert!(r.is_err(), "truncated PPM must error, got {r:?}");
     // Must be EOF (no pixel bytes), not a pixel-cap rejection (it's under cap).
     assert!(

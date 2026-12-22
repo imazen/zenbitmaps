@@ -42,6 +42,11 @@ All notable changes to this project will be documented in this file.
   `encode_gray8_srgb`, `encode_rgba16_ne_srgb`, `encode_rgbf32_ne_linear`) on
   both configs and `zencodec` encoders, validating dimensions, overflow, exact
   length, alignment, limits, and cancellation.
+- Synchronous public helpers (`decode`, `decode_with_limits`, `decode_into`,
+  `encode_*_srgb`, `encode_rgbf32_ne_linear`, and format-module helpers) now
+  take `stop: Option<&dyn Stop>` instead of `impl Stop` / `Unstoppable`; pass
+  `None` when cancellation is not needed. Job/streaming APIs continue to use
+  `zencodec`'s `SharedPulse` / `StopToken`.
 - `decode`, `decode_with_limits`, and `pnm::decode_borrowed` return `PixelCow`
   so binary PNM/PAM with `MAXVAL=255` can still borrow input bytes zero-copy.
   `DecoderConfig::decode` returns an owned `DecodeOutput`. `decode_into` accepts

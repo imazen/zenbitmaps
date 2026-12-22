@@ -62,7 +62,7 @@ fn fuzz_regression() {
         .target("decode", |input| {
             #[cfg(any(feature = "bmp", feature = "farbfeld"))]
             use zenbitmaps::DecoderConfig as _;
-            let _ = zenbitmaps::decode(input, enough::Unstoppable);
+            let _ = zenbitmaps::decode(input, None);
             #[cfg(feature = "bmp")]
             {
                 let _ = zenbitmaps::BmpDecoderConfig::new().decode(input);
@@ -79,13 +79,13 @@ fn fuzz_regression() {
             #[cfg(feature = "pnm")]
             {
                 use zenbitmaps::{EncoderConfig as _, PnmEncoderConfig, PnmVariant, decode};
-                if let Ok(decoded) = decode(_input, enough::Unstoppable)
+                if let Ok(decoded) = decode(_input, None)
                     && let Ok(reencoded) = PnmEncoderConfig::new()
                         .with_variant(PnmVariant::Pam)
                         .encode(decoded.as_view())
                 {
-                    let decoded2 = decode(reencoded.data(), enough::Unstoppable)
-                        .expect("re-encoded PAM must decode");
+                    let decoded2 =
+                        decode(reencoded.data(), None).expect("re-encoded PAM must decode");
                     assert_eq!(
                         decoded.as_view().as_contiguous_bytes().unwrap(),
                         decoded2.as_view().as_contiguous_bytes().unwrap(),

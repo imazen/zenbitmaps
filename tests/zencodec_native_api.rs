@@ -358,9 +358,9 @@ fn bmp_bi_jpeg_works_across_probe_decode_push_incremental_and_inventory() {
     use zencodec_io::{CollectSink, drive_from_slice};
 
     let gray_jpg = include_bytes!("fixtures/variants/dib-gray-progressive.jpg");
-    let gray_bmp = dib::wrap_bmp(dib::Compression::Jpeg, gray_jpg, None, Unstoppable).unwrap();
+    let gray_bmp = dib::wrap_bmp(dib::Compression::Jpeg, gray_jpg, None, None).unwrap();
     let p3_jpg = include_bytes!("fixtures/dib-pillow-display-p3.jpg");
-    let p3_bmp = dib::wrap_bmp(dib::Compression::Jpeg, p3_jpg, None, Unstoppable).unwrap();
+    let p3_bmp = dib::wrap_bmp(dib::Compression::Jpeg, p3_jpg, None, None).unwrap();
     let p3_icc = &include_bytes!("fixtures/bmp-v5-display-p3.bmp")[154..];
 
     let xyb_jpg = zenjpeg::encoder::EncoderConfig::xyb(90, zenjpeg::encoder::XybSubsampling::Full)
@@ -371,7 +371,7 @@ fn bmp_bi_jpeg_works_across_probe_decode_push_incremental_and_inventory() {
             zenjpeg::encoder::PixelLayout::Rgb8Srgb,
         )
         .unwrap();
-    let xyb_bmp = dib::wrap_bmp(dib::Compression::Jpeg, &xyb_jpg, None, Unstoppable).unwrap();
+    let xyb_bmp = dib::wrap_bmp(dib::Compression::Jpeg, &xyb_jpg, None, None).unwrap();
 
     for (name, file, expected_icc) in [
         ("gray-progressive", gray_bmp.as_slice(), None),
@@ -481,7 +481,7 @@ fn ico_single_image_zencodec_pair_selection_and_inventory() {
             &format!("ico {entry_fmt:?}"),
         );
 
-        let decoded_auto = decode(&direct, Unstoppable).unwrap();
+        let decoded_auto = decode(&direct, None).unwrap();
         let decoded_ico = decode_ico(&direct, &IcoDecoderConfig::new(), Unstoppable).unwrap();
         assert_eq!(
             decoded_auto.as_view().as_contiguous_bytes().unwrap(),
@@ -878,10 +878,9 @@ fn pnm_options_and_layouts_agree_across_direct_one_shot_and_rows() {
 
     // Zero-copy pnm::decode_borrowed returns PixelCow::Borrowed pointing inside the input slice.
     let p6_bytes = PnmEncoderConfig::new()
-        .encode_rgb8_srgb(&[1, 2, 3, 4, 5, 6], 2, 1, Unstoppable)
+        .encode_rgb8_srgb(&[1, 2, 3, 4, 5, 6], 2, 1, None)
         .unwrap();
-    let cow =
-        zenbitmaps::pnm::decode_borrowed(&p6_bytes, &PnmDecoderConfig::new(), Unstoppable).unwrap();
+    let cow = zenbitmaps::pnm::decode_borrowed(&p6_bytes, &PnmDecoderConfig::new(), None).unwrap();
     assert!(cow.is_borrowed(), "binary P6 maxval=255 must be zero-copy");
     let ptr = cow.as_view().row(0).as_ptr() as usize;
     let base = p6_bytes.as_ptr() as usize;
@@ -906,7 +905,7 @@ fn tga_extension_default_eof_contract_and_encoder_options() {
 
     // tga-associated.tga carries premultiplied alpha + gamma in its TGA 2.0 extension.
     let assoc = include_bytes!("fixtures/variants/tga-associated.tga");
-    let d_auto = decode(assoc, Unstoppable).unwrap();
+    let d_auto = decode(assoc, None).unwrap();
     let d_direct = decode_tga(assoc, &TgaDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(d_auto.format().alpha(), AlphaMode::Premultiplied);
     assert_eq!(d_direct.format().alpha(), AlphaMode::Premultiplied);
@@ -970,7 +969,7 @@ fn tga_extension_default_eof_contract_and_encoder_options() {
     // Top-down uncompressed TGA: streams_before_eof is false by default, true when opted out.
     let top_down_cfg = TgaEncoderConfig::new().with_origin(TgaOrigin::TopLeft);
     let td_bytes = top_down_cfg
-        .encode_rgb8_srgb(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], 2, 2, Unstoppable)
+        .encode_rgb8_srgb(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], 2, 2, None)
         .unwrap();
     for (cfg, expect_streams) in [(TgaDecoderConfig::new(), false), (no_ext, true)] {
         for chunk in [5usize, td_bytes.len() * 2] {
@@ -1041,7 +1040,7 @@ fn qoi_strict_default_permissive_opt_in_and_bgr_linear_parity() {
 
     // All three non-strict inputs are rejected by default across every decode path.
     for bad in [missing_marker, partial_marker, trailing.as_slice()] {
-        assert!(decode(bad, Unstoppable).is_err());
+        assert!(decode(bad, None).is_err());
         assert!(decode_qoi(bad, &QoiDecoderConfig::new(), Unstoppable).is_err());
         let job = || QoiDecoderConfig::new().job();
         assert!(
@@ -1321,7 +1320,7 @@ fn canonical_packed_byte_slice_encode_contract_all_seven_formats() {
             let expected = $direct_view_fn(view, &cfg, Unstoppable).unwrap();
 
             // 1. Valid direct config byte-slice matches PixelView byte-for-byte.
-            let got_cfg = cfg.$method(bytes, w, h, Unstoppable).unwrap();
+            let got_cfg = cfg.$method(bytes, w, h, None).unwrap();
             assert_eq!(got_cfg, expected, "{}: config byte-slice mismatch", $name);
 
             // 2. Valid zencodec Encoder byte-slice matches PixelView byte-for-byte.
@@ -1342,7 +1341,7 @@ fn canonical_packed_byte_slice_encode_contract_all_seven_formats() {
             // 3. Zero dimensions rejected.
             assert!(
                 matches!(
-                    cfg.$method(&[], 0, h, Unstoppable).unwrap_err().error(),
+                    cfg.$method(&[], 0, h, None).unwrap_err().error(),
                     BitmapError::Unrepresentable(_)
                 ),
                 "{}: zero width must fail",
@@ -1350,7 +1349,7 @@ fn canonical_packed_byte_slice_encode_contract_all_seven_formats() {
             );
             assert!(
                 matches!(
-                    cfg.$method(&[], w, 0, Unstoppable).unwrap_err().error(),
+                    cfg.$method(&[], w, 0, None).unwrap_err().error(),
                     BitmapError::Unrepresentable(_)
                 ),
                 "{}: zero height must fail",
@@ -1360,7 +1359,7 @@ fn canonical_packed_byte_slice_encode_contract_all_seven_formats() {
             // 4. Huge / overflowing dimensions rejected cleanly.
             assert!(
                 matches!(
-                    cfg.$method(bytes, u32::MAX, u32::MAX, Unstoppable)
+                    cfg.$method(bytes, u32::MAX, u32::MAX, None)
                         .unwrap_err()
                         .error(),
                     BitmapError::DimensionsTooLarge { .. } | BitmapError::BufferTooSmall { .. }
@@ -1372,7 +1371,7 @@ fn canonical_packed_byte_slice_encode_contract_all_seven_formats() {
             // 5. Short slice rejected with BufferTooSmall.
             assert!(
                 matches!(
-                    cfg.$method(&bytes[..bytes.len() - 1], w, h, Unstoppable)
+                    cfg.$method(&bytes[..bytes.len() - 1], w, h, None)
                         .unwrap_err()
                         .error(),
                     BitmapError::BufferTooSmall { .. }
@@ -1386,7 +1385,7 @@ fn canonical_packed_byte_slice_encode_contract_all_seven_formats() {
             over.extend_from_slice(&[0u8; 4]);
             assert!(
                 matches!(
-                    cfg.$method(&over, w, h, Unstoppable).unwrap_err().error(),
+                    cfg.$method(&over, w, h, None).unwrap_err().error(),
                     BitmapError::Unrepresentable(_)
                 ),
                 "{}: trailing bytes must fail",
@@ -1414,9 +1413,7 @@ fn canonical_packed_byte_slice_encode_contract_all_seven_formats() {
                 assert_ne!(unaligned.as_ptr() as usize % align, 0);
                 assert!(
                     matches!(
-                        cfg.$method(unaligned, w, h, Unstoppable)
-                            .unwrap_err()
-                            .error(),
+                        cfg.$method(unaligned, w, h, None).unwrap_err().error(),
                         BitmapError::Unrepresentable(_)
                     ),
                     "{}: misaligned slice must fail",
@@ -1426,7 +1423,7 @@ fn canonical_packed_byte_slice_encode_contract_all_seven_formats() {
 
             // 8. Cancellation and job max_output_bytes enforced.
             assert!(matches!(
-                cfg.$method(bytes, w, h, AlreadyStopped)
+                cfg.$method(bytes, w, h, Some(&AlreadyStopped))
                     .unwrap_err()
                     .error(),
                 BitmapError::Cancelled(_)
@@ -1642,7 +1639,7 @@ fn embedded_display_p3_cicp_png_reports_p3_in_bmp_and_ico_image_info() {
             .unwrap()
             .into_vec()
     };
-    let bi_png = dib::wrap_bmp(dib::Compression::Png, &png, None, Unstoppable).unwrap();
+    let bi_png = dib::wrap_bmp(dib::Compression::Png, &png, None, None).unwrap();
     let ico_png = encode_ico(view, &IcoEncoderConfig::new(), Unstoppable).unwrap();
 
     // 1. BI_PNG probe, output_info, decode, and incremental metadata must report Display P3 CICP.
@@ -1739,10 +1736,7 @@ fn encode_max_memory_bytes_enforced_across_all_seven_formats() {
             );
             assert!(
                 matches!(
-                    cfg_tiny
-                        .$method($bytes, 1, 1, Unstoppable)
-                        .unwrap_err()
-                        .error(),
+                    cfg_tiny.$method($bytes, 1, 1, None).unwrap_err().error(),
                     BitmapError::LimitExceeded(_)
                 ),
                 "{}: byte-slice encode must enforce max_memory_bytes",
@@ -2113,19 +2107,13 @@ fn tga_argb1555_opaque_validation_indexed_palette_and_gamma_narrow_range() {
             bad_pal_view,
             0,
             TgaWriteOptions::new(),
-            Unstoppable
+            None
         )
         .is_err(),
         "indexed TGA must reject opaque-tagged palette containing alpha=0"
     );
-    let ok_idx = tga::encode_indexed(
-        idx_view,
-        good_pal_view,
-        0,
-        TgaWriteOptions::new(),
-        Unstoppable,
-    )
-    .unwrap();
+    let ok_idx =
+        tga::encode_indexed(idx_view, good_pal_view, 0, TgaWriteOptions::new(), None).unwrap();
     let ok_idx_dec =
         decode_tga(&ok_idx, &zenbitmaps::TgaDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(ok_idx_dec.row(0), &[255, 0, 0, 255]);
@@ -2502,7 +2490,7 @@ fn config_getters_defaults_ico_collection_errors_and_embedded_png_probe_variants
             .encode(view.clone())
             .unwrap()
             .into_vec();
-        let bi_png = dib::wrap_bmp(dib::Compression::Png, &png, None, Unstoppable).unwrap();
+        let bi_png = dib::wrap_bmp(dib::Compression::Png, &png, None, None).unwrap();
         let info = BmpDecoderConfig::new().job().probe(&bi_png).unwrap();
         assert_eq!(
             info.source_color.bit_depth,

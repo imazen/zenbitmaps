@@ -25,7 +25,7 @@ zenpixels = "0.6"
 
 ```rust
 use zenbitmaps::{
-    DecoderConfig, EncoderConfig, PnmDecoderConfig, PnmEncoderConfig, PnmVariant, Unstoppable,
+    DecoderConfig, EncoderConfig, PnmDecoderConfig, PnmEncoderConfig, PnmVariant,
 };
 use zenpixels::{PixelFormat, PixelView};
 
@@ -37,7 +37,7 @@ let decoded = PnmDecoderConfig::new().decode(ppm.data())?;
 assert_eq!(decoded.pixels().row(0), samples);
 
 // Canonical packed byte-slice option over the same config and policy:
-let ppm_bytes = cfg.encode_rgb8_srgb(&samples, 2, 1, Unstoppable)?;
+let ppm_bytes = cfg.encode_rgb8_srgb(&samples, 2, 1, None)?;
 assert_eq!(ppm_bytes, ppm.data());
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
@@ -251,9 +251,9 @@ QOI to avoid a swizzle.
 
 ## Cooperative cancellation
 
-Every function takes a `stop` parameter implementing `enough::Stop`. Pass `Unstoppable` when you don't need cancellation. For server use, pass a token that checks a shutdown flag — decode/encode will bail out promptly via `BitmapError::Cancelled`.
+Every synchronous helper takes `stop: Option<&dyn enough::Stop>`. Pass `None` when you don't need cancellation. For server use, pass `Some(&stopper)` with a token that checks a shutdown flag — decode/encode will bail out promptly via `BitmapError::Cancelled`.
 
-The simplest constructible token is `almost_enough::Stopper` (`cargo add almost-enough`) — `Clone`, with all clones sharing one flag. `stop` is taken by value, so hand `decode`/`encode` a clone and keep one to cancel from a watchdog thread:
+The simplest constructible token is `almost_enough::Stopper` (`cargo add almost-enough`) — `Clone`, with all clones sharing one flag. Keep one clone to cancel from a watchdog thread and borrow another into `decode`/`encode`:
 
 ```rust
 use zenbitmaps::decode;
@@ -261,7 +261,7 @@ use zenbitmaps::decode;
 let stopper = almost_enough::Stopper::new();
 let watch = stopper.clone();   // hand a clone to a watchdog/deadline thread
 // std::thread::spawn(move || { /* on shutdown */ watch.cancel(); });
-let decoded = decode(&data, stopper)?;   // pass the token by value
+let decoded = decode(&data, Some(&stopper))?;   // borrow as Option<&dyn Stop>
 // once cancelled, decode/encode returns Err(BitmapError::Cancelled(..)).
 ```
 
@@ -269,7 +269,6 @@ let decoded = decode(&data, stopper)?;   // pass the token by value
 
 ```rust
 use zenbitmaps::*;
-use enough::Unstoppable;
 
 let limits = Limits {
     max_width: Some(4096),
@@ -279,7 +278,7 @@ let limits = Limits {
     ..Default::default()
 };
 # let data = b"P6\n1 1\n255\n\x00\x00\x00";
-let decoded = decode_with_limits(data, &limits, Unstoppable)?;
+let decoded = decode_with_limits(data, &limits, None)?;
 # Ok::<(), zenbitmaps::At<zenbitmaps::BitmapError>>(())
 ```
 
@@ -326,10 +325,9 @@ error (`&BitmapError` or `&CodecError`) and match on it. `BitmapError` is
 
 ```rust
 use zenbitmaps::{decode, BitmapError};
-use enough::Unstoppable;
 
 let webp_or_bmp_bytes: &[u8] = &[];
-let status = match decode(webp_or_bmp_bytes, Unstoppable) {
+let status = match decode(webp_or_bmp_bytes, None) {
     Ok(_decoded) => 200,
     Err(e) => match e.error() {                        // e is At<BitmapError>; .error() -> &BitmapError
         BitmapError::DimensionsTooLarge { .. }

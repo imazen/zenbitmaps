@@ -242,7 +242,7 @@ fn pnm_bgra_keeps_alpha_and_failed_rows_cannot_finish() {
     let mut rows = cfg.clone().job().row_encoder(&decl).unwrap();
     rows.push_rows(pixels()).unwrap();
     assert_eq!(rows.finish().unwrap().data(), whole.data());
-    let raw = zenbitmaps::decode(whole.data(), enough::Unstoppable).unwrap();
+    let raw = zenbitmaps::decode(whole.data(), None).unwrap();
     assert_eq!(
         raw.as_view().as_contiguous_bytes().unwrap(),
         &[20, 80, 140, 42]

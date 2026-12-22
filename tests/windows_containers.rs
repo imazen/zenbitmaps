@@ -1,6 +1,5 @@
 #![cfg(any(feature = "ico", feature = "dib-png", feature = "dib-jpeg"))]
 
-use zenbitmaps::Unstoppable;
 #[cfg(any(feature = "dib-png", feature = "dib-jpeg"))]
 use zenbitmaps::{BitmapError, Limits};
 use zenpixels::{ColorSpace, PixelBuf};
@@ -44,13 +43,10 @@ mod ico {
         let ico = Ico::parse(&bytes).unwrap();
         assert_eq!(ico.entry_count(), 1);
         assert_eq!(ico.dimensions(0).unwrap(), (16, 16));
-        let png = ico.decode(0, None, Unstoppable).unwrap();
+        let png = ico.decode(0, None, None).unwrap();
         assert_eq!(png.row(0), RGBA.repeat(4));
         assert_display_p3(&png);
-        let dib = Ico::parse(DIB_ICO)
-            .unwrap()
-            .decode(0, None, Unstoppable)
-            .unwrap();
+        let dib = Ico::parse(DIB_ICO).unwrap().decode(0, None, None).unwrap();
         assert_eq!(dib.row(0), png.row(0));
         assert_eq!(dib.format().alpha(), AlphaMode::Straight);
     }
@@ -69,10 +65,7 @@ mod ico {
         }
         bytes[mask_start..].fill(0);
         bytes[mask_start + 15 * 4] = 0b0100_0000;
-        let dib = Ico::parse(&bytes)
-            .unwrap()
-            .decode(0, None, Unstoppable)
-            .unwrap();
+        let dib = Ico::parse(&bytes).unwrap().decode(0, None, None).unwrap();
         assert_eq!(&dib.row(0)[..8], &[17, 85, 201, 255, 75, 40, 200, 0]);
         assert_eq!(&dib.row(15)[..8], &[17, 85, 201, 255, 75, 40, 200, 255]);
     }
@@ -90,10 +83,7 @@ mod ico {
         dib[116 + 15 * 4] = 0b0100_0000;
         dib[116 + 16 * 4 + 15 * 4] = 0b0100_0000;
         let ico = ico_with(&dib);
-        let decoded = Ico::parse(&ico)
-            .unwrap()
-            .decode(0, None, Unstoppable)
-            .unwrap();
+        let decoded = Ico::parse(&ico).unwrap().decode(0, None, None).unwrap();
         assert_eq!(decoded.format().layout(), SampleLayout::RGBA8);
         assert!(matches!(
             decoded.format().color(),
@@ -109,7 +99,7 @@ mod ico {
     fn ico_writer_emits_multiple_pngs_without_relabeling_color_or_zero_alpha_rgb() {
         let png = Ico::parse(&ico_with(PNG))
             .unwrap()
-            .decode(0, None, Unstoppable)
+            .decode(0, None, None)
             .unwrap();
         let format = PixelFormat::RGBA8_SRGB;
         let tiny = PixelView::from_bytes(&RGBA, 4, 1, &format).unwrap();
@@ -121,8 +111,8 @@ mod ico {
         let ico = Ico::parse(&encoded).unwrap();
         assert_eq!(ico.entry_count(), 2);
         assert_eq!(ico.dimensions(0).unwrap(), (4, 1));
-        assert_eq!(ico.decode(0, None, Unstoppable).unwrap().row(0), RGBA);
-        let decoded = ico.decode(1, None, Unstoppable).unwrap();
+        assert_eq!(ico.decode(0, None, None).unwrap().row(0), RGBA);
+        let decoded = ico.decode(1, None, None).unwrap();
         assert_display_p3(&decoded);
         for y in 0..png.height() {
             assert_eq!(decoded.row(y), png.row(y));
@@ -133,33 +123,18 @@ mod ico {
     fn directory_rejects_invalid_indices_overlap_truncation_and_dimension_mismatch() {
         let mut bytes = ico_with(PNG);
         assert!(Ico::parse(&bytes[..21]).is_err());
-        assert!(
-            Ico::parse(&bytes)
-                .unwrap()
-                .decode(1, None, Unstoppable)
-                .is_err()
-        );
+        assert!(Ico::parse(&bytes).unwrap().decode(1, None, None).is_err());
         bytes[6] = 17;
-        assert!(
-            Ico::parse(&bytes)
-                .unwrap()
-                .decode(0, None, Unstoppable)
-                .is_err()
-        );
+        assert!(Ico::parse(&bytes).unwrap().decode(0, None, None).is_err());
         bytes[6] = 16;
         assert!(
             Ico::parse(&bytes[..bytes.len() - 1])
                 .unwrap()
-                .decode(0, None, Unstoppable)
+                .decode(0, None, None)
                 .is_err()
         );
         bytes[18] = 6;
-        assert!(
-            Ico::parse(&bytes)
-                .unwrap()
-                .decode(0, None, Unstoppable)
-                .is_err()
-        );
+        assert!(Ico::parse(&bytes).unwrap().decode(0, None, None).is_err());
     }
 }
 
@@ -170,25 +145,25 @@ mod dib {
     use zenbitmaps::{BmpDecoderConfig, DecoderConfig as _};
 
     fn check(compression: Compression, payload: &[u8], width: u32) -> PixelBuf {
-        let header = compressed_dib_header(compression, payload, None, Unstoppable).unwrap();
+        let header = compressed_dib_header(compression, payload, None, None).unwrap();
         assert_eq!(&header[..4], &40_u32.to_le_bytes());
         assert_eq!(&header[4..8], &width.to_le_bytes());
         assert_eq!(&header[12..16], &[1, 0, 0, 0]);
         assert_eq!(&header[20..24], &(payload.len() as u32).to_le_bytes());
-        let bmp = wrap_bmp(compression, payload, None, Unstoppable).unwrap();
+        let bmp = wrap_bmp(compression, payload, None, None).unwrap();
         assert_eq!(&bmp[54..], payload);
-        let direct = decode_dib(&header, payload, None, Unstoppable).unwrap();
+        let direct = decode_dib(&header, payload, None, None).unwrap();
         assert_display_p3(&direct);
         let file = BmpDecoderConfig::new().decode(&bmp).unwrap();
         assert_eq!(file.pixel_format(), direct.format());
         assert_eq!((file.width(), file.height()), (width, direct.height()));
         assert_eq!(file.pixels().row(0), direct.row(0));
-        assert!(decode_dib(&header, &payload[..payload.len() - 1], None, Unstoppable).is_err());
+        assert!(decode_dib(&header, &payload[..payload.len() - 1], None, None).is_err());
         let limit = Limits {
             max_pixels: Some(1),
             ..Default::default()
         };
-        let err = decode_dib(&header, payload, Some(&limit), Unstoppable).unwrap_err();
+        let err = decode_dib(&header, payload, Some(&limit), None).unwrap_err();
         assert!(matches!(err.error(), BitmapError::LimitExceeded(_)));
         direct
     }
@@ -216,8 +191,8 @@ mod dib {
         let jpeg = EncoderConfig::xyb(90, XybSubsampling::Full)
             .encode_bytes(&[96, 136, 184].repeat(64), 8, 8, PixelLayout::Rgb8Srgb)
             .unwrap();
-        let header = compressed_dib_header(Compression::Jpeg, &jpeg, None, Unstoppable).unwrap();
-        let pixels = decode_dib(&header, &jpeg, None, Unstoppable).unwrap();
+        let header = compressed_dib_header(Compression::Jpeg, &jpeg, None, None).unwrap();
+        let pixels = decode_dib(&header, &jpeg, None, None).unwrap();
         assert_eq!(pixels.format(), &zenpixels::PixelFormat::RGB8_SRGB);
     }
 
@@ -231,7 +206,7 @@ mod dib {
             .unwrap();
         let mut jpeg = JPEG.to_vec();
         jpeg[frame.offset + 1] = 0xc5;
-        let error = compressed_dib_header(Compression::Jpeg, &jpeg, None, Unstoppable).unwrap_err();
+        let error = compressed_dib_header(Compression::Jpeg, &jpeg, None, None).unwrap_err();
         assert!(matches!(error.error(), BitmapError::UnsupportedVariant(..)));
     }
 
@@ -244,24 +219,24 @@ mod dib {
             .position(|part| part == b"ICC_PROFILE\0")
             .unwrap();
         corrupt[start + 13] = 2;
-        let header = compressed_dib_header(Compression::Jpeg, &corrupt, None, Unstoppable).unwrap();
-        let error = decode_dib(&header, &corrupt, None, Unstoppable).unwrap_err();
+        let header = compressed_dib_header(Compression::Jpeg, &corrupt, None, None).unwrap();
+        let error = decode_dib(&header, &corrupt, None, None).unwrap_err();
         assert!(matches!(error.error(), BitmapError::InvalidData(_)));
     }
 
     #[cfg(feature = "dib-png")]
     #[test]
     fn compressed_bmp_rejects_overlapping_offsets_and_conflicting_color() {
-        let mut bmp = wrap_bmp(Compression::Png, PNG, None, Unstoppable).unwrap();
+        let mut bmp = wrap_bmp(Compression::Png, PNG, None, None).unwrap();
         bmp[10..14].copy_from_slice(&53_u32.to_le_bytes());
         assert!(BmpDecoderConfig::new().decode(&bmp).is_err());
 
-        let header = compressed_dib_header(Compression::Png, PNG, None, Unstoppable).unwrap();
+        let header = compressed_dib_header(Compression::Png, PNG, None, None).unwrap();
         let mut v5 = [0; 124];
         v5[..40].copy_from_slice(&header);
         v5[..4].copy_from_slice(&124_u32.to_le_bytes());
         v5[56..60].copy_from_slice(&0x4d42_4544_u32.to_le_bytes());
-        let err = decode_dib(&v5, PNG, None, Unstoppable).unwrap_err();
+        let err = decode_dib(&v5, PNG, None, None).unwrap_err();
         assert!(matches!(err.error(), BitmapError::UnsupportedVariant(..)));
     }
 }
@@ -282,10 +257,7 @@ fn ico_classic_entries_keep_mask_samples_and_profile() {
     assert_eq!(&dib[..4], &40u32.to_le_bytes());
     assert_eq!(&dib[8..12], &4u32.to_le_bytes());
     assert_eq!(&dib[64..72], &[0xe0, 0, 0, 0, 0x80, 0, 0, 0]);
-    let decoded = Ico::parse(&bytes)
-        .unwrap()
-        .decode(0, None, enough::Unstoppable)
-        .unwrap();
+    let decoded = Ico::parse(&bytes).unwrap().decode(0, None, None).unwrap();
     assert_eq!(decoded.format(), &srgb);
     assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap(), input);
 
@@ -299,10 +271,7 @@ fn ico_classic_entries_keep_mask_samples_and_profile() {
     .pixels;
     let bytes = encode_entries(&[IcoEntry::Bitmap(p3.as_view())], Default::default()).unwrap();
     assert_eq!(&bytes[22..26], &124u32.to_le_bytes());
-    let decoded = Ico::parse(&bytes)
-        .unwrap()
-        .decode(0, None, enough::Unstoppable)
-        .unwrap();
+    let decoded = Ico::parse(&bytes).unwrap().decode(0, None, None).unwrap();
     assert_eq!(decoded.format().color(), p3.format().color());
     assert_eq!(
         decoded.as_view().as_contiguous_bytes().unwrap(),
@@ -314,7 +283,7 @@ fn ico_classic_entries_keep_mask_samples_and_profile() {
 #[test]
 fn ico_indexed_and_wide_bitfield_entries_keep_masks_and_samples() {
     use zenbitmaps::{
-        BmpIndexEncoding, Unstoppable,
+        BmpIndexEncoding,
         ico::{Ico, IcoEntry, encode_entries},
     };
     use zenpixels::{
@@ -351,7 +320,7 @@ fn ico_indexed_and_wide_bitfield_entries_keep_masks_and_samples() {
         };
         let file = encode_entries(&[entry], Default::default()).unwrap();
         let ico = Ico::parse(&file).unwrap();
-        let raster = ico.decode(0, None, Unstoppable).unwrap();
+        let raster = ico.decode(0, None, None).unwrap();
         assert_eq!(raster.as_view().as_contiguous_bytes().unwrap(), expected);
     }
 
@@ -375,10 +344,7 @@ fn ico_indexed_and_wide_bitfield_entries_keep_masks_and_samples() {
     };
     let ico = encode_entries(&[entry], Default::default()).unwrap();
     assert_eq!(ico[22 + 108 + 8], 0x80);
-    let raster = Ico::parse(&ico)
-        .unwrap()
-        .decode(0, None, Unstoppable)
-        .unwrap();
+    let raster = Ico::parse(&ico).unwrap().decode(0, None, None).unwrap();
     assert_eq!(raster.format().layout(), SampleLayout::RGBA16);
     let words = raster
         .as_view()
@@ -416,7 +382,7 @@ fn compressed_dib_v5_preserves_outer_icc_on_untagged_png() {
         chunks = rest;
     }
     let mut v5 = vec![0; 124];
-    let header = compressed_dib_header(Compression::Png, &untagged, None, Unstoppable).unwrap();
+    let header = compressed_dib_header(Compression::Png, &untagged, None, None).unwrap();
     v5[..40].copy_from_slice(&header);
     v5[..4].copy_from_slice(&124u32.to_le_bytes());
     v5[56..60].copy_from_slice(&0x4d42_4544_u32.to_le_bytes());
@@ -425,7 +391,7 @@ fn compressed_dib_v5_preserves_outer_icc_on_untagged_png() {
     v5[116..120].copy_from_slice(&(profile.len() as u32).to_le_bytes());
     v5.extend_from_slice(profile);
 
-    let decoded = decode_dib(&v5, &untagged, None, Unstoppable).unwrap();
+    let decoded = decode_dib(&v5, &untagged, None, None).unwrap();
     let ColorSpace::Icc {
         profile: actual,
         intent,
@@ -440,7 +406,7 @@ fn compressed_dib_v5_preserves_outer_icc_on_untagged_png() {
     let mut padded = v5.clone();
     padded.extend_from_slice(&[0, 0]);
     padded[116..120].copy_from_slice(&((profile.len() + 2) as u32).to_le_bytes());
-    let padded = decode_dib(&padded, &untagged, None, Unstoppable).unwrap();
+    let padded = decode_dib(&padded, &untagged, None, None).unwrap();
     assert_eq!(padded.format(), decoded.format());
     assert_eq!(padded.row(0), decoded.row(0));
 
@@ -450,7 +416,7 @@ fn compressed_dib_v5_preserves_outer_icc_on_untagged_png() {
         profile,
         RenderingIntent::RelativeColorimetric,
         None,
-        Unstoppable,
+        None,
     )
     .unwrap();
     assert_eq!(&file[22..26], &16i32.to_le_bytes());
@@ -464,7 +430,7 @@ fn compressed_dib_v5_preserves_outer_icc_on_untagged_png() {
 
     v5[20..24].copy_from_slice(&(PNG.len() as u32).to_le_bytes());
     v5[124 + 67] ^= 1;
-    assert!(decode_dib(&v5, PNG, None, Unstoppable).is_err());
+    assert!(decode_dib(&v5, PNG, None, None).is_err());
 }
 
 #[cfg(feature = "dib-jpeg")]
@@ -490,7 +456,7 @@ fn compressed_dib_v5_preserves_outer_icc_on_jpeg() {
         profile,
         RenderingIntent::RelativeColorimetric,
         None,
-        Unstoppable,
+        None,
     )
     .unwrap();
     let decoded = BmpDecoderConfig::new().decode(&wrapped).unwrap();
@@ -509,7 +475,7 @@ fn compressed_dib_v5_preserves_outer_icc_on_jpeg() {
             profile,
             RenderingIntent::RelativeColorimetric,
             None,
-            Unstoppable,
+            None,
         )
         .is_err()
     );
@@ -557,34 +523,28 @@ fn compressed_dib_resolves_linked_and_calibrated_color() {
             intent: 2,
         },
     ] {
-        let file = wrap_bmp_with_color_reference(
-            Compression::Png,
-            &untagged,
-            reference,
-            None,
-            Unstoppable,
-        )
-        .unwrap();
+        let file =
+            wrap_bmp_with_color_reference(Compression::Png, &untagged, reference, None, None)
+                .unwrap();
         assert!(BmpDecoderConfig::new().decode(&file).is_err());
         assert_eq!(
             inspect_dib_color_reference(&file[14..]).unwrap(),
             Some(reference)
         );
         assert_eq!(
-            inspect_color_reference(&file, Unstoppable).unwrap(),
+            inspect_color_reference(&file, None).unwrap(),
             Some(reference)
         );
-        let decoded = decode_resolving_color(&file, None, Unstoppable, |actual| {
+        let decoded = decode_resolving_color(&file, None, None, |actual| {
             assert_eq!(actual, reference);
             Ok(Some(profile.into()))
         })
         .unwrap();
-        let direct =
-            decode_dib_resolving_color(&file[14..], &untagged, None, Unstoppable, |actual| {
-                assert_eq!(actual, reference);
-                Ok(Some(profile.into()))
-            })
-            .unwrap();
+        let direct = decode_dib_resolving_color(&file[14..], &untagged, None, None, |actual| {
+            assert_eq!(actual, reference);
+            Ok(Some(profile.into()))
+        })
+        .unwrap();
         assert_eq!(decoded.format(), direct.format());
         assert_eq!(decoded.row(0), RGBA.repeat(4));
         assert_eq!(decoded.row(0), direct.row(0));

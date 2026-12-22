@@ -22,10 +22,7 @@ fn ppm_pixels_roundtrip() {
         .with_variant(PnmVariant::BinaryPpm)
         .encode(PixelView::from_pixels_with_color(&pixels, 2, 2, ColorSpace::SRGB).unwrap())
         .unwrap();
-    let decoded = decode(encoded.data(), Unstoppable)
-        .unwrap()
-        .into_owned()
-        .unwrap();
+    let decoded = decode(encoded.data(), None).unwrap().into_owned().unwrap();
     assert_eq!((decoded.width(), decoded.height()), (2, 2));
     let decoded = decoded.into_vec::<RGB8>().unwrap();
     assert_eq!(decoded, pixels);
@@ -39,10 +36,7 @@ fn pam_rgba_pixels_roundtrip() {
         .with_variant(PnmVariant::Pam)
         .encode(PixelView::from_pixels_with_color(&pixels, 2, 1, ColorSpace::SRGB_ALPHA).unwrap())
         .unwrap();
-    let decoded = decode(encoded.data(), Unstoppable)
-        .unwrap()
-        .into_owned()
-        .unwrap();
+    let decoded = decode(encoded.data(), None).unwrap().into_owned().unwrap();
     assert_eq!((decoded.width(), decoded.height()), (2, 1));
     let decoded = decoded.into_vec::<RGBA8>().unwrap();
     assert_eq!(decoded, pixels);
@@ -65,7 +59,7 @@ fn imgvec_roundtrip() {
         .with_variant(PnmVariant::BinaryPpm)
         .encode(PixelView::from_imgref(img.as_ref(), ColorSpace::SRGB).unwrap())
         .unwrap();
-    let decoded = decode(encoded.data(), Unstoppable)
+    let decoded = decode(encoded.data(), None)
         .unwrap()
         .into_owned()
         .unwrap()
@@ -89,7 +83,7 @@ fn decode_into_matching_dims() {
     decode_into(
         encoded.data(),
         PixelViewMut::from_imgref_mut(output.as_mut(), ColorSpace::SRGB).unwrap(),
-        Unstoppable,
+        None,
     )
     .unwrap();
     assert_eq!(output.buf(), &pixels);
@@ -109,7 +103,7 @@ fn decode_into_dimension_mismatch() {
         decode_into(
             encoded.data(),
             PixelViewMut::from_imgref_mut(output.as_mut(), ColorSpace::SRGB).unwrap(),
-            Unstoppable
+            None
         )
         .is_err()
     );
@@ -129,7 +123,7 @@ fn decode_into_layout_mismatch() {
         decode_into(
             encoded.data(),
             PixelViewMut::from_imgref_mut(output.as_mut(), ColorSpace::SRGB_ALPHA).unwrap(),
-            Unstoppable
+            None
         )
         .is_err()
     );
@@ -160,10 +154,7 @@ fn strided_imgref_encode() {
         .with_variant(PnmVariant::BinaryPpm)
         .encode(PixelView::from_imgref(sub, ColorSpace::SRGB).unwrap())
         .unwrap();
-    let decoded = decode(encoded.data(), Unstoppable)
-        .unwrap()
-        .into_owned()
-        .unwrap();
+    let decoded = decode(encoded.data(), None).unwrap().into_owned().unwrap();
     assert_eq!((decoded.width(), decoded.height()), (2, 2));
     let decoded = decoded.into_vec::<RGB8>().unwrap();
     assert_eq!(
@@ -199,7 +190,7 @@ fn strided_decode_into() {
     decode_into(
         encoded.data(),
         PixelViewMut::from_imgref_mut(sub, ColorSpace::SRGB).unwrap(),
-        Unstoppable,
+        None,
     )
     .unwrap();
     #[allow(clippy::drop_non_drop)] // ends the mutable borrow of `full`
@@ -223,7 +214,7 @@ fn decode_output_as_pixels() {
         .with_variant(PnmVariant::BinaryPpm)
         .encode(PixelView::from_pixels_with_color(&pixels, 2, 2, ColorSpace::SRGB).unwrap())
         .unwrap();
-    let decoded = decode(encoded.data(), Unstoppable).unwrap();
+    let decoded = decode(encoded.data(), None).unwrap();
     let typed: &[RGB8] = decoded.as_view().row_as(0).unwrap();
     assert_eq!(typed.len(), 2);
     assert_eq!(decoded.as_view().row_as::<RGB8>(1).unwrap().len(), 2);
@@ -238,7 +229,7 @@ fn decode_output_to_imgvec() {
         .with_variant(PnmVariant::BinaryPpm)
         .encode(PixelView::from_pixels_with_color(&pixels, 2, 1, ColorSpace::SRGB).unwrap())
         .unwrap();
-    let decoded = decode(encoded.data(), Unstoppable).unwrap();
+    let decoded = decode(encoded.data(), None).unwrap();
     let img = decoded.into_owned().unwrap().into_imgvec::<RGB8>().unwrap();
     assert_eq!(img.width(), 2);
     assert_eq!(img.height(), 1);
@@ -253,7 +244,7 @@ fn as_imgref_zero_copy_pnm() {
         .with_variant(PnmVariant::BinaryPpm)
         .encode(PixelView::from_pixels_with_color(&pixels, 2, 1, ColorSpace::SRGB).unwrap())
         .unwrap();
-    let decoded = decode(encoded.data(), Unstoppable).unwrap();
+    let decoded = decode(encoded.data(), None).unwrap();
     assert!(decoded.is_borrowed(), "PPM should be zero-copy");
     let imgref = decoded.as_view().as_imgref::<RGB8>().unwrap();
     assert_eq!(imgref.width(), 2);
@@ -295,7 +286,7 @@ fn as_imgref_layout_mismatch() {
         .with_variant(PnmVariant::BinaryPpm)
         .encode(PixelView::from_pixels_with_color(&pixels, 1, 1, ColorSpace::SRGB).unwrap())
         .unwrap();
-    let decoded = decode(encoded.data(), Unstoppable).unwrap();
+    let decoded = decode(encoded.data(), None).unwrap();
     let result = decoded.as_view().as_imgref::<RGBA8>();
     assert!(result.is_err());
 }

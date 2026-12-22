@@ -32,7 +32,7 @@ fn encode(kind: usize, pixels: &[u8], side: u32, layout: zenpixels::SampleLayout
 }
 fn decode(kind: usize, data: &[u8]) -> zenpixels::PixelCow<'_> {
     let pixels = match kind {
-        0 => return zenbitmaps::decode(data, Unstoppable).unwrap(),
+        0 => return zenbitmaps::decode(data, None).unwrap(),
         1 => zenbitmaps::FarbfeldDecoderConfig::new()
             .decode(data)
             .unwrap()

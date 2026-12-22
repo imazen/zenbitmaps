@@ -4,14 +4,14 @@ use zenbitmaps::*;
 
 fuzz_target!(|data: &[u8]| {
     // Try PNM decode, then roundtrip
-    if let Ok(decoded) = decode(data, enough::Unstoppable) {
+    if let Ok(decoded) = decode(data, None) {
         // Re-encode based on layout (we can't know original format, so use PAM which handles all)
         let reencoded = PnmEncoderConfig::new()
             .with_variant(PnmVariant::Pam)
             .encode(decoded.as_view());
 
         let Ok(reencoded) = reencoded else { return };
-        let Ok(decoded2) = decode(reencoded.data(), enough::Unstoppable) else {
+        let Ok(decoded2) = decode(reencoded.data(), None) else {
             panic!("re-encoded PAM data failed to decode");
         };
 

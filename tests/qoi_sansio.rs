@@ -12,7 +12,6 @@ mod pixel_fixtures;
 
 use std::borrow::Cow;
 
-use enough::Unstoppable;
 use zenbitmaps::{QoiDecoderConfig, QoiEncoderConfig};
 use zencodec::decode::{
     Decode, DecodeJob, DecoderConfig, Event, IncrementalDecode, Input, StepError,
@@ -55,9 +54,9 @@ fn image(kind: u32, w: u32, h: u32, channels: usize) -> Vec<u8> {
 fn encode_oneshot(pixels: &[u8], w: u32, h: u32, channels: usize) -> Vec<u8> {
     let cfg = QoiEncoderConfig::new();
     if channels == 4 {
-        cfg.encode_rgba8_srgb(pixels, w, h, Unstoppable).unwrap()
+        cfg.encode_rgba8_srgb(pixels, w, h, None).unwrap()
     } else {
-        cfg.encode_rgb8_srgb(pixels, w, h, Unstoppable).unwrap()
+        cfg.encode_rgb8_srgb(pixels, w, h, None).unwrap()
     }
 }
 

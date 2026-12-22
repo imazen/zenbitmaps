@@ -6,6 +6,8 @@
   implementing `zencodec` 0.2 traits unconditionally (`cfg.encode(view)`,
   `cfg.decode(&bytes)`, `cfg.job()...`, plus canonical packed byte-slice
   helpers `encode_rgb8_srgb` / `encode_rgba8_srgb` / `encode_gray8_srgb`).
+  Synchronous helpers take `stop: Option<&dyn Stop>` (pass `None` when
+  cancellation is not needed).
   Use `pnm::decode_borrowed` for zero-copy `PixelCow::Borrowed` decoding on
   binary P5/P6/P7 (`MAXVAL=255`). Use `zenbitmaps` directly for BMP and other
   bitmap formats. Rust 1.93 is required.

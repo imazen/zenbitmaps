@@ -36,7 +36,7 @@
 //! ```
 //! # #[cfg(feature = "pnm")]
 //! # {
-//! use zenbitmaps::{DecoderConfig, EncoderConfig, PnmDecoderConfig, PnmEncoderConfig, Unstoppable};
+//! use zenbitmaps::{DecoderConfig, EncoderConfig, PnmDecoderConfig, PnmEncoderConfig};
 //! use zenpixels::{PixelFormat, PixelView};
 //!
 //! let samples = [255u8, 0, 0, 0, 255, 0];
@@ -46,7 +46,7 @@
 //! assert_eq!(decoded.pixels().row(0), &samples);
 //!
 //! // Canonical packed byte-slice option over the same config and policy:
-//! let encoded_bytes = PnmEncoderConfig::new().encode_rgb8_srgb(&samples, 2, 1, Unstoppable)?;
+//! let encoded_bytes = PnmEncoderConfig::new().encode_rgb8_srgb(&samples, 2, 1, None)?;
 //! assert_eq!(encoded_bytes, encoded.data());
 //! # }
 //! # Ok::<(), Box<dyn std::error::Error>>(())
@@ -78,9 +78,9 @@
 //!
 //! ## Cooperative Cancellation & Resource Limits
 //!
-//! Every function takes a `stop` parameter implementing [`enough::Stop`]. Pass
-//! [`Unstoppable`] when cancellation is not needed. Configure [`Limits`] via
-//! `with_limits` on any config or pass them to [`decode_with_limits`]:
+//! Every synchronous helper takes `stop: Option<&dyn Stop>`. Pass `None` when
+//! cancellation is not needed. Configure [`Limits`] via `with_limits` on any
+//! config or pass them to [`decode_with_limits`]:
 //!
 //! ```
 //! # #[cfg(feature = "pnm")]
@@ -92,8 +92,8 @@
 //!     max_pixels: Some(16_000_000),
 //!     max_memory_bytes: Some(64 * 1024 * 1024),
 //! };
-//! let data = PnmEncoderConfig::new().encode_rgb8_srgb(&[0u8; 3], 1, 1, Unstoppable)?;
-//! let decoded = decode_with_limits(&data, &limits, Unstoppable)?;
+//! let data = PnmEncoderConfig::new().encode_rgb8_srgb(&[0u8; 3], 1, 1, None)?;
+//! let decoded = decode_with_limits(&data, &limits, None)?;
 //! assert_eq!(decoded.width(), 1);
 //! # }
 //! # Ok::<(), zenbitmaps::At<zenbitmaps::BitmapError>>(())
@@ -422,17 +422,17 @@ pub fn detect_format(data: &[u8]) -> Option<ImageFormat> {
 
 /// Decode an enabled bitmap format, borrowing pixels where the file stores
 /// native samples directly. The returned format carries the decoded color.
-pub fn decode(data: &[u8], stop: impl Stop) -> Result<zenpixels::PixelCow<'_>> {
-    decode_raster_auto(data, None, &stop)
+pub fn decode<'a>(data: &'a [u8], stop: Option<&dyn Stop>) -> Result<zenpixels::PixelCow<'a>> {
+    decode_raster_auto(data, None, stop.unwrap_or(&Unstoppable))
 }
 
 /// Decode an enabled bitmap format with resource limits.
 pub fn decode_with_limits<'a>(
     data: &'a [u8],
     limits: &Limits,
-    stop: impl Stop,
+    stop: Option<&dyn Stop>,
 ) -> Result<zenpixels::PixelCow<'a>> {
-    decode_raster_auto(data, Some(limits), &stop)
+    decode_raster_auto(data, Some(limits), stop.unwrap_or(&Unstoppable))
 }
 
 /// Decode into a caller-provided view with the same dimensions and pixel format.
@@ -442,9 +442,10 @@ pub fn decode_with_limits<'a>(
 pub fn decode_into(
     data: &[u8],
     mut destination: zenpixels::PixelViewMut<'_>,
-    stop: impl Stop,
+    stop: Option<&dyn Stop>,
 ) -> Result<()> {
-    let decoded = decode_raster_auto(data, None, &stop)?;
+    let stop = stop.unwrap_or(&Unstoppable);
+    let decoded = decode_raster_auto(data, None, stop)?;
     if decoded.format() != destination.format()
         || decoded.as_view().orientation() != destination.orientation()
     {
