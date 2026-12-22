@@ -17,7 +17,7 @@ preference negotiation) is opt-in via the `convert` feature (`zenpixels-convert`
 | --- | --- | --- | --- | --- | --- | --- |
 | **PNM / PAM / PFM** | `pnm` | P1–P7, Pf/PF (zero-copy borrow for binary P5/P6/P7 `MAXVAL=255`) | P1–P7, Pf/PF (arbitrary `MAXVAL`, binary sequences) | Incremental + push decode (strip for binary PNM, byte-range for PFM); true streaming `RowEncoder` (P1–P7), buffered `RowEncoder` (PFM) | `PnmTransfer` (sRGB, BT.709, linear, unknown); linear f32 PFM with scale & endianness | Yes |
 | **Farbfeld** | `farbfeld` | Big-endian RGBA16 (preserves RGB under zero alpha) | RGBA16 (lossless widening from 8-bit sRGB RGB/RGBA/BGR/BGRA/BGRX/Gray) | Incremental + push decode (bounded strips); true streaming `RowEncoder` | Full-range sRGB, straight alpha | Yes |
-| **BMP / DIB** | `bmp` (+ `dib-png`, `dib-jpeg`) | 1/2/4/8/16/24/32-bit, OS/2 v1/v2 & arrays, RLE4/RLE8/RLE24, Huffman 1D, bitfields (to 16-bit/ch), `BI_PNG`, `BI_JPEG` | 1/2/4/8-bit indexed, Gray8 (`Palette` / `Implicit`), 16/24/32-bit, bitfields, RLE4/RLE8/RLE24, Huffman 1D, OS/2 arrays, `BI_PNG`/`BI_JPEG` wrappers | Incremental + push decode (uncompressed byte-range/strip; `BI_PNG`/`BI_JPEG` supported); buffered `RowEncoder` | V5 embedded ICC, linked ICC & calibrated RGB inspection/resolution, DPI, top-down/bottom-up | Yes |
+| **BMP / DIB** | `bmp` (+ `dib-png`, `dib-jpeg`) | 1/2/4/8/16/24/32-bit, OS/2 v1/v2 & arrays, RLE4/RLE8/RLE24, Huffman 1D, bitfields (to 16-bit/ch), `BI_PNG`, `BI_JPEG` | 1/2/4/8-bit indexed, Gray8 (`Palette` / `Implicit`), 16/24/32-bit, bitfields, RLE4/RLE8/RLE24, OS/2 arrays, `BI_PNG`/`BI_JPEG` wrappers | Incremental + push decode (uncompressed byte-range/strip; `BI_PNG`/`BI_JPEG` supported); buffered `RowEncoder` | V5 embedded ICC, linked ICC & calibrated RGB inspection/resolution, DPI, top-down/bottom-up | Yes |
 | **ICO** | `ico` | PNG and classic DIB + AND-mask entries (`Largest`, `Index`, `BestFit`, multi-entry `Ico`, lazy `IcoCollectionConfig`) | PNG RGBA8 (default) or classic 32-bit DIB; multi-entry PNG, indexed, RGB24, RGBA8, bitfields | Incremental + push decode; buffered `RowEncoder`; lazy `DynReadAt` `Collection` | Preserves PNG/V5 ICC, CICP, and non-zero RGB under zero alpha | Yes |
 | **QOI** | `qoi` | RGB8, RGBA8 (`strict: true` default; opt-in permissive) | RGB8, RGBA8, BGR8, BGRA8, BGRX8 | Pull streaming, incremental, and push decode (bounded strips); true streaming `QoiRowEncoder` | sRGB and linear-sRGB transfer signaling | Yes |
 | **TGA** | `tga` | Uncompressed & RLE truecolor (15/16/24/32-bit), Gray8/GrayAlpha8, 8/16-bit indexed, 4 origins, 2/4-way interleave | Uncompressed & RLE truecolor, Gray8/GrayAlpha8, 8/16-bit indexed, 4 origins, 2/4-way interleave | Pull streaming, incremental, and push decode (strip/range for uncompressed; `with_extension_color(false)` streams before EOF); buffered `RowEncoder` | TGA 2.0 gamma & alpha association (default-on), aspect, author, text, scanline table, color correction, postage stamp, developer directory | Yes |
@@ -38,7 +38,7 @@ All seven formats enforce `max_width`, `max_height`, `max_pixels` (default 120 M
 | Windows V4 (108 B) | Yes | Yes | Default 32-bit straight-alpha output (`BI_BITFIELDS` + sRGB) and calibrated RGB |
 | Windows V5 (124 B) | Yes | Yes | Embedded RGB ICC (`PROFILE_EMBEDDED`) and linked ICC references (`PROFILE_LINKED`) |
 | OS/2 v1 `BITMAPCOREHEADER` (12 B) | Yes | Via `bmp` | 3-byte BGR palette entries; shortened OS/2 v2 headers accepted at complete field boundaries |
-| OS/2 v2 (64 B) & shortened variants | Yes | Yes | Including RLE24 and Huffman 1D (`ccitt`) |
+| OS/2 v2 (64 B) & shortened variants | Yes | Yes | Including RLE24 (decode+encode) and Huffman 1D (decode-only) |
 | OS/2 Bitmap Array (`BA`) | Yes | Yes | `bmp::BmpArray` / `bmp::encode_array` preserving display sizes |
 | Standalone GDI DIB (no 14 B file header) | Yes | Yes | `dib::decode_dib`, `dib::compressed_dib_header`, `dib::wrap_bmp` (`dib-png` / `dib-jpeg`) |
 
@@ -54,7 +54,7 @@ All seven formats enforce `max_width`, `max_height`, `max_pixels` (default 120 M
 | Wide bitfields (>8 bits/channel, e.g. 10:10:10:2, 11:11:10) | Yes (`Rgba16`) | Yes (`bmp::encode_bitfields`) | Masks >16 bits/channel rejected (`UnsupportedVariant`) |
 | Windows `BI_RLE8` / `BI_RLE4` | Yes | Yes | Bottom-up required by spec; palette-free RLE8 decodes as grayscale; RLE amplification bomb guard active |
 | OS/2 `RLE24` | Yes | Yes | Validated against Deark |
-| OS/2 Huffman 1D (`ccitt`) | Yes | Yes | Pure safe-Rust T.4 via `ccitt`; validated against Deark |
+| OS/2 Huffman 1D | Yes | No | Built-in zero-dep pure safe-Rust T.4 1D MH decoder; validated against Deark (encode dropped) |
 | `BI_PNG` (`dib-png` feature) | Yes | Yes (`dib::wrap_bmp`) | Full `BmpDecoderConfig` probe/decode/push/incremental/inventory support; preserves payload and outer V5 ICC |
 | `BI_JPEG` (`dib-jpeg` feature) | Yes (8-bit gray & RGB) | Yes (`dib::wrap_bmp`) | Full `BmpDecoderConfig` probe/decode/push/incremental/inventory support; non-8-bit/CMYK JPEG frames rejected |
 | Top-down & bottom-up row order | Yes | Yes | `BmpEncoderConfig::with_top_down` |

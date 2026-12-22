@@ -6,7 +6,7 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zenbitmaps.txt 62 lines (supported surface) | zenbitmaps.features.txt 665 added (features: all,bmp,convert,dib-jpeg,dib-png,farbfeld,hdr,ico,imgref,inventory,pnm,qoi,rgb,simd,std,tga) | zenbitmaps.internal.txt 41 lines (41 hidden + 0 excluded-feature)
+# files: zenbitmaps.txt 62 lines (supported surface) | zenbitmaps.features.txt 664 added (features: all,bmp,convert,dib-jpeg,dib-png,farbfeld,hdr,ico,imgref,inventory,pnm,qoi,rgb,simd,std,tga) | zenbitmaps.internal.txt 41 lines (41 hidden + 0 excluded-feature)
 
 ## summary
 #

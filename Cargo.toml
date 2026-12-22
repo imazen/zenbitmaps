@@ -27,7 +27,6 @@ resolver = "3"
 
 [dependencies]
 bytemuck = { version = "1.25.2", default-features = false, features = ["extern_crate_alloc"] }
-ccitt = { version = "0.1.0", default-features = false, optional = true }
 # Core (always available)
 enough = "0.4.5"
 imgref = { version = "1.12.3", default-features = false, optional = true }
@@ -77,7 +76,7 @@ std = ["enough/std", "whereat/std", "zenpixels/std", "zencodec/std"]
 # Format groups
 pnm = []   # Netpbm PBM, PGM, PPM, PAM, and PFM
 farbfeld = []   # big-endian RGBA16 farbfeld
-bmp = ["dep:ccitt"]   # Full BMP support (all bit depths, RLE, bitfields, palettes)
+bmp = []   # Full BMP support (all bit depths, RLE, bitfields, palettes)
 ico = ["dib-png", "dib-jpeg"]
 dib-png = ["bmp", "dep:zenpng"]
 dib-jpeg = ["bmp", "dep:zenjpeg"]

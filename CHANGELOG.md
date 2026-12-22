@@ -70,7 +70,9 @@ All notable changes to this project will be documented in this file.
   for wide tuples.
 - **BMP and DIB:** Preserve embedded ICC, linked ICC references, calibrated
   RGB, orientation and resolution. Read and write OS/2 bitmap arrays, RLE24
-  and Huffman 1D. Write Windows indexed, RLE4/RLE8 and packed bitfield BMPs.
+  and Huffman 1D (decode-only, built-in zero-dependency pure safe-Rust T.4 1D
+  MH decoder; `ccitt` dependency and `bmp::encode_os2_huffman` removed). Write
+  Windows indexed, RLE4/RLE8 and packed bitfield BMPs.
   The independent `dib-png` and `dib-jpeg` features decode, probe, stream,
   inventory, and wrap `BI_PNG` and `BI_JPEG` payloads with their outer color
   metadata.

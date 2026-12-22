@@ -147,13 +147,54 @@ fn shortened_os2_header_stops_at_complete_fields() {
 }
 
 #[test]
-fn os2_huffman_roundtrips_bilevel_rows() {
-    let data = [0, 255, 255, 0, 255, 0, 255, 255, 0, 0, 0, 0, 255, 255];
-    let format = PixelFormat::GRAY8_SRGB;
-    let view = PixelView::from_bytes(&data, 7, 2, &format).unwrap();
-    let file = bmp::encode_os2_huffman(view, None).unwrap();
-    assert_eq!(&file[30..34], &[3, 0, 0, 0]);
+fn os2_huffman_decodes_bilevel_rows_and_honors_limits() {
+    // 7x2 OS/2 Huffman 1D BMP (pixels: [0,255,255,0,255,0,255] / [255,0,0,0,0,255,255],
+    // encoded with EOL per row, BlackIs1 polarity, palette [white, black]).
+    // Row 0: white(0) black(1) white(2) black(1) white(1) black(1) white(1)
+    // Row 1: white(1) black(4) white(2)
+    let mut file = vec![0u8; 86];
+    file[..2].copy_from_slice(b"BM");
+    file[2..6].copy_from_slice(&78u32.to_le_bytes());
+    file[10..14].copy_from_slice(&86u32.to_le_bytes());
+    file[14..18].copy_from_slice(&64u32.to_le_bytes());
+    file[18..22].copy_from_slice(&7u32.to_le_bytes());
+    file[22..26].copy_from_slice(&2u32.to_le_bytes());
+    file[26..30].copy_from_slice(&[1, 0, 1, 0]);
+    file[30..34].copy_from_slice(&3u32.to_le_bytes());
+    file[46..50].copy_from_slice(&2u32.to_le_bytes());
+    file[78..82].copy_from_slice(&[255, 255, 255, 0]);
+    // Bottom-up row order: row 1 first, then row 0.
+    // Row 1: EOL (000000000001) + W(1)=000111 + B(4)=011 + W(2)=0111
+    // Row 0: EOL (000000000001) + W(0)=00110101 + B(1)=010 + W(2)=0111 + B(1)=010 + W(1)=000111 + B(1)=010 + W(1)=000111
+    let bits = concat!(
+        "000000000001",
+        "000111",
+        "011",
+        "0111",
+        "000000000001",
+        "00110101",
+        "010",
+        "0111",
+        "010",
+        "000111",
+        "010",
+        "000111",
+    );
+    let mut payload = Vec::new();
+    for chunk in bits.as_bytes().chunks(8) {
+        let mut b = 0u8;
+        for (i, &c) in chunk.iter().enumerate() {
+            if c == b'1' {
+                b |= 0x80 >> i;
+            }
+        }
+        payload.push(b);
+    }
+    file[34..38].copy_from_slice(&(payload.len() as u32).to_le_bytes());
+    file.extend_from_slice(&payload);
+
     let decoded = BmpDecoderConfig::new().decode(&file).unwrap();
+    let data = [0, 255, 255, 0, 255, 0, 255, 255, 0, 0, 0, 0, 255, 255];
     let expected: Vec<_> = data.into_iter().flat_map(|value| [value; 3]).collect();
     assert_eq!(decoded.pixels().as_contiguous_bytes().unwrap(), expected);
     #[cfg(feature = "inventory")]
@@ -186,24 +227,20 @@ fn os2_huffman_roundtrips_bilevel_rows() {
 
 #[test]
 fn os2_huffman_row_alignment_with_a_single_palette_color() {
-    use ccitt::{Align, Coding, Encoder, Params, Polarity};
-    let (width, rows) = (17, 3);
-    let pixels = [255u8; 51];
-    let format = PixelFormat::GRAY8_SRGB;
-    let view = PixelView::from_bytes(&pixels, width, rows, &format).unwrap();
-    let mut file = bmp::encode_os2_huffman(view, None).unwrap();
-    file.truncate(82);
+    let (width, rows) = (17u32, 3u32);
+    let mut file = vec![0u8; 82];
+    file[..2].copy_from_slice(b"BM");
+    file[2..6].copy_from_slice(&78u32.to_le_bytes());
     file[10..14].copy_from_slice(&82u32.to_le_bytes());
+    file[14..18].copy_from_slice(&64u32.to_le_bytes());
+    file[18..22].copy_from_slice(&width.to_le_bytes());
+    file[22..26].copy_from_slice(&rows.to_le_bytes());
+    file[26..30].copy_from_slice(&[1, 0, 1, 0]);
+    file[30..34].copy_from_slice(&3u32.to_le_bytes());
     file[46..50].copy_from_slice(&1u32.to_le_bytes());
-    let params = Params::new(Coding::Group3, width, Polarity::BlackIs1)
-        .with_rows(rows)
-        .with_end_of_block(false)
-        .with_align(Align::RowStart);
-    let mut encoder = Encoder::new(&params).unwrap();
-    for _ in 0..rows {
-        encoder.push(&[0; 3], &mut file).unwrap();
-    }
-    encoder.finish(&mut file).unwrap();
+    file[78..82].copy_from_slice(&[255, 255, 255, 0]);
+    // W(17) = 101011 (6 bits), byte-aligned per row with 2 zero pad bits -> 0xAC per row.
+    file.extend_from_slice(&[0b1010_1100; 3]);
     let payload_size = (file.len() - 82) as u32;
     file[34..38].copy_from_slice(&payload_size.to_le_bytes());
     let decoded = BmpDecoderConfig::new().decode(&file).unwrap();

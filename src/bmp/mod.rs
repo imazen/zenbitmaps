@@ -546,15 +546,6 @@ pub fn encode_os2_rle24(pixels: PixelView<'_>, stop: Option<&dyn Stop>) -> crate
     rle24::encode(pixels, stop.unwrap_or(&enough::Unstoppable))
 }
 
-/// Encode a black-and-white Gray8 sRGB view using OS/2 Huffman compression.
-pub fn encode_os2_huffman(
-    pixels: PixelView<'_>,
-    stop: Option<&dyn Stop>,
-) -> crate::Result<Vec<u8>> {
-    crate::require_display_order(&pixels)?;
-    huffman::encode(pixels, stop.unwrap_or(&enough::Unstoppable))
-}
-
 /// Encode a classic BMP for internal wire tests.
 #[cfg(test)]
 pub(crate) fn encode(
