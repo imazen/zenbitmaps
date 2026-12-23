@@ -48,7 +48,7 @@ mod imp {
     ];
 
     fn plan(source: &PixelFormat, preferred: &[PixelFormat]) -> Option<RowPlan> {
-        let mut layout_fallback = None;
+        let mut layout_fallback: Option<Option<RowPlan>> = None;
         for preference in preferred {
             if matches!(
                 source.color(),
@@ -61,6 +61,7 @@ mod imp {
                 if preference.color().clone().with_alpha(source.alpha()) == *source.color() {
                     return None;
                 }
+                layout_fallback.get_or_insert(None);
                 continue;
             }
             if let Some(plan) = build_plan(source, preference) {
@@ -71,11 +72,11 @@ mod imp {
                     return Some(plan);
                 }
                 if layout_fallback.is_none() {
-                    layout_fallback = Some(plan);
+                    layout_fallback = Some(Some(plan));
                 }
             }
         }
-        layout_fallback
+        layout_fallback.flatten()
     }
 
     fn build_plan(source: &PixelFormat, preference: &PixelFormat) -> Option<RowPlan> {

@@ -1689,8 +1689,47 @@ fn embedded_display_p3_cicp_png_reports_p3_in_bmp_and_ico_image_info() {
         let mut converted = CollectSink::new();
         let (info, _) = drive_from_slice(&mut *decoder, &bi_png, &mut converted, None, 1).unwrap();
         assert_eq!(info.native_format, bgra);
-        assert_eq!(converted.pixel_format(), Some(bgra));
+        assert_eq!(converted.pixel_format(), Some(bgra.clone()));
         assert_eq!(converted.bytes(), whole.pixels().row(0));
+
+        // Layout-only templates: rank-0 native RGBA8 must beat rank-1 BGRA8.
+        let keep_native = BmpDecoderConfig::new()
+            .job()
+            .decoder(
+                Cow::Borrowed(&bi_png),
+                &[PixelFormat::RGBA8_SRGB, PixelFormat::BGRA8_SRGB],
+            )
+            .unwrap()
+            .decode()
+            .unwrap();
+        assert_eq!(keep_native.pixel_format(), &p3_rgba);
+        assert_eq!(keep_native.pixels().row(0), &[200, 50, 25, 128]);
+
+        // Layout-only rank-0 BGRA8 template still wins and preserves Display P3.
+        let rank0_bgra = BmpDecoderConfig::new()
+            .job()
+            .decoder(
+                Cow::Borrowed(&bi_png),
+                &[PixelFormat::BGRA8_SRGB, PixelFormat::RGBA8_SRGB],
+            )
+            .unwrap()
+            .decode()
+            .unwrap();
+        assert_eq!(rank0_bgra.pixel_format(), &bgra);
+        assert_eq!(rank0_bgra.pixels().row(0), &[25, 50, 200, 128]);
+
+        // An exact color match at lower rank still overrides a layout-only native match.
+        let exact_lower = BmpDecoderConfig::new()
+            .job()
+            .decoder(
+                Cow::Borrowed(&bi_png),
+                &[PixelFormat::RGBA8_SRGB, bgra.clone()],
+            )
+            .unwrap()
+            .decode()
+            .unwrap();
+        assert_eq!(exact_lower.pixel_format(), &bgra);
+        assert_eq!(exact_lower.pixels().row(0), &[25, 50, 200, 128]);
     }
 
     // 2. ICO PNG probe, output_info, decode, and incremental metadata must report Display P3 CICP.
