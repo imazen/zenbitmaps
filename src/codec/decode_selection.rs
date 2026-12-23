@@ -48,7 +48,7 @@ mod imp {
     ];
 
     fn plan(source: &PixelFormat, preferred: &[PixelFormat]) -> Option<RowPlan> {
-        let mut layout_fallback = None;
+        let mut layout_fallback: Option<Option<RowPlan>> = None;
         for preference in preferred {
             if matches!(
                 source.color(),
@@ -57,23 +57,14 @@ mod imp {
             {
                 continue;
             }
-            let selection = zencodec::decode::negotiate_pixel_format_from_source_with(
-                source,
-                core::slice::from_ref(preference),
-                TARGETS,
-                SampleClaims::NONE,
-                zencodec::decode::DecodeNegotiationPolicy::LosslessOnly,
-            );
-            let Some(selection) = selection.filter(|choice| choice.matched_preference) else {
-                continue;
-            };
-            if selection.spec.layout() == source.layout() {
+            if preference.layout() == source.layout() {
                 if preference.color().clone().with_alpha(source.alpha()) == *source.color() {
                     return None;
                 }
+                layout_fallback.get_or_insert(None);
                 continue;
             }
-            if let Some(plan) = build_plan(source, selection.spec) {
+            if let Some(plan) = build_plan(source, preference) {
                 let destination = plan.destination_format();
                 if preference.color().clone().with_alpha(destination.alpha())
                     == *destination.color()
@@ -81,14 +72,17 @@ mod imp {
                     return Some(plan);
                 }
                 if layout_fallback.is_none() {
-                    layout_fallback = Some(plan);
+                    layout_fallback = Some(Some(plan));
                 }
             }
         }
-        layout_fallback
+        layout_fallback.flatten()
     }
 
-    fn build_plan(source: &PixelFormat, target: &PixelFormat) -> Option<RowPlan> {
+    fn build_plan(source: &PixelFormat, preference: &PixelFormat) -> Option<RowPlan> {
+        // The table lists supported storage layouts. Bind the source color before
+        // checking precision, including the transfer and range of a gray source.
+        let target = TARGETS.iter().find(|f| f.layout() == preference.layout())?;
         let destination = if source.order().is_gray_family() == target.order().is_gray_family() {
             source
                 .with_layout_adapting_alpha(target.layout(), AlphaMode::Opaque)
@@ -109,7 +103,14 @@ mod imp {
             }
             PixelFormat::new(target.layout(), color).ok()?
         };
-        RowPlan::build(source, destination, &ConvertPolicy::codec_fit(), None).ok()
+        let selected = zencodec::decode::negotiate_decode_target(
+            source,
+            core::slice::from_ref(preference),
+            core::slice::from_ref(&destination),
+            SampleClaims::NONE,
+            zencodec::decode::DecodeNegotiationPolicy::LosslessOnly,
+        )?;
+        RowPlan::build(source, selected, &ConvertPolicy::codec_fit(), None).ok()
     }
 
     fn check_memory(
