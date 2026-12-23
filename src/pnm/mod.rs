@@ -1,7 +1,6 @@
 //! PNM family: P1–P7 (PBM, PGM, PPM, PAM) and PFM.
 //!
-//! Credits: Implementation draws from [zune-ppm](https://github.com/etemesi254/zune-image)
-//! by Caleb Etemesi (MIT/Apache-2.0/Zlib licensed).
+//! Netpbm (PBM, PGM, PPM, PAM) and PFM image codec.
 
 pub(crate) mod decode;
 pub(crate) mod encode;

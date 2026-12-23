@@ -1,9 +1,9 @@
 //! QOI (Quite OK Image) format decoder and encoder (internal).
 //!
 //! QOI is a fast, lossless image format supporting RGB and RGBA at 8-bit depth.
-//! Both encoding and decoding use the vendored QOI core in [`rapid_qoi`]
-//! (vendored from rapid-qoi, with the local `QOI_OP_RUN` clamp fix); decoding
-//! wraps the vendored `decode_range` in a small streaming state
+//! Both encoding and decoding use the forked QOI core in [`rapid_qoi`]
+//! (forked from rapid-qoi, with the local `QOI_OP_RUN` clamp fix); decoding
+//! wraps the forked `decode_range` in a small streaming state
 //! ([`decode::QoiDecodeState`]) for row-level cancellation and runs that cross
 //! row boundaries.
 

@@ -1,7 +1,7 @@
 //! QOI decoder.
 //!
-//! Headers are parsed via the vendored QOI core ([`crate::qoi::rapid_qoi`]);
-//! pixel chunks are decoded by the same vendored `decode_range` kernel (runs
+//! Headers are parsed via the forked QOI core ([`crate::qoi::rapid_qoi`]);
+//! pixel chunks are decoded by the same forked `decode_range` kernel (runs
 //! are clamped to the output and carried across rows via [`QoiDecodeState`]).
 
 use alloc::vec::Vec;
@@ -40,7 +40,7 @@ impl QoiHeaderInfo {
     }
 }
 
-/// Map the vendored decoder's [`rapid_qoi::DecodeError`] to the crate's own
+/// Map the forked decoder's [`rapid_qoi::DecodeError`] to the crate's own
 /// [`BitmapError`], variant-by-variant, instead of stringifying it via
 /// `{e:?}` — so a truncated buffer categorizes as
 /// [`BitmapError::UnexpectedEof`] (incomplete client input) rather than a
@@ -121,7 +121,7 @@ pub(crate) fn decode_pixels(
 
     let mut output = alloc_util::alloc_zeroed(alloc_pref, true, total_bytes)?;
 
-    // Row-level streaming decode with cancellation checks, using the vendored
+    // Row-level streaming decode with cancellation checks, using the forked
     // QOI kernel via `QoiDecodeState` (runs are clamped to the remaining output
     // and carried across rows).
     let encoded = data
@@ -167,10 +167,10 @@ pub(crate) fn decode_pixels(
 /// Streaming QOI decode state carried across output chunks (rows).
 ///
 /// Each stored pixel has four channels. This is a thin
-/// wrapper around the vendored [`rapid_qoi::Qoi::decode_range`] kernel: it owns
+/// wrapper around the forked [`rapid_qoi::Qoi::decode_range`] kernel: it owns
 /// the running index array, the previous pixel, and any run-length left over
 /// from a `QOI_OP_RUN` that did not fit in the previous output chunk. The
-/// vendored kernel clamps runs to the remaining output and reports the unfilled
+/// forked kernel clamps runs to the remaining output and reports the unfilled
 /// remainder, so a run that spans multiple rows decodes correctly.
 pub(crate) struct QoiDecodeState {
     /// Running array of previously seen pixels, indexed by the QOI hash.

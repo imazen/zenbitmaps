@@ -101,12 +101,10 @@
 //!
 //! ## Credits
 //!
-//! - PNM: draws from [zune-ppm](https://github.com/etemesi254/zune-image)
-//!   by Caleb Etemesi (MIT/Apache-2.0/Zlib)
-//! - BMP: forked from [zune-bmp](https://github.com/etemesi254/zune-image) 0.5.2
-//!   by Caleb Etemesi (MIT/Apache-2.0/Zlib)
-//! - Farbfeld: forked from [zune-farbfeld](https://github.com/etemesi254/zune-image) 0.5.2
-//!   by Caleb Etemesi (MIT/Apache-2.0/Zlib)
+//! - BMP: initially forked from [zune-bmp](https://github.com/etemesi254/zune-image) 0.5.2
+//!   by Caleb Etemesi (MIT/Apache-2.0/Zlib), now substantially rewritten and expanded
+//! - QOI: forked from [rapid-qoi](https://github.com/zakarumych/rapid-qoi)
+//!   by Zakarum (MIT/Apache-2.0)
 
 #![cfg_attr(not(feature = "std"), no_std)]
 #![forbid(unsafe_code)]

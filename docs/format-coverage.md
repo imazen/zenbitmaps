@@ -157,7 +157,7 @@ Reference: [Radiance file formats](https://floyd.lbl.gov/radiance/refer/filefmts
 
 ## QOI (`qoi`)
 
-Vendored safe-Rust core from [rapid-qoi](https://github.com/zakarumych/rapid-qoi).
+Forked safe-Rust core from [rapid-qoi](https://github.com/zakarumych/rapid-qoi).
 
 | Feature | Decode | Encode | Notes |
 | --- | --- | --- | --- |

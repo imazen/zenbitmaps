@@ -82,7 +82,7 @@ dib-png = ["bmp", "dep:zenpng"]
 dib-jpeg = ["bmp", "dep:zenjpeg"]
 hdr = []   # Radiance HDR/RGBE format support
 tga = []   # TGA (Targa) format support
-qoi = []  # QOI codec (vendored core in src/qoi/rapid_qoi)
+qoi = []  # QOI codec (forked core in src/qoi/rapid_qoi)
 simd = ["dep:garb", "dep:archmage"]  # SIMD acceleration
 
 # Typed pixel support

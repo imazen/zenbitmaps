@@ -1,6 +1,6 @@
 //! QOI encoder.
 //!
-//! Uses the vendored QOI core ([`crate::qoi::rapid_qoi`]) for encoding.
+//! Uses the forked QOI core ([`crate::qoi::rapid_qoi`]) for encoding.
 
 use alloc::vec::Vec;
 use enough::Stop;

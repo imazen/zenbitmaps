@@ -1,6 +1,6 @@
-//! Vendored QOI decoder.
+//! Forked QOI decoder.
 //!
-//! Vendored from rapid-qoi v0.6.x (<https://github.com/zakarumych/rapid-qoi>),
+//! Forked from rapid-qoi v0.6.x (<https://github.com/zakarumych/rapid-qoi>),
 //! © zakarumych, licensed MIT OR Apache-2.0.
 //!
 //! Local modifications relative to upstream:

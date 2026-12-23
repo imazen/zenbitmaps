@@ -3,8 +3,7 @@
 //! Farbfeld is a simple lossless format: 8-byte magic ("farbfeld"),
 //! width/height as u32 big-endian, then RGBA u16 big-endian pixels.
 //!
-//! Implementation draws from [zune-farbfeld](https://github.com/etemesi254/zune-image)
-//! by Caleb Etemesi (MIT/Apache-2.0/Zlib licensed).
+//! Farbfeld (RGBA16) image codec.
 
 pub(crate) mod decode;
 mod encode;

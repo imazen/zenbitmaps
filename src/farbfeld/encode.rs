@@ -1,6 +1,6 @@
 //! Farbfeld encoder.
 //!
-//! Forked from zune-farbfeld 0.5.2 by Caleb Etemesi (MIT/Apache-2.0/Zlib).
+//! Farbfeld RGBA16 encoder.
 
 use alloc::vec::Vec;
 use enough::Stop;

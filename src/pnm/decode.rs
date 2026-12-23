@@ -5,7 +5,7 @@
 //! P5 (binary PGM), P6 (binary PPM) — raw binary pixel data.
 //! P7 (PAM) — arbitrary channels, binary. PFM — float, binary.
 //!
-//! Credits: Draws from zune-ppm by Caleb Etemesi (MIT/Apache-2.0/Zlib).
+//! Netpbm P1–P7 and PFM decoder.
 
 use super::PnmHeader;
 use crate::alloc_util::{self, AllocPref};

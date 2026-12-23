@@ -1,6 +1,6 @@
-//! Vendored QOI codec core (descriptor, pixel traits, color space).
+//! Forked QOI codec core (descriptor, pixel traits, color space).
 //!
-//! Vendored from rapid-qoi v0.6.x (<https://github.com/zakarumych/rapid-qoi>),
+//! Forked from rapid-qoi v0.6.x (<https://github.com/zakarumych/rapid-qoi>),
 //! © zakarumych, licensed MIT OR Apache-2.0. zenbitmaps ships LICENSE-MIT and
 //! LICENSE-APACHE covering this code. Adapted from the crate root `lib.rs` into
 //! a submodule of zenbitmaps: crate-level inner attributes (`no_std` toggling,
@@ -49,7 +49,7 @@ pub(crate) const QOI_PADDING: usize = 8;
 /// Trait for pixel types.
 /// Supports byte operations, channels accessing and modifying.
 ///
-/// Vendored faithfully from upstream; zenbitmaps only exercises a subset of the
+/// Kept from upstream; zenbitmaps only exercises a subset of the
 /// accessor/mutator methods, so the rest are allowed to be unused.
 #[allow(dead_code)]
 pub(crate) trait Pixel: Copy + Eq {
@@ -341,7 +341,7 @@ pub(crate) struct Var {
 
 impl Var {
     #[inline]
-    // Vendored upstream expression; the `as u8` casts are no-ops here but kept
+    // From upstream expression; the `as u8` casts are no-ops here but kept
     // to match upstream verbatim.
     #[allow(clippy::unnecessary_cast)]
     fn diff(&self) -> Option<u8> {

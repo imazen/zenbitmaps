@@ -1,6 +1,7 @@
 //! Full BMP decoder supporting all standard bit depths, RLE, and bitfields.
 //!
-//! Forked from zune-bmp 0.5.2 by Caleb Etemesi (MIT/Apache-2.0/Zlib).
+//! Initially forked from zune-bmp 0.5.2 by Caleb Etemesi (MIT/Apache-2.0/Zlib);
+//! now substantially rewritten and expanded.
 //! Adapted: ZReader → &[u8] cursor, DecoderOptions → Option<&Limits>,
 //! BmpDecoderErrors → BitmapError, log removed, stop.check() added.
 

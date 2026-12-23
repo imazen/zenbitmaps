@@ -1,6 +1,6 @@
-//! Vendored QOI encoder.
+//! Forked QOI encoder.
 //!
-//! Vendored from rapid-qoi v0.6.x (<https://github.com/zakarumych/rapid-qoi>),
+//! Forked from rapid-qoi v0.6.x (<https://github.com/zakarumych/rapid-qoi>),
 //! © zakarumych, licensed MIT OR Apache-2.0.
 //!
 //! Local modification relative to upstream: the `bytemuck::cast_slice` call was
@@ -115,7 +115,7 @@ impl Qoi {
 
     /// Encode range of pixels into output slice.
     #[inline]
-    // Vendored upstream; the `index_pos as u8` casts are no-ops here but kept to
+    // From upstream; the `index_pos as u8` casts are no-ops here but kept to
     // match upstream verbatim.
     #[allow(clippy::unnecessary_cast)]
     ///

@@ -185,7 +185,7 @@ match detect_format(&data) {
 | **Farbfeld** | `farbfeld` | Big-endian RGBA16 (preserves RGB under zero alpha) | RGBA16 (exact widening from 8-bit sRGB) | Strip incremental & push decode; streaming `RowEncoder` | Full-range sRGB, straight alpha, inventory |
 | **BMP / DIB** | `bmp` (+ `dib-png`, `dib-jpeg`) | 1/2/4/8/16/24/32-bit, OS/2 v1/v2 & arrays, RLE4/8/24, Huffman 1D, bitfields (to 16-bit/ch), `BI_PNG`, `BI_JPEG` | Indexed, Gray8 (`Palette`/`Implicit`), 16/24/32-bit, bitfields, RLE4/8/24, OS/2 arrays, `BI_PNG`/`BI_JPEG` wrappers | Uncompressed strip/range incremental & push decode (`BI_PNG`/`BI_JPEG` supported); buffered `RowEncoder` | V5 embedded/linked ICC, calibrated RGB, DPI, top-down/bottom-up, `BmpPermissiveness`, `bmp::decode_native`, inventory |
 | **ICO** | `ico` | PNG and classic DIB + AND-mask (`Largest`/`Index`/`BestFit`, multi-entry `Ico`, lazy `IcoCollectionConfig`) | PNG RGBA8 (default) or classic 32-bit DIB; multi-entry PNG, indexed, RGB24, RGBA8, bitfields | Incremental & push decode; buffered `RowEncoder`; lazy `DynReadAt` `Collection` | Preserves PNG/V5 ICC, CICP, and RGB under zero alpha; inventory (ICO `type=1`; CUR unsupported) |
-| **QOI** | `qoi` | RGB8, RGBA8 (`strict: true` default; opt-in permissive) | RGB8, RGBA8, BGR8, BGRA8, BGRX8 | Pull streaming, incremental, & push decode; streaming `QoiRowEncoder` | sRGB and linear-sRGB transfer, vendored `rapid-qoi` core, inventory |
+| **QOI** | `qoi` | RGB8, RGBA8 (`strict: true` default; opt-in permissive) | RGB8, RGBA8, BGR8, BGRA8, BGRX8 | Pull streaming, incremental, & push decode; streaming `QoiRowEncoder` | sRGB and linear-sRGB transfer, forked `rapid-qoi` core, inventory |
 | **TGA** | `tga` | Raw & RLE truecolor (15/16/24/32-bit), Gray8/GrayAlpha8, 8/16-bit indexed, 4 origins, 2/4-way interleave | Raw & RLE truecolor, Gray8/GrayAlpha8, 8/16-bit indexed, 4 origins, 2/4-way interleave | Pull streaming, incremental, & push decode (`with_extension_color(false)` streams before EOF); buffered `RowEncoder` | TGA 2.0 gamma & alpha association (default-on), aspect, author, text, scanline/color tables, stamp, developer dir, inventory |
 | **Radiance HDR** | `hdr` | RGBE & XYZE; flat, adaptive RLE, & legacy repeat RLE; all 8 axis orders | RGBE & XYZE; flat or adaptive RLE; all 8 axis orders | Pull streaming, incremental, & push decode (`-Y +X` strips); streaming `RowEncoder` (`-Y +X`, other axes buffer) | Cumulative `EXPOSURE`, `COLORCORR` in RGB frame, `PRIMARIES`, `PIXASPECT`, `VIEW`, `HdrSamplePolicy::Exact`/Quantize, inventory |
 
@@ -360,7 +360,7 @@ both to keep using those codecs.
 | `ico` | Windows icons and both compressed DIB codecs |
 | `dib-png` | GDI BI_PNG DIB decode and wrapping via zenpng |
 | `dib-jpeg` | GDI BI_JPEG DIB decode and wrapping via zenjpeg |
-| `qoi` | QOI decode/encode (vendored rapid-qoi core, streaming, lossless) |
+| `qoi` | QOI decode/encode (forked `rapid-qoi` core, streaming, lossless) |
 | `tga` | TGA decode/encode (truecolor, grayscale, color-mapped, RLE) |
 | `hdr` | Radiance HDR decode and encode (RGBE, XYZE, RLE, f32 output) |
 | `simd` | Runtime SIMD for channel swaps, packed 16-bit PNM byte order, and HDR RGBE conversion |
@@ -425,11 +425,9 @@ wrapped in `At` for location tracking.
 
 ## Credits
 
-- PNM: draws from [zune-ppm](https://github.com/etemesi254/zune-image) by Caleb Etemesi (MIT/Apache-2.0/Zlib)
-- BMP: forked from [zune-bmp](https://github.com/etemesi254/zune-image) 0.5.2 by Caleb Etemesi (MIT/Apache-2.0/Zlib)
-- Farbfeld: forked from [zune-farbfeld](https://github.com/etemesi254/zune-image) 0.5.2 by Caleb Etemesi (MIT/Apache-2.0/Zlib)
-- QOI: vendored core from [rapid-qoi](https://github.com/zakarumych/rapid-qoi) by Zakarum (MIT/Apache-2.0)
-- TGA, HDR: from-scratch implementations, no external dependencies
+- BMP: initially forked from [zune-bmp](https://github.com/etemesi254/zune-image) 0.5.2 by Caleb Etemesi (MIT/Apache-2.0/Zlib), now substantially rewritten and expanded
+- QOI: forked from [rapid-qoi](https://github.com/zakarumych/rapid-qoi) by Zakarum (MIT/Apache-2.0)
+- PNM, farbfeld, TGA, HDR: no external dependencies
 
 ### Production Supply Chain
 

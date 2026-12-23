@@ -1,6 +1,6 @@
 //! Farbfeld decoder.
 //!
-//! Forked from zune-farbfeld 0.5.2 by Caleb Etemesi (MIT/Apache-2.0/Zlib).
+//! Farbfeld RGBA16 decoder.
 
 use enough::Stop;
 use whereat::at;
