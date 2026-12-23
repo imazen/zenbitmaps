@@ -5,7 +5,6 @@
     feature = "tga",
     feature = "hdr"
 ))]
-use enough::Unstoppable;
 use zenbitmaps::decode;
 use zenpixels::PixelFormat;
 
@@ -23,7 +22,7 @@ fn pam_normalizes_to_the_netpbm_full_range_rgba_words() {
         &include_bytes!("fixtures/p7-rgba-max1023.pam")[..],
         &include_bytes!("fixtures/p7-deep-rgba.pam")[..],
     ] {
-        let decoded = decode(file, Unstoppable).unwrap();
+        let decoded = decode(file, None).unwrap();
         let view = decoded.as_view();
         assert_eq!((view.width(), view.height()), (3, 2));
         assert_eq!(view.format(), &PixelFormat::RGBA16_SRGB);
@@ -36,7 +35,7 @@ fn pam_normalizes_to_the_netpbm_full_range_rgba_words() {
 fn pam_cmyk_is_not_misread_as_rgba() {
     let file =
         b"P7\nWIDTH 1\nHEIGHT 1\nDEPTH 4\nMAXVAL 255\nTUPLTYPE CMYK\nENDHDR\n\x01\x02\x03\x04";
-    let error = decode(file, Unstoppable).unwrap_err();
+    let error = decode(file, None).unwrap_err();
     assert!(matches!(
         error.error(),
         zenbitmaps::BitmapError::UnsupportedVariant(..)
@@ -44,7 +43,6 @@ fn pam_cmyk_is_not_misread_as_rgba() {
 }
 
 #[cfg(feature = "farbfeld")]
-#[cfg(feature = "zencodec")]
 #[test]
 fn an_exact_color_preference_beats_an_earlier_layout_only_match() {
     use std::borrow::Cow;
@@ -69,7 +67,7 @@ fn pfm_reads_netpbm_float_words_in_display_order() {
         0x3f7eff00, 0x3f7afafc, 0x3f66e6e8, 0x3f48c8ca, 0x3d909091, 0x3e40c0c2, 0x3f008081,
         0x3f75f5f7, 0x3ec8c8ca, 0x3e48c8ca,
     ];
-    let decoded = decode(include_bytes!("fixtures/pfm-asymmetric.pfm"), Unstoppable).unwrap();
+    let decoded = decode(include_bytes!("fixtures/pfm-asymmetric.pfm"), None).unwrap();
     let view = decoded.as_view();
     assert_eq!((view.width(), view.height()), (3, 2));
     assert_eq!(view.format(), &PixelFormat::RGBF32_LINEAR);
@@ -86,7 +84,7 @@ fn farbfeld_keeps_all_imagemagick_words_including_transparent_rgb() {
         0, 100, 65535, 1, 65535, 32768, 100, 65535, 23, 41, 91, 0, 511, 735, 15, 345, 912, 42, 706,
         1, 127, 128, 129, 130,
     ];
-    let decoded = decode(include_bytes!("fixtures/rgba16-odd.ff"), Unstoppable).unwrap();
+    let decoded = decode(include_bytes!("fixtures/rgba16-odd.ff"), None).unwrap();
     assert_eq!((decoded.width(), decoded.height()), (3, 2));
     assert_eq!(decoded.format(), &PixelFormat::RGBA16_SRGB);
     let bytes = expected.map(u16::to_ne_bytes);
@@ -105,7 +103,7 @@ fn assert_odd_rgba(file: &[u8]) {
         180, 89, 32, 255, 44, 188, 123, 17, 52, 32, 240, 0, 12, 120, 170, 254, 11, 222, 33, 90,
         213, 131, 9, 1,
     ];
-    let decoded = decode(file, Unstoppable).unwrap();
+    let decoded = decode(file, None).unwrap();
     assert_eq!((decoded.width(), decoded.height()), (3, 2));
     assert_eq!(decoded.format(), &PixelFormat::RGBA8_SRGB);
     assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap(), expected);
@@ -123,10 +121,10 @@ fn qoi_linear_header_changes_color_interpretation_without_changing_samples() {
     let file = include_bytes!("fixtures/rgba8-odd.qoi");
     let mut linear = file.to_vec();
     linear[13] = 1;
-    let decoded = decode(&linear, Unstoppable).unwrap();
+    let decoded = decode(&linear, None).unwrap();
     assert_eq!(
         decoded.as_view().as_contiguous_bytes().unwrap(),
-        decode(file, Unstoppable)
+        decode(file, None)
             .unwrap()
             .as_view()
             .as_contiguous_bytes()
@@ -160,12 +158,10 @@ fn qoi_hash_state_keeps_alpha_and_indexes_run_and_index_pixels() {
         file.extend_from_slice(&[channels, 0]);
         file.extend_from_slice(chunks);
         file.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 1]);
-        let output =
-            zenbitmaps::decode_qoi(&file, &zenbitmaps::QoiDecoderConfig::new(), Unstoppable)
-                .unwrap();
-        assert_eq!(output.as_view().as_contiguous_bytes().unwrap(), expected);
+        use zenbitmaps::DecoderConfig as _;
+        let output = zenbitmaps::QoiDecoderConfig::new().decode(&file).unwrap();
+        assert_eq!(output.pixels().as_contiguous_bytes().unwrap(), expected);
 
-        #[cfg(feature = "zencodec")]
         {
             use std::borrow::Cow;
             use zencodec::decode::{Decode, DecodeJob, DecoderConfig, StreamingDecode};
@@ -212,7 +208,7 @@ fn hdr_preserves_linear_midpoints_after_exposure_correction() {
         0.0,
         0.0,
     ];
-    let decoded = decode(include_bytes!("fixtures/hdr-exponents.hdr"), Unstoppable).unwrap();
+    let decoded = decode(include_bytes!("fixtures/hdr-exponents.hdr"), None).unwrap();
     assert_eq!((decoded.width(), decoded.height()), (3, 1));
     assert_eq!(decoded.format(), &PixelFormat::RGBF32_LINEAR);
     assert_eq!(

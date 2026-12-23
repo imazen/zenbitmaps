@@ -137,7 +137,6 @@ fn write_color_header_to(
     }
 }
 
-#[cfg(feature = "zencodec")]
 fn write_header_to(
     out: &mut impl core::fmt::Write,
     width: u32,
@@ -153,7 +152,7 @@ fn write_header_to(
 ///
 /// Accepts `RgbF32` (12 bytes/pixel, 3×f32) or `Rgb8` (converted via /255.0).
 /// The header and resolution line [`encode_hdr`] writes; scanlines follow.
-#[cfg(all(test, feature = "zencodec"))]
+#[cfg(test)]
 pub(crate) fn write_header(
     out: &mut Vec<u8>,
     width: u32,
@@ -166,7 +165,6 @@ pub(crate) fn write_header(
 
 /// Measure and allocate a Radiance header in a single exact-capacity `Vec`,
 /// checking `hdr_len + scratch_est <= max_memory_bytes` before allocating.
-#[cfg(feature = "zencodec")]
 pub(crate) fn allocate_header_bounded(
     width: u32,
     height: u32,
@@ -186,7 +184,6 @@ pub(crate) fn allocate_header_bounded(
     Ok(out)
 }
 
-#[cfg(feature = "zencodec")]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn encode_hdr_with_limits(
     pixels: &[u8],
@@ -265,7 +262,7 @@ pub(crate) fn encode_hdr_with_limits(
     Ok(out)
 }
 
-#[cfg(all(test, feature = "zencodec"))]
+#[cfg(test)]
 pub(crate) fn encode_hdr(
     pixels: &[u8],
     width: u32,
@@ -506,7 +503,6 @@ fn row_to_rgbe<P: Copy>(
 /// Append `rows` packed rows of `pixels` (`width` wide) to `out` without a
 /// header, reusing scratch across strips so steady-state streaming
 /// makes zero heap allocations.
-#[cfg(feature = "zencodec")]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn append_rows_with_scratch(
     pixels: &[u8],
@@ -853,7 +849,6 @@ fn unpack_rgb(pixel: &[u8], samples: HdrSamples) -> [f32; 3] {
     }
 }
 
-#[cfg(feature = "zencodec")]
 pub(crate) fn validate_packed_samples(
     pixels: &[u8],
     samples: HdrSamples,
@@ -878,7 +873,6 @@ pub(crate) fn validate_packed_samples(
     Ok(())
 }
 
-#[cfg(feature = "zencodec")]
 pub(crate) fn validate_write_options(
     width: u32,
     height: u32,
@@ -1312,7 +1306,6 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "zencodec")]
     #[test]
     fn repeated_rows_match_individual_row_writes() {
         use enough::Unstoppable;

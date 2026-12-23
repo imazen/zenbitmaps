@@ -10,6 +10,23 @@ mod pixel_fixtures;
 use enough::Unstoppable;
 use zenbitmaps::*;
 
+fn decode_hdr(
+    data: &[u8],
+    cfg: &HdrDecoderConfig,
+    stop: impl Stop + 'static,
+) -> crate::pixel_fixtures::CodecResult<zenpixels::PixelBuf> {
+    crate::pixel_fixtures::decode_with(cfg.clone(), data, stop)
+}
+
+#[allow(dead_code)]
+fn encode_hdr(
+    view: zenpixels::PixelView<'_>,
+    cfg: &HdrEncoderConfig,
+    stop: impl Stop + 'static,
+) -> crate::pixel_fixtures::CodecResult<Vec<u8>> {
+    crate::pixel_fixtures::encode_with(cfg.clone(), view, stop)
+}
+
 /// Build an HDR file with the given pixel data (RGBE quads or RLE-encoded scanlines).
 fn build_hdr(width: u32, height: u32, pixel_data: &[u8]) -> Vec<u8> {
     let mut buf = Vec::new();
@@ -720,11 +737,10 @@ fn cancellation_decode_hdr() {
     }
 
     let hdr = build_hdr_from_f32(1, 32, &vec![(1.0, 0.5, 0.25); 32]);
+    let err = decode_hdr(&hdr, &HdrDecoderConfig::new(), AlreadyStopped).unwrap_err();
     assert!(matches!(
-        decode_hdr(&hdr, &HdrDecoderConfig::new(), AlreadyStopped)
-            .as_ref()
-            .map_err(|e| e.error()),
-        Err(BitmapError::Cancelled(_))
+        crate::pixel_fixtures::bitmap_error(&err),
+        Some(BitmapError::Cancelled(_))
     ));
 }
 
@@ -746,17 +762,17 @@ fn cancellation_encode_hdr() {
             p
         })
         .collect();
+    let err = crate::pixel_fixtures::encode_hdr(
+        &pixels,
+        1,
+        32,
+        zenpixels::SampleLayout::RGBF32,
+        AlreadyStopped,
+    )
+    .unwrap_err();
     assert!(matches!(
-        crate::pixel_fixtures::encode_hdr(
-            &pixels,
-            1,
-            32,
-            zenpixels::SampleLayout::RGBF32,
-            AlreadyStopped
-        )
-        .as_ref()
-        .map_err(|e| e.error()),
-        Err(BitmapError::Cancelled(_))
+        crate::pixel_fixtures::bitmap_error(&err),
+        Some(BitmapError::Cancelled(_))
     ));
 }
 
@@ -766,44 +782,60 @@ fn cancellation_encode_hdr() {
 
 #[test]
 fn encode_unsupported_gray8() {
-    assert!(matches!(
-        crate::pixel_fixtures::encode_hdr(&[0], 1, 1, zenpixels::SampleLayout::GRAY8, Unstoppable)
-            .as_ref()
-            .map_err(|e| e.error()),
-        Err(BitmapError::UnsupportedVariant(..))
-    ));
+    let result =
+        crate::pixel_fixtures::encode_hdr(&[0], 1, 1, zenpixels::SampleLayout::GRAY8, Unstoppable);
+    #[cfg(not(feature = "convert"))]
+    {
+        let err = result.unwrap_err();
+        assert!(matches!(
+            crate::pixel_fixtures::bitmap_error(&err),
+            Some(BitmapError::UnsupportedOperation(
+                zencodec::UnsupportedOperation::PixelFormat
+            ))
+        ));
+        assert!(err.to_string().contains("convert"));
+    }
+    #[cfg(feature = "convert")]
+    {
+        assert!(
+            result.is_ok(),
+            "GRAY8 losslessly widens to RGB8 under convert"
+        );
+    }
 }
 
 #[test]
 fn encode_unsupported_rgba8() {
+    let err = crate::pixel_fixtures::encode_hdr(
+        &[0; 4],
+        1,
+        1,
+        zenpixels::SampleLayout::RGBA8,
+        Unstoppable,
+    )
+    .unwrap_err();
     assert!(matches!(
-        crate::pixel_fixtures::encode_hdr(
-            &[0; 4],
-            1,
-            1,
-            zenpixels::SampleLayout::RGBA8,
-            Unstoppable
-        )
-        .as_ref()
-        .map_err(|e| e.error()),
-        Err(BitmapError::UnsupportedVariant(..))
+        crate::pixel_fixtures::bitmap_error(&err),
+        Some(BitmapError::UnsupportedOperation(
+            zencodec::UnsupportedOperation::PixelFormat
+        ))
     ));
 }
 
 #[test]
 fn encode_buffer_too_small() {
     // Claim 2x2 RgbF32 (48 bytes) but only provide 12
+    let err = crate::pixel_fixtures::encode_hdr(
+        &[0; 12],
+        2,
+        2,
+        zenpixels::SampleLayout::RGBF32,
+        Unstoppable,
+    )
+    .unwrap_err();
     assert!(matches!(
-        crate::pixel_fixtures::encode_hdr(
-            &[0; 12],
-            2,
-            2,
-            zenpixels::SampleLayout::RGBF32,
-            Unstoppable
-        )
-        .as_ref()
-        .map_err(|e| e.error()),
-        Err(BitmapError::BufferTooSmall { .. })
+        crate::pixel_fixtures::bitmap_error(&err),
+        Some(BitmapError::BufferTooSmall { .. })
     ));
 }
 
@@ -847,10 +879,12 @@ fn xyz_samples_are_not_decoded_as_rgb() {
 fn unsupported_hdr_color_format_is_rejected() {
     let file = b"#?RADIANCE\nFORMAT=32-bit_rle_cmyk\n\n-Y 1 +X 1\n\x80\x40\x20\x81";
     let error = decode_hdr(file, &HdrDecoderConfig::new(), Unstoppable).unwrap_err();
-    assert!(matches!(error.error(), BitmapError::UnsupportedVariant(..)));
+    assert!(matches!(
+        crate::pixel_fixtures::bitmap_error(&error),
+        Some(BitmapError::UnsupportedVariant(..))
+    ));
 }
 
-#[cfg(feature = "zencodec")]
 #[test]
 fn zencodec_xyze_retains_xyz_through_preflight_decode_and_encode() {
     use std::borrow::Cow;
@@ -931,7 +965,6 @@ fn every_resolution_order_decodes_to_identical_display_samples() {
             expected.as_view().as_contiguous_bytes().unwrap(),
             "{resolution}"
         );
-        #[cfg(feature = "zencodec")]
         assert_hdr_decoder_paths(&file, expected.as_view().as_contiguous_bytes().unwrap());
     }
 }
@@ -960,7 +993,6 @@ fn column_rle_uses_height_as_the_encoded_scanline_length() {
             .unwrap(),
         expected.as_view().as_contiguous_bytes().unwrap()
     );
-    #[cfg(feature = "zencodec")]
     assert_hdr_decoder_paths(&file, expected.as_view().as_contiguous_bytes().unwrap());
     #[cfg(feature = "inventory")]
     {
@@ -980,7 +1012,6 @@ fn column_rle_uses_height_as_the_encoded_scanline_length() {
     }
 }
 
-#[cfg(feature = "zencodec")]
 fn assert_hdr_decoder_paths(file: &[u8], expected: &[u8]) {
     use std::borrow::Cow;
     use zencodec::decode::{Decode, DecodeJob, DecoderConfig, StreamingDecode};
@@ -1054,7 +1085,6 @@ fn hdr_rejects_invalid_primaries_and_color_correction() {
     }
 }
 
-#[cfg(feature = "zencodec")]
 #[test]
 fn zencodec_keeps_custom_rgbe_color_through_every_path() {
     use std::borrow::Cow;
@@ -1165,7 +1195,6 @@ fn legacy_rgbe_expands_repeat_digits_and_rejects_overruns() {
     assert!(decode_hdr(&no_literal, &HdrDecoderConfig::new(), Unstoppable).is_err());
 }
 
-#[cfg(feature = "zencodec")]
 #[test]
 fn legacy_rgbe_matches_pull_push_and_inventory() {
     use std::borrow::Cow;
@@ -1203,7 +1232,7 @@ fn legacy_rgbe_matches_pull_push_and_inventory() {
 
 #[test]
 fn configured_hdr_writer_preserves_samples_in_both_file_orders() {
-    use zenbitmaps::{HdrCompression, HdrEncoderConfig, HdrSamplePolicy, encode_hdr};
+    use zenbitmaps::{HdrCompression, HdrEncoderConfig, HdrSamplePolicy};
     use zenpixels::{PixelFormat, PixelView};
 
     let samples: Vec<[u8; 4]> = (0..9 * 8)
@@ -1270,7 +1299,6 @@ fn xyze_reverses_color_correction_in_the_original_rgb_basis() {
     assert_eq!(encoded[encoded.len() - 4..], [129, 108, 47, 136]);
     assert!(decode_hdr(&encoded, &HdrDecoderConfig::new(), Unstoppable).is_ok());
 
-    #[cfg(feature = "zencodec")]
     {
         use std::borrow::Cow;
         use zencodec::decode::{Decode, DecodeJob, DecoderConfig, StreamingDecode};
@@ -1320,7 +1348,6 @@ fn rgb_primaries_override_is_only_used_for_untagged_radiance() {
     assert_eq!(base.as_view().row(0), configured.as_view().row(0));
 }
 
-#[cfg(feature = "zencodec")]
 #[test]
 fn bt709_hdr_options_keep_canonical_color_and_incremental_header_errors() {
     use zencodec::decode::{DecodeJob, DecoderConfig, Input};

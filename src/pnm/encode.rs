@@ -1,6 +1,6 @@
 //! PNM encoder: P5, P6, P7, PFM.
 //!
-//! Credits: Draws from zune-ppm by Caleb Etemesi (MIT/Apache-2.0/Zlib).
+//! Netpbm P1–P7 and PFM encoder.
 
 use super::PnmFormat;
 use crate::error::{BitmapError, UnsupportedKind};

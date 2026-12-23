@@ -7,14 +7,14 @@ pub(crate) mod decode;
 pub(crate) mod encode;
 
 use crate::alloc_util::AllocPref;
-use crate::decode::{DecodeOutput, buffer_error};
+use crate::decode::DecodeOutput;
 use crate::error::BitmapError;
 use crate::limits::{self, Limits};
 use crate::pixel::packed_byte_view;
 use alloc::{string::String, vec::Vec};
 use enough::Stop;
 use whereat::at;
-use zenpixels::{CustomPrimaries, PixelBuf, PixelFormat, PixelView};
+use zenpixels::{CustomPrimaries, PixelFormat, PixelView};
 
 pub use decode::HdrReadOptions;
 pub use encode::{HdrCompression, HdrSamplePolicy, HdrWriteOptions};
@@ -27,7 +27,7 @@ pub use encode::{HdrCompression, HdrSamplePolicy, HdrWriteOptions};
 /// [`with_sample_policy(HdrSamplePolicy::Quantize)`](Self::with_sample_policy)
 /// to opt into shared-exponent quantization.
 ///
-/// With the `zencodec` feature enabled, also implements `zencodec::encode::EncoderConfig`.
+/// Implements [`zencodec::encode::EncoderConfig`].
 #[derive(Clone, Debug)]
 pub struct HdrEncoderConfig {
     pub(crate) compression: HdrCompression,
@@ -41,7 +41,6 @@ pub struct HdrEncoderConfig {
     pub(crate) color_correction: [f32; 3],
     pub(crate) xyze_rgb_primaries: Option<CustomPrimaries>,
     pub(crate) limits: Option<Limits>,
-    #[cfg(feature = "zencodec")]
     pub(crate) decode_complexity: Option<zencodec::encode::DecodeComplexity>,
 }
 
@@ -66,7 +65,6 @@ impl HdrEncoderConfig {
             color_correction: [1.0; 3],
             xyze_rgb_primaries: None,
             limits: None,
-            #[cfg(feature = "zencodec")]
             decode_complexity: None,
         }
     }
@@ -213,7 +211,6 @@ impl HdrEncoderConfig {
         opts
     }
 
-    #[cfg(feature = "zencodec")]
     pub(crate) fn is_default_streaming(&self) -> bool {
         self.compression == HdrCompression::Auto
             && !self.column_major
@@ -238,16 +235,16 @@ impl HdrEncoderConfig {
         bytes: &[u8],
         width: u32,
         height: u32,
-        stop: impl Stop,
+        stop: Option<&dyn Stop>,
     ) -> crate::Result<Vec<u8>> {
         let view = packed_byte_view(bytes, width, height, PixelFormat::RGBF32_LINEAR)?;
-        encode_with_config(view, self, &stop)
+        encode_with_config(view, self, stop.unwrap_or(&enough::Unstoppable))
     }
 }
 
 /// Decoding configuration for Radiance HDR (RGBE/XYZE) format.
 ///
-/// With the `zencodec` feature enabled, also implements `zencodec::decode::DecoderConfig`.
+/// Implements [`zencodec::decode::DecoderConfig`].
 #[derive(Clone, Debug)]
 pub struct HdrDecoderConfig {
     pub(crate) limits: Option<Limits>,
@@ -324,23 +321,6 @@ pub(crate) fn encode_with_config(
         limits::check_encode_memory(min_bytes, Some(limits))?;
     }
     encode::encode_view_with_limits(pixels, config.write_options(), config.limits.as_ref(), stop)
-}
-
-pub(crate) fn decode_with_config(
-    data: &[u8],
-    config: &HdrDecoderConfig,
-    stop: &dyn Stop,
-) -> crate::Result<PixelBuf> {
-    let header = decode::parse_header_with_options(data, config.read_options)?;
-    let bytes = decode_with_header(
-        data,
-        &header,
-        config.limits.as_ref(),
-        AllocPref::CodecDefault,
-        stop,
-    )?;
-    PixelBuf::from_bytes(bytes, header.width, header.height, header.pixel_format())
-        .map_err(buffer_error)
 }
 
 /// Decode Radiance RGBE or XYZE data to native RGB or XYZ f32 pixels.

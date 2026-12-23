@@ -1,10 +1,11 @@
 //! QOI (Quite OK Image) format decoder and encoder (internal).
 //!
 //! QOI is a fast, lossless image format supporting RGB and RGBA at 8-bit depth.
-//! Both encoding and decoding use the vendored QOI core in [`rapid_qoi`]
-//! (vendored from rapid-qoi, with the local `QOI_OP_RUN` clamp fix); decoding
-//! wraps the vendored `decode_range` in a small streaming state
-//! ([`decode::QoiDecodeState`]) for row-level cancellation and runs that cross
+//! Both encoding and decoding use the forked QOI core in [`rapid_qoi`]
+//! (forked from rapid-qoi 0.6.3 with spec fixes for RGBA hash state, index
+//! updates after `INDEX`/`RUN`, consecutive `INDEX` avoidance, and resumable
+//! partial decode); decoding wraps `decode_range` / `decode_partial` in
+//! [`decode::QoiDecodeState`] for bounded-block cancellation and runs that cross
 //! row boundaries.
 
 pub(crate) mod decode;
@@ -12,25 +13,22 @@ mod encode;
 pub(crate) mod rapid_qoi;
 
 use crate::alloc_util::AllocPref;
-use crate::decode::{DecodeOutput, buffer_error};
+use crate::decode::DecodeOutput;
 use crate::error::{BitmapError, UnsupportedKind};
 use crate::limits::{self, Limits};
 use crate::pixel::{PixelLayout, packed_byte_view, validate_opaque_alpha};
 use alloc::vec::Vec;
 use enough::Stop;
-use zenpixels::{
-    AlphaMode, ChannelOrder, ColorSpace, PixelBuf, PixelFormat, PixelView, SampleType,
-};
+use zenpixels::{AlphaMode, ChannelOrder, ColorSpace, PixelFormat, PixelView, SampleType};
 
 /// Encoding configuration for QOI format.
 ///
 /// Accepts 8-bit `RGB`, `BGR`, `BGRX`, `RGBA`, and `BGRA` with sRGB or linear-sRGB transfer.
 ///
-/// With the `zencodec` feature enabled, also implements `zencodec::encode::EncoderConfig`.
+/// Implements [`zencodec::encode::EncoderConfig`].
 #[derive(Clone, Debug)]
 pub struct QoiEncoderConfig {
     pub(crate) limits: Option<Limits>,
-    #[cfg(feature = "zencodec")]
     pub(crate) decode_complexity: Option<zencodec::encode::DecodeComplexity>,
 }
 
@@ -45,7 +43,6 @@ impl QoiEncoderConfig {
     pub const fn new() -> Self {
         Self {
             limits: None,
-            #[cfg(feature = "zencodec")]
             decode_complexity: None,
         }
     }
@@ -69,10 +66,10 @@ impl QoiEncoderConfig {
         bytes: &[u8],
         width: u32,
         height: u32,
-        stop: impl Stop,
+        stop: Option<&dyn Stop>,
     ) -> crate::Result<Vec<u8>> {
         let view = packed_byte_view(bytes, width, height, PixelFormat::RGB8_SRGB)?;
-        encode_with_config(view, self, &stop)
+        encode_with_config(view, self, stop.unwrap_or(&enough::Unstoppable))
     }
 
     /// Encode tightly packed 8-bit sRGB straight-alpha RGBA bytes (`4 * width * height`).
@@ -83,10 +80,10 @@ impl QoiEncoderConfig {
         bytes: &[u8],
         width: u32,
         height: u32,
-        stop: impl Stop,
+        stop: Option<&dyn Stop>,
     ) -> crate::Result<Vec<u8>> {
         let view = packed_byte_view(bytes, width, height, PixelFormat::RGBA8_SRGB)?;
-        encode_with_config(view, self, &stop)
+        encode_with_config(view, self, stop.unwrap_or(&enough::Unstoppable))
     }
 }
 
@@ -97,7 +94,7 @@ impl QoiEncoderConfig {
 /// (or set a permissive `zencodec::decode::DecodePolicy` with `strict(false)` on the job)
 /// to accept missing end markers or trailing bytes.
 ///
-/// With the `zencodec` feature enabled, also implements `zencodec::decode::DecoderConfig`.
+/// Implements [`zencodec::decode::DecoderConfig`].
 #[derive(Clone, Debug)]
 pub struct QoiDecoderConfig {
     pub(crate) limits: Option<Limits>,
@@ -227,7 +224,7 @@ pub(crate) fn encode_with_config(
     }
     stop.check()
         .map_err(|reason| whereat::at!(BitmapError::from(reason)))?;
-    let bytes = view.to_contiguous_bytes().map_err(buffer_error)?;
+    let bytes = copy_view_to_contiguous_stop(&view, stop)?;
     let live_bytes = match &bytes {
         alloc::borrow::Cow::Borrowed(_) => 0,
         alloc::borrow::Cow::Owned(v) => v.capacity(),
@@ -244,19 +241,49 @@ pub(crate) fn encode_with_config(
     )
 }
 
-pub(crate) fn decode_with_config(
-    data: &[u8],
-    config: &QoiDecoderConfig,
+/// Borrow contiguous view bytes directly, or copy strided rows into a
+/// fallibly allocated buffer in `CANCEL_BLOCK_PIXELS` chunks with cancellation
+/// polling so wide/tall padded rasters stay well under the 20 ms limit.
+pub(crate) fn copy_view_to_contiguous_stop<'a>(
+    view: &'a PixelView<'_>,
     stop: &dyn Stop,
-) -> crate::Result<PixelBuf> {
-    let (pixels, _) = decode_with_header_and_alloc_pref(
-        data,
-        config.limits.as_ref(),
-        AllocPref::CodecDefault,
-        config.strict,
-        stop,
-    )?;
-    pixels.into_pixel_buf().map_err(buffer_error)
+) -> crate::Result<alloc::borrow::Cow<'a, [u8]>> {
+    if let Some(bytes) = view.as_contiguous_bytes() {
+        return Ok(alloc::borrow::Cow::Borrowed(bytes));
+    }
+    let bpp = view.format().layout().bytes_per_pixel();
+    let w = view.width() as usize;
+    let h = view.height() as usize;
+    let row_bytes = w.checked_mul(bpp).ok_or_else(|| {
+        whereat::at!(BitmapError::DimensionsTooLarge {
+            width: view.width(),
+            height: view.height(),
+        })
+    })?;
+    let total = row_bytes.checked_mul(h).ok_or_else(|| {
+        whereat::at!(BitmapError::DimensionsTooLarge {
+            width: view.width(),
+            height: view.height(),
+        })
+    })?;
+    let mut out = Vec::new();
+    out.try_reserve_exact(total)
+        .map_err(|_| whereat::at!(BitmapError::OutOfMemory("QOI contiguous copy".into())))?;
+    let block_bytes = decode::CANCEL_BLOCK_PIXELS * bpp;
+    let mut pixels_since_check = 0usize;
+    for y in 0..h {
+        let row = &view.row(y as u32)[..row_bytes];
+        for chunk in row.chunks(block_bytes) {
+            if pixels_since_check >= decode::CANCEL_BLOCK_PIXELS {
+                stop.check()
+                    .map_err(|r| whereat::at!(BitmapError::from(r)))?;
+                pixels_since_check = 0;
+            }
+            out.extend_from_slice(chunk);
+            pixels_since_check += chunk.len() / bpp;
+        }
+    }
+    Ok(alloc::borrow::Cow::Owned(out))
 }
 
 /// Decode QOI data to RGB8 or RGBA8 pixels with strict end-marker validation.
@@ -339,7 +366,7 @@ pub(crate) fn encode_with_limits(
 }
 
 /// Encode pixels as QOI.
-#[cfg(test)]
+#[cfg(all(test, feature = "rgb", feature = "imgref"))]
 pub(crate) fn encode(
     pixels: &[u8],
     width: u32,

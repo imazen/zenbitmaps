@@ -12,13 +12,13 @@ pub use extension::{TgaDeveloperDirectory, TgaExtension};
 pub use variants::{TgaInterleave, TgaMetadata, TgaOrigin, TgaWriteOptions};
 
 use crate::alloc_util::AllocPref;
-use crate::decode::{DecodeOutput, buffer_error};
+use crate::decode::DecodeOutput;
 use crate::error::BitmapError;
 use crate::limits::{self, Limits};
 use crate::pixel::{PixelLayout, packed_byte_view, validate_opaque_alpha};
 use alloc::{string::String, vec::Vec};
 use enough::Stop;
-use zenpixels::{AlphaMode, PixelBuf, PixelFormat, PixelView};
+use zenpixels::{AlphaMode, PixelFormat, PixelView};
 
 /// Encoding configuration for TGA format.
 ///
@@ -28,7 +28,7 @@ use zenpixels::{AlphaMode, PixelBuf, PixelFormat, PixelView};
 /// or [`with_author`](Self::with_author) to emit TGA 2.0 metadata (which also
 /// enables premultiplied alpha).
 ///
-/// With the `zencodec` feature enabled, also implements `zencodec::encode::EncoderConfig`.
+/// Implements [`zencodec::encode::EncoderConfig`].
 #[derive(Clone, Debug)]
 pub struct TgaEncoderConfig {
     pub(crate) compression: TgaCompression,
@@ -39,7 +39,6 @@ pub struct TgaEncoderConfig {
     pub(crate) aspect: Option<(u16, u16)>,
     pub(crate) author: Option<String>,
     pub(crate) limits: Option<Limits>,
-    #[cfg(feature = "zencodec")]
     pub(crate) decode_complexity: Option<zencodec::encode::DecodeComplexity>,
 }
 
@@ -61,7 +60,6 @@ impl TgaEncoderConfig {
             aspect: None,
             author: None,
             limits: None,
-            #[cfg(feature = "zencodec")]
             decode_complexity: None,
         }
     }
@@ -190,10 +188,10 @@ impl TgaEncoderConfig {
         bytes: &[u8],
         width: u32,
         height: u32,
-        stop: impl Stop,
+        stop: Option<&dyn Stop>,
     ) -> crate::Result<Vec<u8>> {
         let view = packed_byte_view(bytes, width, height, PixelFormat::RGB8_SRGB)?;
-        encode_with_config(view, self, &stop)
+        encode_with_config(view, self, stop.unwrap_or(&enough::Unstoppable))
     }
 
     /// Encode tightly packed 8-bit sRGB straight-alpha RGBA bytes (`4 * width * height`).
@@ -204,10 +202,10 @@ impl TgaEncoderConfig {
         bytes: &[u8],
         width: u32,
         height: u32,
-        stop: impl Stop,
+        stop: Option<&dyn Stop>,
     ) -> crate::Result<Vec<u8>> {
         let view = packed_byte_view(bytes, width, height, PixelFormat::RGBA8_SRGB)?;
-        encode_with_config(view, self, &stop)
+        encode_with_config(view, self, stop.unwrap_or(&enough::Unstoppable))
     }
 }
 
@@ -219,7 +217,7 @@ impl TgaEncoderConfig {
 /// for EOF to read the TGA 2.0 footer unless [`with_extension_color(false)`](Self::with_extension_color)
 /// is selected.
 ///
-/// With the `zencodec` feature enabled, also implements `zencodec::decode::DecoderConfig`.
+/// Implements [`zencodec::decode::DecoderConfig`].
 #[derive(Clone, Debug)]
 pub struct TgaDecoderConfig {
     pub(crate) limits: Option<Limits>,
@@ -266,7 +264,6 @@ impl TgaDecoderConfig {
         self.limits.as_ref()
     }
 
-    #[cfg(feature = "zencodec")]
     pub(crate) fn inspect_extension<'a>(
         &self,
         data: &'a [u8],
@@ -374,19 +371,6 @@ pub(crate) fn encode_with_config(
     Ok(out)
 }
 
-pub(crate) fn decode_with_config(
-    data: &[u8],
-    config: &TgaDecoderConfig,
-    stop: &dyn Stop,
-) -> crate::Result<PixelBuf> {
-    let decoded = if config.extension_color {
-        decode_with_extension(data, config.limits.as_ref(), AllocPref::CodecDefault, stop)?
-    } else {
-        decode_with_alloc_pref(data, config.limits.as_ref(), AllocPref::CodecDefault, stop)?
-    };
-    decoded.into_pixel_buf().map_err(buffer_error)
-}
-
 /// Inspect the developer directory referenced by a TGA 2.0 footer.
 pub fn inspect_developer(data: &[u8]) -> crate::Result<Option<TgaDeveloperDirectory<'_>>> {
     extension::inspect_developer(data)
@@ -403,13 +387,14 @@ pub fn inspect_extension(data: &[u8]) -> crate::Result<Option<TgaExtension<'_>>>
 pub fn encode_with_options(
     pixels: PixelView<'_>,
     options: TgaWriteOptions<'_>,
-    stop: impl Stop,
+    stop: Option<&dyn Stop>,
 ) -> crate::Result<Vec<u8>> {
-    validate_opaque_alpha(&pixels, &stop)?;
+    let stop = stop.unwrap_or(&enough::Unstoppable);
+    validate_opaque_alpha(&pixels, stop)?;
     if let Some(stamp) = options.postage_stamp() {
-        validate_opaque_alpha(stamp, &stop)?;
+        validate_opaque_alpha(stamp, stop)?;
     }
-    variants::encode(pixels, None, options, &stop)
+    variants::encode(pixels, None, options, stop)
 }
 
 /// Encode indexed TGA from exact U8 or U16 generic indices and a one-row palette.
@@ -419,14 +404,15 @@ pub fn encode_indexed(
     palette: PixelView<'_>,
     palette_start: u16,
     options: TgaWriteOptions<'_>,
-    stop: impl Stop,
+    stop: Option<&dyn Stop>,
 ) -> crate::Result<Vec<u8>> {
-    validate_opaque_alpha(&indices, &stop)?;
-    validate_opaque_alpha(&palette, &stop)?;
+    let stop = stop.unwrap_or(&enough::Unstoppable);
+    validate_opaque_alpha(&indices, stop)?;
+    validate_opaque_alpha(&palette, stop)?;
     if let Some(stamp) = options.postage_stamp() {
-        validate_opaque_alpha(stamp, &stop)?;
+        validate_opaque_alpha(stamp, stop)?;
     }
-    variants::encode(indices, Some((palette, palette_start)), options, &stop)
+    variants::encode(indices, Some((palette, palette_start)), options, stop)
 }
 
 /// Decode TGA data, honoring an explicit [`AllocPref`] at the output-buffer

@@ -1,6 +1,5 @@
 //! Compare MAXVAL interpretation with an independent Netpbm reader.
 //! This is a diagnostic: disagreements are printed and return a failure.
-use enough::Unstoppable;
 use std::io::Write;
 use std::process::{Command, Stdio};
 use zenbitmaps::decode;
@@ -69,7 +68,7 @@ fn main() {
     ];
     let mut disagreements = 0;
     for (name, bytes, layout) in fixtures {
-        let decoded = decode(&bytes, Unstoppable).expect("native decode");
+        let decoded = decode(&bytes, None).expect("native decode");
         assert_eq!(decoded.format().layout(), layout);
         let native: Vec<u16> = decoded
             .as_view()
@@ -95,7 +94,7 @@ fn main() {
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
-        let normalized = decode(&output.stdout, Unstoppable).expect("Netpbm output decode");
+        let normalized = decode(&output.stdout, None).expect("Netpbm output decode");
         let independent: Vec<u16> = normalized
             .as_view()
             .as_contiguous_bytes()
@@ -110,12 +109,10 @@ fn main() {
         disagreements += usize::from(native != independent);
     }
     assert_eq!(disagreements, 0, "MAXVAL interpretation disagrees");
-    #[cfg(feature = "zencodec")]
     native_deep_encode();
 }
 
 /// Read native encoder output as numeric samples using Netpbm alone.
-#[cfg(feature = "zencodec")]
 fn native_deep_encode() {
     use zencodec::encode::{EncodeJob as _, Encoder as _, EncoderConfig as _};
     use zenpixels::{PixelFormat, PixelView};

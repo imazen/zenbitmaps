@@ -354,14 +354,16 @@ fn validate_tga_format(
     desc: &PixelFormat,
 ) -> Result<(), At<zencodec::CodecError>> {
     if !config.has_tga2_options() && desc.alpha() == zenpixels::AlphaMode::Premultiplied {
-        return Err(BitmapError::from(zencodec::UnsupportedOperation::PixelFormat).into());
+        return Err(super::unsupported_encode_format(
+            desc,
+            TGA_ENCODE_DESCRIPTORS,
+        ));
     }
-    if config.is_plain_tga1() && super::validate_encode_format(desc, TGA_ENCODE_DESCRIPTORS).is_ok()
-    {
+    if config.is_plain_tga1() && super::is_encode_format_supported(desc, TGA_ENCODE_DESCRIPTORS) {
         return Ok(());
     }
     crate::tga::variants::validate_format(desc, &config.write_options())
-        .map_err(|_| BitmapError::from(zencodec::UnsupportedOperation::PixelFormat).into())
+        .map_err(|_| super::unsupported_encode_format(desc, TGA_ENCODE_DESCRIPTORS))
 }
 
 impl zencodec::encode::Encoder for TgaEncoder {
@@ -373,8 +375,6 @@ impl zencodec::encode::Encoder for TgaEncoder {
 
     fn encode(self, pixels: PixelView<'_>) -> Result<EncodeOutput, Self::Error> {
         crate::require_display_order(&pixels).map_err(zencodec::CodecError::of)?;
-        validate_tga_format(&self.config, pixels.format())?;
-        super::validate_encode_opacity(&pixels, &self.pulse)?;
         let limits = self.effective_limits();
         let min_bytes = crate::tga::estimate_encode_min_bytes(
             pixels.width(),
@@ -386,10 +386,34 @@ impl zencodec::encode::Encoder for TgaEncoder {
         if let Some(ref lim) = limits {
             lim.check(pixels.width(), pixels.height())
                 .map_err(zencodec::CodecError::of)?;
-            // Check minimal uncompressed/RLE floor before any compaction allocation.
+            // Check minimal uncompressed/RLE floor before any compaction/conversion allocation.
             crate::limits::check_encode_memory(min_bytes, Some(lim))
                 .map_err(zencodec::CodecError::of)?;
         }
+        if self.config.is_plain_tga1()
+            && validate_tga_format(&self.config, pixels.format()).is_err()
+            && let Some(buf) = super::convert_for_encode_bounded(
+                &pixels,
+                TGA_ENCODE_DESCRIPTORS,
+                limits.as_ref(),
+                min_bytes,
+                &self.pulse,
+            )?
+        {
+            let held = buf.held_bytes();
+            let mut config = self.config;
+            let (rem_limits, rem_cfg) =
+                super::deduct_encode_memory(self.limits, config.limits.take(), held)?;
+            config.limits = rem_cfg;
+            let sub = TgaEncoder {
+                config,
+                limits: rem_limits,
+                pulse: self.pulse,
+            };
+            return sub.encode_native_pixels(buf.as_view());
+        }
+        validate_tga_format(&self.config, pixels.format())?;
+        super::validate_encode_opacity(&pixels, &self.pulse)?;
         let reduced = if self.config.is_plain_tga1()
             && super::validate_encode_format(pixels.format(), TGA_ENCODE_DESCRIPTORS).is_ok()
         {

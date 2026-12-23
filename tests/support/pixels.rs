@@ -10,11 +10,80 @@ use whereat::ErrorAtExt;
     feature = "tga",
     feature = "hdr"
 ))]
-use zenbitmaps::Stop;
+use zenbitmaps::{At, CodecError, EncodeJob as _, Encoder as _, SharedPulse, Stop};
 use zenbitmaps::{BitmapError, Result};
 use zenpixels::{
     AlphaMode, ColorSpace, DiffuseWhite, PixelFormat, PixelView, SampleLayout, WhitePoint,
 };
+
+#[cfg(any(
+    feature = "pnm",
+    feature = "farbfeld",
+    feature = "bmp",
+    feature = "qoi",
+    feature = "tga",
+    feature = "hdr"
+))]
+pub type CodecResult<T> = core::result::Result<T, At<CodecError>>;
+
+pub fn bitmap_error(err: &zenbitmaps::At<zenbitmaps::CodecError>) -> Option<&BitmapError> {
+    use zenbitmaps::zencodec::CodecErrorExt as _;
+    err.find_cause::<BitmapError>()
+}
+
+#[cfg(any(
+    feature = "pnm",
+    feature = "farbfeld",
+    feature = "bmp",
+    feature = "qoi",
+    feature = "tga",
+    feature = "hdr"
+))]
+pub fn encode_with<C>(
+    config: C,
+    pixels: PixelView<'_>,
+    stop: impl Stop + 'static,
+) -> CodecResult<Vec<u8>>
+where
+    C: zenbitmaps::EncoderConfig<Error = At<CodecError>>,
+    C::Job: zenbitmaps::EncodeJob<Error = At<CodecError>>,
+    <C::Job as zenbitmaps::EncodeJob>::Enc: zenbitmaps::Encoder<Error = At<CodecError>>,
+{
+    let pulse = SharedPulse::new(zenbitmaps::zencodec::how_far::StopOnly::new(stop));
+    let out = config.job().with_pulse(pulse).encoder()?.encode(pixels)?;
+    Ok(out.into_vec())
+}
+
+#[cfg(any(
+    feature = "pnm",
+    feature = "farbfeld",
+    feature = "bmp",
+    feature = "qoi",
+    feature = "tga",
+    feature = "hdr"
+))]
+pub fn decode_with<C>(
+    config: C,
+    data: &[u8],
+    stop: impl Stop + 'static,
+) -> CodecResult<zenpixels::PixelBuf>
+where
+    C: zenbitmaps::DecoderConfig<Error = At<CodecError>>,
+    for<'a> C::Job<'a>: zenbitmaps::DecodeJob<'a, Error = At<CodecError>>,
+    for<'a> <C::Job<'a> as zenbitmaps::DecodeJob<'a>>::Dec:
+        zenbitmaps::Decode<Error = At<CodecError>>,
+{
+    use std::borrow::Cow;
+    use zenbitmaps::{Decode as _, DecodeJob as _};
+
+    let pulse = SharedPulse::new(zenbitmaps::zencodec::how_far::StopOnly::new(stop));
+    let out = config
+        .job()
+        .with_pulse(pulse)
+        .decoder(Cow::Borrowed(data), &[])?
+        .decode()?;
+    Ok(out.into_buffer())
+}
 
 pub fn format(layout: SampleLayout) -> PixelFormat {
     match layout {
@@ -71,13 +140,17 @@ pub fn encode_ppm(
     w: u32,
     h: u32,
     layout: SampleLayout,
-    stop: impl Stop,
-) -> Result<Vec<u8>> {
+    stop: impl Stop + 'static,
+) -> CodecResult<Vec<u8>> {
     use zenbitmaps::{PnmAlphaPolicy, PnmEncoderConfig, PnmIntegerOptions, PnmVariant};
     let config = PnmEncoderConfig::new()
         .with_variant(PnmVariant::BinaryPpm)
         .with_integer_options(PnmIntegerOptions::new().with_alpha_policy(PnmAlphaPolicy::Discard));
-    zenbitmaps::encode_pnm(view(data, w, h, format(layout))?, &config, stop)
+    encode_with(
+        config,
+        view(data, w, h, format(layout)).map_err(CodecError::of)?,
+        stop,
+    )
 }
 
 #[cfg(feature = "pnm")]
@@ -86,8 +159,8 @@ pub fn encode_pgm(
     w: u32,
     h: u32,
     layout: SampleLayout,
-    stop: impl Stop,
-) -> Result<Vec<u8>> {
+    stop: impl Stop + 'static,
+) -> CodecResult<Vec<u8>> {
     use zenbitmaps::{
         PnmAlphaPolicy, PnmEncoderConfig, PnmGrayPolicy, PnmIntegerOptions, PnmVariant,
     };
@@ -98,7 +171,11 @@ pub fn encode_pgm(
                 .with_alpha_policy(PnmAlphaPolicy::Discard)
                 .with_gray_policy(PnmGrayPolicy::WeightedLuma),
         );
-    zenbitmaps::encode_pnm(view(data, w, h, format(layout))?, &config, stop)
+    encode_with(
+        config,
+        view(data, w, h, format(layout)).map_err(CodecError::of)?,
+        stop,
+    )
 }
 
 #[cfg(feature = "pnm")]
@@ -107,10 +184,14 @@ pub fn encode_pam(
     w: u32,
     h: u32,
     layout: SampleLayout,
-    stop: impl Stop,
-) -> Result<Vec<u8>> {
+    stop: impl Stop + 'static,
+) -> CodecResult<Vec<u8>> {
     let config = zenbitmaps::PnmEncoderConfig::new().with_variant(zenbitmaps::PnmVariant::Pam);
-    zenbitmaps::encode_pnm(view(data, w, h, format(layout))?, &config, stop)
+    encode_with(
+        config,
+        view(data, w, h, format(layout)).map_err(CodecError::of)?,
+        stop,
+    )
 }
 
 #[cfg(feature = "pnm")]
@@ -119,11 +200,11 @@ pub fn encode_pfm(
     w: u32,
     h: u32,
     layout: SampleLayout,
-    stop: impl Stop,
-) -> Result<Vec<u8>> {
-    zenbitmaps::encode_pnm(
-        view(data, w, h, format(layout))?,
-        &zenbitmaps::PnmEncoderConfig::new().with_variant(zenbitmaps::PnmVariant::Pfm),
+    stop: impl Stop + 'static,
+) -> CodecResult<Vec<u8>> {
+    encode_with(
+        zenbitmaps::PnmEncoderConfig::new().with_variant(zenbitmaps::PnmVariant::Pfm),
+        view(data, w, h, format(layout)).map_err(CodecError::of)?,
         stop,
     )
 }
@@ -134,11 +215,11 @@ pub fn encode_bmp(
     w: u32,
     h: u32,
     layout: SampleLayout,
-    stop: impl Stop,
-) -> Result<Vec<u8>> {
-    zenbitmaps::encode_bmp(
-        view(data, w, h, format(layout))?,
-        &zenbitmaps::BmpEncoderConfig::new(),
+    stop: impl Stop + 'static,
+) -> CodecResult<Vec<u8>> {
+    encode_with(
+        zenbitmaps::BmpEncoderConfig::new(),
+        view(data, w, h, format(layout)).map_err(CodecError::of)?,
         stop,
     )
 }
@@ -149,11 +230,11 @@ pub fn encode_qoi(
     w: u32,
     h: u32,
     layout: SampleLayout,
-    stop: impl Stop,
-) -> Result<Vec<u8>> {
-    zenbitmaps::encode_qoi(
-        view(data, w, h, format(layout))?,
-        &zenbitmaps::QoiEncoderConfig::new(),
+    stop: impl Stop + 'static,
+) -> CodecResult<Vec<u8>> {
+    encode_with(
+        zenbitmaps::QoiEncoderConfig::new(),
+        view(data, w, h, format(layout)).map_err(CodecError::of)?,
         stop,
     )
 }
@@ -164,11 +245,11 @@ pub fn encode_tga(
     w: u32,
     h: u32,
     layout: SampleLayout,
-    stop: impl Stop,
-) -> Result<Vec<u8>> {
-    zenbitmaps::encode_tga(
-        view(data, w, h, format(layout))?,
-        &zenbitmaps::TgaEncoderConfig::new(),
+    stop: impl Stop + 'static,
+) -> CodecResult<Vec<u8>> {
+    encode_with(
+        zenbitmaps::TgaEncoderConfig::new(),
+        view(data, w, h, format(layout)).map_err(CodecError::of)?,
         stop,
     )
 }
@@ -179,11 +260,11 @@ pub fn encode_farbfeld(
     w: u32,
     h: u32,
     layout: SampleLayout,
-    stop: impl Stop,
-) -> Result<Vec<u8>> {
-    zenbitmaps::encode_farbfeld(
-        view(data, w, h, format(layout))?,
-        &zenbitmaps::FarbfeldEncoderConfig::new(),
+    stop: impl Stop + 'static,
+) -> CodecResult<Vec<u8>> {
+    encode_with(
+        zenbitmaps::FarbfeldEncoderConfig::new(),
+        view(data, w, h, format(layout)).map_err(CodecError::of)?,
         stop,
     )
 }
@@ -194,8 +275,8 @@ pub fn encode_hdr(
     w: u32,
     h: u32,
     layout: SampleLayout,
-    stop: impl Stop,
-) -> Result<Vec<u8>> {
+    stop: impl Stop + 'static,
+) -> CodecResult<Vec<u8>> {
     let format = if layout == SampleLayout::RGB8 {
         PixelFormat::new(layout, ColorSpace::LINEAR_SRGB).unwrap()
     } else {
@@ -203,5 +284,9 @@ pub fn encode_hdr(
     };
     let config = zenbitmaps::HdrEncoderConfig::new()
         .with_sample_policy(zenbitmaps::HdrSamplePolicy::Quantize);
-    zenbitmaps::encode_hdr(view(data, w, h, format)?, &config, stop)
+    encode_with(
+        config,
+        view(data, w, h, format).map_err(CodecError::of)?,
+        stop,
+    )
 }

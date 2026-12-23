@@ -9,11 +9,10 @@
 //! Exercises the `zencodec` decode layer (`PnmDecoderConfig`), gated behind the
 //! `zencodec` feature.
 #![cfg(feature = "pnm")]
-#![cfg(feature = "zencodec")]
 
 use std::borrow::Cow;
 
-use zenbitmaps::{PnmDecoderConfig, Unstoppable};
+use zenbitmaps::PnmDecoderConfig;
 use zencodec::decode::{Decode, DecodeJob, DecoderConfig};
 
 #[test]
@@ -43,7 +42,7 @@ fn ascii_pnm_16bit_preserves_precision_51() {
     // A clean P2 1×1 with maxval 1000 and sample 500 must round-trip the full
     // 16-bit value, NOT downscale it to a single u8 (the pre-fix lossy path).
     let data = b"P2 1 1 1000 500 ";
-    let d = zenbitmaps::decode(data, Unstoppable).expect("must decode");
+    let d = zenbitmaps::decode(data, None).expect("must decode");
     assert_eq!(
         d.format().layout(),
         zenpixels::SampleLayout::GRAY16,

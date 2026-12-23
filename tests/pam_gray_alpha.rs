@@ -4,9 +4,7 @@ mod pixel_fixtures;
 
 use enough::Unstoppable;
 use zenbitmaps::decode;
-#[cfg(feature = "zencodec")]
-use zenpixels::PixelFormat;
-use zenpixels::SampleLayout;
+use zenpixels::{PixelFormat, SampleLayout};
 
 #[test]
 fn pam_preserves_standard_bilevel_alpha_and_deep_alpha_tuples() {
@@ -27,7 +25,7 @@ fn pam_preserves_standard_bilevel_alpha_and_deep_alpha_tuples() {
             SampleLayout::GRAYA16,
         ),
     ] {
-        let decoded = decode(file, Unstoppable).unwrap();
+        let decoded = decode(file, None).unwrap();
         let format = decoded.format();
         assert_eq!(format.layout(), samples);
         assert_eq!(format.alpha(), zenpixels::AlphaMode::Straight);
@@ -46,10 +44,9 @@ fn pam_preserves_standard_bilevel_alpha_and_deep_alpha_tuples() {
                 .windows(b"TUPLTYPE GRAYSCALE_ALPHA".len())
                 .any(|bytes| bytes == b"TUPLTYPE GRAYSCALE_ALPHA")
         );
-        let roundtrip = decode(&encoded, Unstoppable).unwrap();
+        let roundtrip = decode(&encoded, None).unwrap();
         assert_eq!(roundtrip.format(), format);
         assert_eq!(roundtrip.as_view().as_contiguous_bytes().unwrap(), expected);
-        #[cfg(feature = "zencodec")]
         {
             use zenbitmaps::PnmEncoderConfig;
             use zencodec::encode::{
@@ -76,18 +73,16 @@ fn pam_rejects_invalid_maxvals_and_unidentified_two_channel_tuples() {
         &b"P7\nWIDTH 1\nHEIGHT 1\nDEPTH 2\nMAXVAL 255\nTUPLTYPE BLACKANDWHITE_ALPHA\nENDHDR\n\0\0"[..],
         &b"P7\nWIDTH 1\nHEIGHT 1\nDEPTH 2\nMAXVAL 255\nTUPLTYPE NORMAL_XY\nENDHDR\n\0\0"[..],
     ] {
-        assert!(decode(file, Unstoppable).is_err());
+        assert!(decode(file, None).is_err());
     }
 }
 
-#[cfg(feature = "zencodec")]
 #[test]
 fn pnm_rgb_transfer_matches_preflight_on_owned_and_incremental_paths() {
     let bytes = b"P6\n2 1\n255\n\x14\x50\x8c\xb4\x28\x64";
     check_decode_paths(bytes, &PixelFormat::RGB8_SRGB, &bytes[bytes.len() - 6..]);
 }
 
-#[cfg(feature = "zencodec")]
 fn check_decode_paths(file: &[u8], format: &PixelFormat, expected: &[u8]) {
     use std::borrow::Cow;
     use zenbitmaps::PnmDecoderConfig;
@@ -129,7 +124,7 @@ fn check_decode_paths(file: &[u8], format: &PixelFormat, expected: &[u8]) {
     assert_eq!(sink.bytes(), expected);
 }
 
-#[cfg(feature = "zencodec")]
+#[cfg(feature = "convert")]
 #[test]
 fn pam_expands_gray_alpha_without_losing_color_under_transparency() {
     use std::borrow::Cow;
@@ -197,14 +192,14 @@ fn pam_header_whitespace_is_shared_by_display_and_code_decoders() {
     let info = zenbitmaps::pnm::inspect_pam(data).unwrap();
     assert_eq!(info.tuple_type(), "GRAYSCALE");
     assert_eq!(
-        decode(data, Unstoppable)
+        decode(data, None)
             .unwrap()
             .as_view()
             .as_contiguous_bytes()
             .unwrap(),
         &[0x45, 0x83]
     );
-    let (codes_info, codes) = zenbitmaps::pnm::decode_pam_codes(data, None, Unstoppable).unwrap();
+    let (codes_info, codes) = zenbitmaps::pnm::decode_pam_codes(data, None, None).unwrap();
     assert_eq!(codes_info, info);
     assert_eq!(codes.as_view().row(0), &[0x45, 0x83]);
 }
@@ -214,7 +209,7 @@ fn pam_named_tuple_keeps_exact_codes_and_joins_tuple_lines() {
     use zenpixels::{ChannelOrder, ColorSpace};
 
     let data = b"P7\nWIDTH 1\nHEIGHT 1\nDEPTH 5\nMAXVAL 1023\nTUPLTYPE\tMULTI SPECTRAL\nTUPLTYPE calibrated v2\nENDHDR\n\x00\0\x00\x64\x01\x01\x02\0\x03\xff";
-    let (info, codes) = zenbitmaps::pnm::decode_pam_codes(data, None, Unstoppable).unwrap();
+    let (info, codes) = zenbitmaps::pnm::decode_pam_codes(data, None, None).unwrap();
     assert_eq!(info.depth(), 5);
     assert_eq!(info.maxval(), 1023);
     assert_eq!(info.tuple_type(), "MULTI SPECTRAL calibrated v2");
@@ -230,15 +225,11 @@ fn pam_named_tuple_keeps_exact_codes_and_joins_tuple_lines() {
             .map(u16::to_ne_bytes)
             .as_flattened(),
     );
-    let encoded = zenbitmaps::pnm::encode_pam_codes(
-        codes.as_view(),
-        info.maxval(),
-        info.tuple_type(),
-        Unstoppable,
-    )
-    .unwrap();
+    let encoded =
+        zenbitmaps::pnm::encode_pam_codes(codes.as_view(), info.maxval(), info.tuple_type(), None)
+            .unwrap();
     let (encoded_info, encoded_codes) =
-        zenbitmaps::pnm::decode_pam_codes(&encoded, None, Unstoppable).unwrap();
+        zenbitmaps::pnm::decode_pam_codes(&encoded, None, None).unwrap();
     assert_eq!(encoded_info.tuple_type(), info.tuple_type());
     assert_eq!(encoded_codes.as_view().row(0), codes.as_view().row(0));
     assert_eq!(
@@ -246,10 +237,9 @@ fn pam_named_tuple_keeps_exact_codes_and_joins_tuple_lines() {
         &data[info.raster_offset()..]
     );
     assert!(
-        zenbitmaps::pnm::encode_pam_codes(codes.as_view(), 1022, info.tuple_type(), Unstoppable)
-            .is_err()
+        zenbitmaps::pnm::encode_pam_codes(codes.as_view(), 1022, info.tuple_type(), None).is_err()
     );
-    assert!(zenbitmaps::pnm::decode_pam_codes(&data[..data.len() - 1], None, Unstoppable).is_err());
+    assert!(zenbitmaps::pnm::decode_pam_codes(&data[..data.len() - 1], None, None).is_err());
 }
 
 #[test]
@@ -262,7 +252,7 @@ fn wide_pam_tuples_use_exact_single_channel_rows() {
     for &value in &codes {
         data.extend_from_slice(&value.to_be_bytes());
     }
-    let (info, buffer) = decode_pam_codes(&data, None, Unstoppable).unwrap();
+    let (info, buffer) = decode_pam_codes(&data, None, None).unwrap();
     assert_eq!((info.width(), info.height(), info.depth()), (2, 2, 257));
     let view = buffer.as_view();
     assert_eq!((view.width(), view.height()), (514, 2));
@@ -283,12 +273,12 @@ fn wide_pam_tuples_use_exact_single_channel_rows() {
             info.depth(),
             info.maxval(),
             info.tuple_type(),
-            Unstoppable
+            None
         )
         .unwrap(),
         data
     );
-    assert!(encode_pam_code_rows(view, 256, 4095, "SPECTRAL", Unstoppable).is_err());
+    assert!(encode_pam_code_rows(view, 256, 4095, "SPECTRAL", None).is_err());
 }
 
 #[test]
@@ -299,23 +289,23 @@ fn arbitrary_pam_sequence_keeps_exact_codes_and_advances_by_frame() {
     let second = b"P7\nWIDTH 1\nHEIGHT 1\nDEPTH 1\nMAXVAL 65535\nTUPLTYPE SCALAR\nENDHDR\n\x12\x34";
     let sequence = [first.as_slice(), second.as_slice()].concat();
     let mut cursor = sequence.as_slice();
-    let (info, pixels) = decode_pam_next_codes(&mut cursor, None, Unstoppable)
+    let (info, pixels) = decode_pam_next_codes(&mut cursor, None, None)
         .unwrap()
         .unwrap();
     assert_eq!(info.tuple_type(), "SENSOR TRIPLET");
     assert_eq!(pixels.row(0), [10, 32, 13]);
     assert_eq!(cursor, second);
-    let (_, pixels) = decode_pam_next_codes(&mut cursor, None, Unstoppable)
+    let (_, pixels) = decode_pam_next_codes(&mut cursor, None, None)
         .unwrap()
         .unwrap();
     assert_eq!(pixels.row(0), 0x1234u16.to_ne_bytes());
     assert!(
-        decode_pam_next_codes(&mut cursor, None, Unstoppable)
+        decode_pam_next_codes(&mut cursor, None, None)
             .unwrap()
             .is_none()
     );
 
     let mut truncated = &second[..second.len() - 1];
-    assert!(decode_pam_next_codes(&mut truncated, None, Unstoppable).is_err());
+    assert!(decode_pam_next_codes(&mut truncated, None, None).is_err());
     assert_eq!(truncated, &second[..second.len() - 1]);
 }

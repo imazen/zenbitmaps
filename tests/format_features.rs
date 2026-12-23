@@ -1,4 +1,4 @@
-use zenbitmaps::{ImageFormat, Unstoppable, decode, detect_format};
+use zenbitmaps::{ImageFormat, decode, detect_format};
 
 const PGM: &[u8] = b"P5\n1 1\n255\n\x7f";
 const FARBFELD: &[u8] = b"farbfeld\0\0\0\x01\0\0\0\x01\x12\x34\x56\x78\x9a\xbc\xde\xf0";
@@ -8,7 +8,7 @@ fn pnm_detection_and_feature_dispatch() {
     assert_eq!(detect_format(PGM), Some(ImageFormat::Pnm));
     #[cfg(feature = "pnm")]
     assert_eq!(
-        decode(PGM, Unstoppable)
+        decode(PGM, None)
             .unwrap()
             .as_view()
             .as_contiguous_bytes()
@@ -24,7 +24,7 @@ fn farbfeld_detection_and_feature_dispatch() {
     assert_eq!(detect_format(FARBFELD), Some(ImageFormat::Farbfeld));
     #[cfg(feature = "farbfeld")]
     assert_eq!(
-        decode(FARBFELD, Unstoppable)
+        decode(FARBFELD, None)
             .unwrap()
             .as_view()
             .as_contiguous_bytes()
@@ -39,7 +39,7 @@ fn farbfeld_detection_and_feature_dispatch() {
 
 #[cfg(not(all(feature = "pnm", feature = "farbfeld")))]
 fn requires_feature(data: &[u8], feature: &str) {
-    let error = decode(data, Unstoppable).unwrap_err();
+    let error = decode(data, None).unwrap_err();
     match error.error() {
         zenbitmaps::BitmapError::UnsupportedVariant(actual, message) => {
             assert_eq!(*actual, zenbitmaps::UnsupportedKind::Type);

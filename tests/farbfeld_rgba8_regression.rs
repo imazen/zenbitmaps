@@ -6,6 +6,7 @@
 mod pixel_fixtures;
 
 use enough::{Stop, StopReason, Unstoppable};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use zenbitmaps::BitmapError;
 
@@ -48,7 +49,8 @@ fn rgba8_matches_sixteen_bit_wire_samples_for_all_values_and_row_tails() {
     );
 }
 
-struct CancelOnThirdCheck(AtomicUsize);
+#[derive(Clone)]
+struct CancelOnThirdCheck(Arc<AtomicUsize>);
 
 impl Stop for CancelOnThirdCheck {
     fn check(&self) -> Result<(), StopReason> {
@@ -65,23 +67,22 @@ fn rgba8_still_checks_cancellation_at_row_sixteen() {
     for width in [1_u32, 3, 17] {
         for height in [16_u32, 17] {
             let pixels = vec![127; width as usize * height as usize * 4];
-            let stop = CancelOnThirdCheck(AtomicUsize::new(0));
+            let stop = CancelOnThirdCheck(Arc::new(AtomicUsize::new(0)));
             let result = crate::pixel_fixtures::encode_farbfeld(
                 &pixels,
                 width,
                 height,
                 zenpixels::SampleLayout::RGBA8,
-                &stop,
+                stop.clone(),
             );
             if height == 16 {
                 result.expect("initial and row-zero checks pass");
                 assert_eq!(stop.0.load(Ordering::SeqCst), 2);
             } else {
+                let err = result.expect_err("row sixteen must check cancellation");
                 assert!(matches!(
-                    result
-                        .expect_err("row sixteen must check cancellation")
-                        .error(),
-                    BitmapError::Cancelled(StopReason::Cancelled)
+                    crate::pixel_fixtures::bitmap_error(&err),
+                    Some(BitmapError::Cancelled(StopReason::Cancelled))
                 ));
                 assert_eq!(stop.0.load(Ordering::SeqCst), 3);
             }

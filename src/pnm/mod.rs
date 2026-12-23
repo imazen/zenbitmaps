@@ -1,7 +1,6 @@
 //! PNM family: P1–P7 (PBM, PGM, PPM, PAM) and PFM.
 //!
-//! Credits: Implementation draws from [zune-ppm](https://github.com/etemesi254/zune-image)
-//! by Caleb Etemesi (MIT/Apache-2.0/Zlib licensed).
+//! Netpbm (PBM, PGM, PPM, PAM) and PFM image codec.
 
 pub(crate) mod decode;
 pub(crate) mod encode;
@@ -32,14 +31,13 @@ pub use variants::{
 /// and explicit loss opt-ins ([`PnmSamplePolicy::Round`], [`PnmAlphaPolicy::Discard`],
 /// [`PnmGrayPolicy::WeightedLuma`]).
 ///
-/// With the `zencodec` feature enabled, also implements `zencodec::encode::EncoderConfig`.
+/// Implements [`zencodec::encode::EncoderConfig`].
 #[derive(Clone, Debug)]
 pub struct PnmEncoderConfig {
     pub(crate) variant: Option<PnmVariant>,
     pub(crate) pfm_options: PfmOptions,
     pub(crate) integer_options: PnmIntegerOptions,
     pub(crate) limits: Option<Limits>,
-    #[cfg(feature = "zencodec")]
     pub(crate) decode_complexity: Option<zencodec::encode::DecodeComplexity>,
 }
 
@@ -57,7 +55,6 @@ impl PnmEncoderConfig {
             pfm_options: PfmOptions::new(),
             integer_options: PnmIntegerOptions::new(),
             limits: None,
-            #[cfg(feature = "zencodec")]
             decode_complexity: None,
         }
     }
@@ -126,7 +123,6 @@ impl PnmEncoderConfig {
         }
     }
 
-    #[cfg(feature = "zencodec")]
     pub(crate) fn explicit_variant_writer(
         &self,
         format: &PixelFormat,
@@ -158,10 +154,10 @@ impl PnmEncoderConfig {
         bytes: &[u8],
         width: u32,
         height: u32,
-        stop: impl Stop,
+        stop: Option<&dyn Stop>,
     ) -> crate::Result<Vec<u8>> {
         let view = packed_byte_view(bytes, width, height, PixelFormat::RGB8_SRGB)?;
-        encode_with_config(view, self, &stop)
+        encode_with_config(view, self, stop.unwrap_or(&enough::Unstoppable))
     }
 
     /// Encode tightly packed 8-bit sRGB straight-alpha RGBA bytes (`4 * width * height`).
@@ -172,10 +168,10 @@ impl PnmEncoderConfig {
         bytes: &[u8],
         width: u32,
         height: u32,
-        stop: impl Stop,
+        stop: Option<&dyn Stop>,
     ) -> crate::Result<Vec<u8>> {
         let view = packed_byte_view(bytes, width, height, PixelFormat::RGBA8_SRGB)?;
-        encode_with_config(view, self, &stop)
+        encode_with_config(view, self, stop.unwrap_or(&enough::Unstoppable))
     }
 
     /// Encode tightly packed 8-bit sRGB Gray bytes (`width * height`, opaque).
@@ -186,16 +182,16 @@ impl PnmEncoderConfig {
         bytes: &[u8],
         width: u32,
         height: u32,
-        stop: impl Stop,
+        stop: Option<&dyn Stop>,
     ) -> crate::Result<Vec<u8>> {
         let view = packed_byte_view(bytes, width, height, PixelFormat::GRAY8_SRGB)?;
-        encode_with_config(view, self, &stop)
+        encode_with_config(view, self, stop.unwrap_or(&enough::Unstoppable))
     }
 }
 
 /// Decoding configuration for PNM/PAM/PFM formats.
 ///
-/// With the `zencodec` feature enabled, also implements `zencodec::decode::DecoderConfig`.
+/// Implements [`zencodec::decode::DecoderConfig`].
 #[derive(Clone, Debug)]
 pub struct PnmDecoderConfig {
     pub(crate) limits: Option<Limits>,
@@ -357,6 +353,18 @@ pub(crate) fn encode_with_config(
     Ok(out)
 }
 
+/// Decode PNM/PAM/PFM, borrowing pixels zero-copy (`PixelCow::Borrowed`) when
+/// the file stores native 8-bit binary samples (`P5`/`P6`/`P7` with `MAXVAL=255`).
+///
+/// For the standard owned `zencodec` path, use `PnmDecoderConfig::decode`.
+pub fn decode_borrowed<'a>(
+    data: &'a [u8],
+    config: &PnmDecoderConfig,
+    stop: Option<&dyn Stop>,
+) -> crate::Result<PixelCow<'a>> {
+    decode_with_config(data, config, stop.unwrap_or(&enough::Unstoppable))
+}
+
 pub(crate) fn decode_with_config<'a>(
     data: &'a [u8],
     config: &PnmDecoderConfig,
@@ -394,13 +402,14 @@ pub fn inspect_pam(data: &[u8]) -> crate::Result<PamInfo> {
 pub fn decode_codes(
     data: &[u8],
     limits: Option<&Limits>,
-    stop: impl Stop,
+    stop: Option<&dyn Stop>,
 ) -> crate::Result<(PixelBuf, u16)> {
+    let stop = stop.unwrap_or(&enough::Unstoppable);
     if data.starts_with(b"P7") {
-        let (info, pixels, _) = decode_pam_code_frame(data, limits, &stop)?;
+        let (info, pixels, _) = decode_pam_code_frame(data, limits, stop)?;
         Ok((pixels, info.maxval()))
     } else {
-        decode::decode_netpbm_codes(data, limits, &stop)
+        decode::decode_netpbm_codes(data, limits, stop)
     }
 }
 
@@ -412,9 +421,10 @@ pub fn decode_codes(
 pub fn decode_pam_codes(
     data: &[u8],
     limits: Option<&Limits>,
-    stop: impl Stop,
+    stop: Option<&dyn Stop>,
 ) -> crate::Result<(PamInfo, PixelBuf)> {
-    let (info, pixels, _) = decode_pam_code_frame(data, limits, &stop)?;
+    let (info, pixels, _) =
+        decode_pam_code_frame(data, limits, stop.unwrap_or(&enough::Unstoppable))?;
     Ok((info, pixels))
 }
 
@@ -425,12 +435,13 @@ pub fn decode_pam_codes(
 pub fn decode_pam_next_codes(
     data: &mut &[u8],
     limits: Option<&Limits>,
-    stop: impl Stop,
+    stop: Option<&dyn Stop>,
 ) -> crate::Result<Option<(PamInfo, PixelBuf)>> {
     if data.is_empty() {
         return Ok(None);
     }
-    let (info, pixels, consumed) = decode_pam_code_frame(data, limits, &stop)?;
+    let (info, pixels, consumed) =
+        decode_pam_code_frame(data, limits, stop.unwrap_or(&enough::Unstoppable))?;
     *data = &data[consumed..];
     Ok(Some((info, pixels)))
 }
@@ -441,10 +452,16 @@ pub fn encode_pam_codes(
     pixels: PixelView<'_>,
     maxval: u16,
     tuple_type: &str,
-    stop: impl Stop,
+    stop: Option<&dyn Stop>,
 ) -> crate::Result<Vec<u8>> {
     crate::require_display_order(&pixels)?;
-    encode_pam_codes_inner(pixels, None, maxval, tuple_type, &stop)
+    encode_pam_codes_inner(
+        pixels,
+        None,
+        maxval,
+        tuple_type,
+        stop.unwrap_or(&enough::Unstoppable),
+    )
 }
 
 /// Write PAM tuples from a one-channel view of exact U8 or U16 codes.
@@ -456,10 +473,16 @@ pub fn encode_pam_code_rows(
     depth: u32,
     maxval: u16,
     tuple_type: &str,
-    stop: impl Stop,
+    stop: Option<&dyn Stop>,
 ) -> crate::Result<Vec<u8>> {
     crate::require_display_order(&codes)?;
-    encode_pam_codes_inner(codes, Some(depth), maxval, tuple_type, &stop)
+    encode_pam_codes_inner(
+        codes,
+        Some(depth),
+        maxval,
+        tuple_type,
+        stop.unwrap_or(&enough::Unstoppable),
+    )
 }
 
 /// Decode the first image of a binary Netpbm sequence and return the unused suffix.
@@ -470,7 +493,7 @@ pub fn encode_pam_code_rows(
 pub fn decode_next<'a>(
     data: &'a [u8],
     config: &PnmDecoderConfig,
-    stop: impl Stop,
+    stop: Option<&dyn Stop>,
 ) -> crate::Result<Option<(PixelCow<'a>, &'a [u8])>> {
     if data.is_empty() {
         return Ok(None);
@@ -501,7 +524,13 @@ pub fn decode_next<'a>(
     let (frame, rest) = data
         .split_at_checked(end)
         .ok_or_else(|| at!(BitmapError::UnexpectedEof))?;
-    let decoded = decode_with_header(frame, &header, limits, AllocPref::CodecDefault, &stop)?;
+    let decoded = decode_with_header(
+        frame,
+        &header,
+        limits,
+        AllocPref::CodecDefault,
+        stop.unwrap_or(&enough::Unstoppable),
+    )?;
     let format = sample_format(decoded.layout, config.integer_transfer);
     let pixels = decoded.with_pixel_format(format).into_pixel_cow()?;
     Ok(Some((pixels, rest)))
@@ -513,7 +542,7 @@ pub fn append_frame(
     out: &mut Vec<u8>,
     pixels: PixelView<'_>,
     config: &PnmEncoderConfig,
-    stop: impl Stop,
+    stop: Option<&dyn Stop>,
 ) -> crate::Result<()> {
     let variant = config
         .variant
@@ -529,7 +558,7 @@ pub fn append_frame(
             "Netpbm sequences require binary P4 through P7 images".into(),
         )));
     }
-    let encoded = encode_with_config(pixels, config, &stop)?;
+    let encoded = encode_with_config(pixels, config, stop.unwrap_or(&enough::Unstoppable))?;
     out.try_reserve(encoded.len())
         .map_err(|_| at!(BitmapError::OutOfMemory("Netpbm sequence output".into())))?;
     out.extend_from_slice(&encoded);

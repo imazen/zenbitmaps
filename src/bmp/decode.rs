@@ -1,6 +1,7 @@
 //! Full BMP decoder supporting all standard bit depths, RLE, and bitfields.
 //!
-//! Forked from zune-bmp 0.5.2 by Caleb Etemesi (MIT/Apache-2.0/Zlib).
+//! Initially forked from zune-bmp 0.5.2 by Caleb Etemesi (MIT/Apache-2.0/Zlib);
+//! now substantially rewritten and expanded.
 //! Adapted: ZReader → &[u8] cursor, DecoderOptions → Option<&Limits>,
 //! BmpDecoderErrors → BitmapError, log removed, stop.check() added.
 
@@ -262,11 +263,8 @@ pub(crate) struct BmpHeader {
     pub decode_workspace: usize,
     /// Whether the decoded output carries a real alpha channel. An Rgba16
     /// decode without an alpha mask is opaque.
-    #[cfg_attr(not(feature = "zencodec"), allow(dead_code))]
     pub has_alpha: bool,
     /// Bits per pixel as declared in the BMP header.
-    #[cfg_attr(not(feature = "zencodec"), allow(dead_code))]
-    #[cfg(feature = "zencodec")]
     pub bit_depth: u8,
     pub x_pels_per_meter: u32,
     pub y_pels_per_meter: u32,
@@ -515,7 +513,6 @@ impl<'a> BmpDecoderState<'a> {
             BmpPixelFormat::Rgba => true,
             _ => false,
         };
-        #[cfg(feature = "zencodec")]
         let bit_depth = match self.comp {
             BmpCompression::Bitfields => self.rgb_bitfields[..3]
                 .iter()
@@ -543,7 +540,6 @@ impl<'a> BmpDecoderState<'a> {
                 0
             },
             has_alpha,
-            #[cfg(feature = "zencodec")]
             bit_depth,
             x_pels_per_meter: self.x_pels_per_meter,
             y_pels_per_meter: self.y_pels_per_meter,
@@ -1983,7 +1979,6 @@ fn check_rle_amplification(output: usize, input: usize) -> crate::Result<()> {
 }
 
 /// Pre-validated state for zero-allocation strip decoding of uncompressed BMPs.
-#[cfg(feature = "zencodec")]
 pub(crate) struct BmpStripPlan {
     pub header: BmpHeader,
     pub data_offset: usize,
@@ -2003,7 +1998,6 @@ pub(crate) struct BmpStripPlan {
     expand_buf: Vec<u8>,
 }
 
-#[cfg(feature = "zencodec")]
 /// Parse a BMP header from `prefix` for incremental strip decoding.
 ///
 /// Returns `Ok(None)` when `prefix` is too short to hold the header/palette/pixel
@@ -2154,7 +2148,6 @@ pub(crate) fn parse_header_for_strips(
     }))
 }
 
-#[cfg(feature = "zencodec")]
 impl BmpStripPlan {
     /// Decode `n` uncompressed BMP rows from `src` (in file order, exact
     /// `n * in_stride` bytes) directly into `dst` (in display order).

@@ -1,6 +1,7 @@
 //! BMP bit expansion utilities.
 //!
-//! Forked from zune-bmp 0.5.2 by Caleb Etemesi (MIT/Apache-2.0/Zlib).
+//! Initially forked from zune-bmp 0.5.2 by Caleb Etemesi (MIT/Apache-2.0/Zlib);
+//! now substantially rewritten and expanded.
 
 /// Expand sub-byte bit depths (1, 2, 4 bits per pixel) to full bytes.
 ///

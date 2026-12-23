@@ -306,7 +306,6 @@ impl ColorEncoding {
     }
 }
 
-#[cfg(feature = "zencodec")]
 pub(crate) fn validate_format(format: &PixelFormat, options: &TgaWriteOptions<'_>) -> Result<()> {
     let color = ColorEncoding::from_pixel_format(format, options)?;
     let step = options.interleave.step();

@@ -64,6 +64,7 @@ static PNM_DECODE_FORMATS: &[PixelFormat] = &[
     PixelFormat::GRAY16_SRGB,
     PixelFormat::RGB16_SRGB,
     PixelFormat::RGBA16_SRGB,
+    #[cfg(feature = "convert")]
     PixelFormat::BGRA8_SRGB,
     PixelFormat::RGBF32_LINEAR,
     PixelFormat::GRAYF32_LINEAR,
@@ -83,7 +84,7 @@ fn pnm_variant_writer(
 ) -> Result<Option<VariantWriter>, At<zencodec::CodecError>> {
     config
         .explicit_variant_writer(format)
-        .ok_or_else(|| PnmEncoder::reject(zencodec::UnsupportedOperation::PixelFormat))
+        .ok_or_else(|| super::unsupported_encode_format(format, PNM_ENCODE_FORMATS))
 }
 
 impl zencodec::encode::EncoderConfig for PnmEncoderConfig {
@@ -413,12 +414,6 @@ impl PnmEncoder {
                 .map_err(zencodec::CodecError::of)?;
             return Ok(EncodeOutput::new(encoded, ImageFormat::Pnm));
         }
-        // Bit-exact load-bearing narrowing (dead alpha / chroma-free /
-        // replicated-low-bits) before format mapping — see
-        // `super::reduce_for_raw_encode`. PNM encodes grayscale, so every
-        // narrowing target is encodable and the reduction is always safe.
-        super::validate_encode_format(pixels.format(), PNM_ENCODE_FORMATS)?;
-        super::validate_encode_opacity(&pixels, &self.pulse)?;
         let limits = self.effective_limits();
         let min_floor = (pixels.width() as usize)
             .checked_mul(pixels.height() as usize)
@@ -432,11 +427,43 @@ impl PnmEncoder {
         if let Some(ref lim) = limits {
             lim.check(pixels.width(), pixels.height())
                 .map_err(zencodec::CodecError::of)?;
-            // Reject impossible memory caps before allocating a narrowed buffer.
+            // Reject impossible memory caps before allocating a narrowed/converted buffer.
             crate::limits::check_encode_memory(min_floor, Some(lim))
                 .map_err(zencodec::CodecError::of)?;
         }
         let pfm_only = self.config.variant == Some(PnmVariant::Pfm);
+        if !super::is_encode_format_supported(pixels.format(), PNM_ENCODE_FORMATS) {
+            let candidates: &[PixelFormat] = if pfm_only {
+                &[PixelFormat::RGBF32_LINEAR, PixelFormat::GRAYF32_LINEAR]
+            } else {
+                PNM_ENCODE_FORMATS
+            };
+            if let Some(buf) = super::convert_for_encode_bounded(
+                &pixels,
+                candidates,
+                limits.as_ref(),
+                min_floor,
+                &self.pulse,
+            )? {
+                let held = buf.held_bytes();
+                let mut config = self.config;
+                let (rem_limits, rem_cfg) =
+                    super::deduct_encode_memory(self.limits, config.limits.take(), held)?;
+                config.limits = rem_cfg;
+                let sub = PnmEncoder {
+                    config,
+                    limits: rem_limits,
+                    pulse: self.pulse,
+                };
+                return sub.encode_native_pixels(buf.as_view());
+            }
+        }
+        // Bit-exact load-bearing narrowing (dead alpha / chroma-free /
+        // replicated-low-bits) before format mapping — see
+        // `super::reduce_for_raw_encode`. PNM encodes grayscale, so every
+        // narrowing target is encodable and the reduction is always safe.
+        super::validate_encode_format(pixels.format(), PNM_ENCODE_FORMATS)?;
+        super::validate_encode_opacity(&pixels, &self.pulse)?;
         let reduced =
             super::reduce_for_raw_encode_bounded(&pixels, limits.as_ref(), min_floor, |format| {
                 (!pfm_only || format.sample().is_float())

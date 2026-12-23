@@ -5,14 +5,13 @@
 //! decode-to-encode transcode with bounded output via `EncoderSink` and
 //! `StillStreamPump`.
 
-#![cfg(all(feature = "qoi", feature = "zencodec", feature = "std"))]
+#![cfg(all(feature = "qoi", feature = "std"))]
 
 #[path = "support/pixels.rs"]
 mod pixel_fixtures;
 
 use std::borrow::Cow;
 
-use enough::Unstoppable;
 use zenbitmaps::{QoiDecoderConfig, QoiEncoderConfig};
 use zencodec::decode::{
     Decode, DecodeJob, DecoderConfig, Event, IncrementalDecode, Input, StepError,
@@ -53,12 +52,12 @@ fn image(kind: u32, w: u32, h: u32, channels: usize) -> Vec<u8> {
 }
 
 fn encode_oneshot(pixels: &[u8], w: u32, h: u32, channels: usize) -> Vec<u8> {
-    let layout = if channels == 4 {
-        zenpixels::SampleLayout::RGBA8
+    let cfg = QoiEncoderConfig::new();
+    if channels == 4 {
+        cfg.encode_rgba8_srgb(pixels, w, h, None).unwrap()
     } else {
-        zenpixels::SampleLayout::RGB8
-    };
-    crate::pixel_fixtures::encode_qoi(pixels, w, h, layout, Unstoppable).unwrap()
+        cfg.encode_rgb8_srgb(pixels, w, h, None).unwrap()
+    }
 }
 
 fn desc(channels: usize) -> &'static PixelFormat {
@@ -178,13 +177,13 @@ fn streaming_encoder_swizzles_bgra_and_in_place() {
 }
 
 fn decode_oneshot(data: &[u8]) -> (u32, u32, usize, Vec<u8>) {
-    let out = zenbitmaps::decode_qoi(data, &QoiDecoderConfig::new(), Unstoppable).unwrap();
-    let ch = out.format().layout().bytes_per_pixel();
+    let out = QoiDecoderConfig::new().decode(data).unwrap();
+    let ch = out.pixel_format().layout().bytes_per_pixel();
     (
         out.width(),
         out.height(),
         ch,
-        out.as_view().as_contiguous_bytes().unwrap().to_vec(),
+        out.pixels().as_contiguous_bytes().unwrap().to_vec(),
     )
 }
 
@@ -319,7 +318,7 @@ fn truncated_input_is_an_error_at_every_cut() {
             .dyn_incremental_decoder(&[])
             .unwrap();
         let mut sink = CollectSink::new();
-        let one_shot = zenbitmaps::decode_qoi(&data[..cut], &QoiDecoderConfig::new(), Unstoppable);
+        let one_shot = QoiDecoderConfig::new().decode(&data[..cut]);
         assert!(
             matches!(
                 drive_from_slice(&mut *dec, &data[..cut], &mut sink, None, 64),
@@ -338,7 +337,7 @@ fn truncated_input_is_an_error_at_every_cut() {
             .dyn_incremental_decoder(&[])
             .unwrap();
         let mut sink = CollectSink::new();
-        let one_shot = zenbitmaps::decode_qoi(&data[..cut], &permissive, Unstoppable);
+        let one_shot = permissive.clone().decode(&data[..cut]);
         match drive_from_slice(&mut *dec, &data[..cut], &mut sink, None, 64) {
             Err(DriveError::Step(StepError::Codec(_))) => {
                 assert!(one_shot.is_err(), "cut {cut}: permissive paths disagree")
@@ -680,11 +679,9 @@ fn qoi_roundtrips_linear_transfer_through_every_encode_path() {
         }
         let streamed = rows.finish().unwrap();
         assert_eq!(streamed.data(), output.data());
-        let decoded =
-            zenbitmaps::decode_qoi(output.data(), &QoiDecoderConfig::new(), enough::Unstoppable)
-                .unwrap();
-        assert_eq!(decoded.format().transfer(), Some(Transfer::Linear));
-        assert_eq!(decoded.as_view().as_contiguous_bytes().unwrap(), expected);
+        let decoded = QoiDecoderConfig::new().decode(output.data()).unwrap();
+        assert_eq!(decoded.pixel_format().transfer(), Some(Transfer::Linear));
+        assert_eq!(decoded.pixels().as_contiguous_bytes().unwrap(), expected);
     }
 }
 
@@ -713,10 +710,7 @@ fn strict_qoi_validates_pixel_count_and_marker_in_all_decode_paths() {
                 .try_with_policy(DecodePolicy::none().with_strict(true))
                 .unwrap()
         };
-        assert_eq!(
-            zenbitmaps::decode_qoi(data, &QoiDecoderConfig::new(), enough::Unstoppable).is_ok(),
-            accept
-        );
+        assert_eq!(QoiDecoderConfig::new().decode(data).is_ok(), accept);
         assert_eq!(
             job()
                 .decoder(Cow::Borrowed(data), &[])
@@ -763,22 +757,539 @@ fn strict_qoi_keeps_all_opcodes_and_both_transfer_flags() {
     for (flag, transfer) in [(0, Transfer::Srgb), (1, Transfer::Linear)] {
         let format = formats::RGBA8_SRGB.clone().with_transfer(transfer).unwrap();
         let view = PixelView::from_bytes(expected.as_flattened(), 3, 3, &format).unwrap();
-        let encoded =
-            zenbitmaps::encode_qoi(view, &QoiEncoderConfig::new(), enough::Unstoppable).unwrap();
+        let encoded = QoiEncoderConfig::new().encode(view).unwrap().into_vec();
         assert_eq!(encoded[13], flag);
         let mut manual = b"qoif\0\0\0\x03\0\0\0\x03\x04\0".to_vec();
         manual[13] = flag;
         manual.extend_from_slice(&stream);
         manual.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 1]);
         for data in [&encoded, &manual] {
-            let decoded =
-                zenbitmaps::decode_qoi(data, &QoiDecoderConfig::new(), enough::Unstoppable)
-                    .unwrap();
-            assert_eq!(decoded.format(), &format);
+            let decoded = QoiDecoderConfig::new().decode(data).unwrap();
+            assert_eq!(decoded.pixel_format(), &format);
             assert_eq!(
-                decoded.as_view().as_contiguous_bytes().unwrap(),
+                decoded.pixels().as_contiguous_bytes().unwrap(),
                 expected.as_flattened()
             );
         }
     }
+}
+
+#[test]
+fn qoi_encoder_never_emits_consecutive_index_opcodes() {
+    use zenpixels::{PixelFormat, PixelView};
+
+    // RGB A,B,A,A,B where A=(1,0,0), B=(2,0,0) triggered rapid-qoi 0.6.3's
+    // forbidden consecutive QOI_OP_INDEX (0x38, 0x38) bug.
+    let a = [1u8, 0, 0];
+    let b = [2u8, 0, 0];
+    let pixels: Vec<u8> = [a, b, a, a, b].into_iter().flatten().collect();
+
+    let view = PixelView::from_bytes(&pixels, 5, 1, PixelFormat::RGB8_SRGB).unwrap();
+    let one_shot = QoiEncoderConfig::new().encode(view).unwrap().into_vec();
+
+    // Also verify across row boundaries (5 rows of 1 pixel each).
+    let decl = EncodeDeclaration::new(1, 5, PixelFormat::RGB8_SRGB);
+    let mut enc = QoiEncoderConfig::new().job().row_encoder(&decl).unwrap();
+    for px in [a, b, a, a, b] {
+        let row = PixelView::from_bytes(&px, 1, 1, PixelFormat::RGB8_SRGB).unwrap();
+        enc.push_rows(row).unwrap();
+    }
+    let streamed = enc.finish().unwrap().into_vec();
+    assert_eq!(&one_shot[14..], &streamed[14..]);
+
+    // Body starts at byte 14, ends 8 bytes before EOF.
+    let body = &one_shot[14..one_shot.len() - 8];
+    assert_eq!(body, &[0x7a, 0x7a, 0x38, 0xc0, 0x3b]);
+    assert!(
+        body.windows(2).all(|w| !(w[0] < 0x40 && w[0] == w[1])),
+        "forbidden consecutive QOI_OP_INDEX in {body:02x?}"
+    );
+    // Verify roundtrip pixels match exactly.
+    let decoded = QoiDecoderConfig::new().decode(&one_shot).unwrap();
+    assert_eq!(decoded.pixels().as_contiguous_bytes().unwrap(), pixels);
+}
+
+#[test]
+fn qoi_row_encoder_rejects_mismatched_color_transfer() {
+    use zenpixels::{PixelFormat, PixelView, PixelViewMut, Transfer};
+
+    let linear_rgb = PixelFormat::RGB8_SRGB
+        .with_transfer(Transfer::Linear)
+        .unwrap();
+    let decl = EncodeDeclaration::new(2, 1, PixelFormat::RGB8_SRGB);
+    let mut raw = [10u8, 20, 30, 40, 50, 60];
+
+    let mut enc = QoiEncoderConfig::new().job().row_encoder(&decl).unwrap();
+    let view = PixelView::from_bytes(&raw, 2, 1, &linear_rgb).unwrap();
+    assert!(enc.push_rows(view).is_err());
+
+    let mut enc2 = QoiEncoderConfig::new().job().row_encoder(&decl).unwrap();
+    let view_mut = PixelViewMut::from_bytes(&mut raw, 2, 1, &linear_rgb).unwrap();
+    assert!(enc2.push_rows_in_place(view_mut).is_err());
+    assert_eq!(raw, [10, 20, 30, 40, 50, 60]);
+}
+
+#[test]
+fn qoi_cancellation_fires_within_wide_single_row() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use zenpixels::{PixelFormat, PixelView};
+
+    struct StopAfterChecks {
+        limit: usize,
+        count: Arc<AtomicUsize>,
+    }
+    impl enough::Stop for StopAfterChecks {
+        fn check(&self) -> Result<(), enough::StopReason> {
+            let n = self.count.fetch_add(1, Ordering::Relaxed) + 1;
+            if n >= self.limit {
+                Err(enough::StopReason::Cancelled)
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    // 200_000 > 3 * CANCEL_BLOCK_PIXELS (65_536).
+    let width = 200_000u32;
+    let pixels = vec![0u8; width as usize * 4];
+    let view = PixelView::from_bytes(&pixels, width, 1, PixelFormat::RGBA8_SRGB).unwrap();
+    let encoded = QoiEncoderConfig::new().encode(view.clone()).unwrap();
+
+    let count_enc = Arc::new(AtomicUsize::new(0));
+    let pulse_enc = zencodec::SharedPulse::new(zencodec::how_far::StopOnly::new(StopAfterChecks {
+        limit: 3,
+        count: Arc::clone(&count_enc),
+    }));
+    let job_enc = QoiEncoderConfig::new().job().with_pulse(pulse_enc);
+    assert!(job_enc.encoder().unwrap().encode(view).is_err());
+    assert!(count_enc.load(Ordering::Relaxed) >= 3);
+
+    let count_dec = Arc::new(AtomicUsize::new(0));
+    let pulse_dec = zencodec::SharedPulse::new(zencodec::how_far::StopOnly::new(StopAfterChecks {
+        limit: 3,
+        count: Arc::clone(&count_dec),
+    }));
+    let job_dec = QoiDecoderConfig::new().job().with_pulse(pulse_dec);
+    assert!(
+        job_dec
+            .decoder(Cow::Borrowed(encoded.data()), &[])
+            .unwrap()
+            .decode()
+            .is_err()
+    );
+    assert!(count_dec.load(Ordering::Relaxed) >= 3);
+}
+
+#[test]
+fn qoi_default_pixel_cap_applies_to_streaming_and_incremental() {
+    let mut huge = b"qoif".to_vec();
+    huge.extend_from_slice(&12_000u32.to_be_bytes());
+    huge.extend_from_slice(&12_000u32.to_be_bytes());
+    huge.extend_from_slice(&[3, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
+
+    // 144 MP > 120 MP default cap, with NO explicit limits set.
+    assert!(
+        QoiDecoderConfig::new()
+            .job()
+            .streaming_decoder(Cow::Borrowed(&huge), &[])
+            .is_err()
+    );
+    let mut inc = QoiDecoderConfig::new()
+        .job()
+        .into_incremental_decoder(&[])
+        .unwrap();
+    let mut sink = CollectSink::new();
+    let mut pos = 0usize;
+    let err = loop {
+        let input = Input::new(pos as u64, &huge[pos..]).with_total_len(huge.len() as u64);
+        match inc.step(input, &mut sink, None) {
+            Ok(prog) => pos += prog.consumed,
+            Err(e) => break e,
+        }
+    };
+    assert!(matches!(err, StepError::Codec(_)));
+}
+
+#[test]
+fn qoi_incremental_streams_solid_black_before_eof() {
+    use zenpixels::{PixelFormat, PixelView};
+
+    let pixels = vec![0u8; 64 * 64 * 3];
+    let view = PixelView::from_bytes(&pixels, 64, 64, PixelFormat::RGB8_SRGB).unwrap();
+    let encoded = QoiEncoderConfig::new().encode(view).unwrap().into_vec();
+    assert!(encoded.len() < 14 + 64 * 5);
+
+    let mut inc = QoiDecoderConfig::new()
+        .job()
+        .into_incremental_decoder(&[])
+        .unwrap();
+    let mut sink = CollectSink::new();
+    let mut pos = 0usize;
+    let mut rows_before_eof = 0u32;
+    // Feed full file with `total_len: None` (EOF unknown!).
+    for _ in 0..200 {
+        let input = Input::new(pos as u64, &encoded[pos..]);
+        let prog = inc.step(input, &mut sink, None).unwrap();
+        pos += prog.consumed;
+        if let Event::Rows { rows, .. } = prog.event {
+            rows_before_eof += rows;
+        }
+        if rows_before_eof == 64 {
+            break;
+        }
+    }
+    assert_eq!(rows_before_eof, 64);
+    assert_eq!(sink.bytes(), pixels);
+}
+
+#[test]
+fn qoi_permissive_mode_still_rejects_excessive_final_run() {
+    use zencodec::decode::StreamingDecode as _;
+
+    // 2x1 RGB with a single QOI_OP_RUN(62) (0xFD), overflowing declared dimensions.
+    let mut bad = b"qoif\0\0\0\x02\0\0\0\x01\x03\x00".to_vec();
+    bad.push(0xFD);
+    bad.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 1]);
+
+    let perm = QoiDecoderConfig::new().with_strict(false);
+    assert!(perm.clone().decode(&bad).is_err());
+    let mut stream = perm
+        .clone()
+        .job()
+        .streaming_decoder(Cow::Borrowed(&bad), &[])
+        .unwrap();
+    assert!(stream.next_batch().is_err());
+    let mut inc = perm.job().into_incremental_decoder(&[]).unwrap();
+    let mut sink = CollectSink::new();
+    let mut pos = 0usize;
+    let err = loop {
+        let input = Input::new(pos as u64, &bad[pos..]).with_total_len(bad.len() as u64);
+        match inc.step(input, &mut sink, None) {
+            Ok(prog) => pos += prog.consumed,
+            Err(e) => break e,
+        }
+    };
+    assert!(matches!(err, StepError::Codec(_)));
+}
+
+#[test]
+fn qoi_cancellation_fires_during_padded_oneshot_encode() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use zenpixels::{PixelFormat, PixelView};
+
+    struct StopAfterChecks {
+        limit: usize,
+        count: Arc<AtomicUsize>,
+    }
+    impl enough::Stop for StopAfterChecks {
+        fn check(&self) -> Result<(), enough::StopReason> {
+            let n = self.count.fetch_add(1, Ordering::Relaxed) + 1;
+            if n >= self.limit {
+                Err(enough::StopReason::Cancelled)
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    // 2000x100 = 200_000 pixels (> 3 * CANCEL_BLOCK_PIXELS) with row padding.
+    // RGB8 has no alpha channel, so opacity validation does not poll; poll #1
+    // fires inside copy_view_to_contiguous_stop before encoding begins.
+    let (w, h) = (2000u32, 100u32);
+    let stride = w as usize * 3 + 16;
+    let buf = vec![0u8; stride * h as usize];
+    let view = PixelView::new(&buf, w, h, stride, PixelFormat::RGB8_SRGB).unwrap();
+
+    let count = Arc::new(AtomicUsize::new(0));
+    let pulse = zencodec::SharedPulse::new(zencodec::how_far::StopOnly::new(StopAfterChecks {
+        limit: 1,
+        count: Arc::clone(&count),
+    }));
+    let job = QoiEncoderConfig::new().job().with_pulse(pulse);
+    let err = job.encoder().unwrap().encode(view).unwrap_err();
+    assert_eq!(
+        err.error().category(),
+        zencodec::ErrorCategory::Stopped(enough::StopReason::Cancelled)
+    );
+    assert_eq!(count.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn qoi_padded_tall_strip_does_not_poll_storm() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use zencodec::decode::StreamingDecode as _;
+    use zenpixels::{PixelFormat, PixelView, PixelViewMut};
+
+    struct CountPolls(Arc<AtomicUsize>);
+    impl enough::Stop for CountPolls {
+        fn check(&self) -> Result<(), enough::StopReason> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        }
+    }
+
+    // 1x65_536 padded RGB8 strip: 65_536 single-pixel rows.
+    let (w, h) = (1u32, 65_536u32);
+    let stride = 16usize; // 3 pixel bytes + 13 padding bytes per row
+    let mut buf = vec![0u8; stride * h as usize];
+    let decl = EncodeDeclaration::new(w, h, PixelFormat::RGB8_SRGB);
+
+    let enc_polls = Arc::new(AtomicUsize::new(0));
+    let pulse = zencodec::SharedPulse::new(zencodec::how_far::StopOnly::new(CountPolls(
+        Arc::clone(&enc_polls),
+    )));
+    let mut enc = QoiEncoderConfig::new()
+        .job()
+        .with_pulse(pulse)
+        .row_encoder(&decl)
+        .unwrap();
+    enc.push_rows(PixelView::new(&buf, w, h, stride, PixelFormat::RGB8_SRGB).unwrap())
+        .unwrap();
+    let encoded = enc.finish().unwrap().into_vec();
+    let enc_n = enc_polls.load(Ordering::Relaxed);
+    assert!(
+        enc_n > 0 && enc_n <= 4,
+        "push_rows polled {enc_n} times on 1x65536 padded strip"
+    );
+
+    let ip_polls = Arc::new(AtomicUsize::new(0));
+    let pulse = zencodec::SharedPulse::new(zencodec::how_far::StopOnly::new(CountPolls(
+        Arc::clone(&ip_polls),
+    )));
+    let mut enc = QoiEncoderConfig::new()
+        .job()
+        .with_pulse(pulse)
+        .row_encoder(&decl)
+        .unwrap();
+    enc.push_rows_in_place(
+        PixelViewMut::new(&mut buf, w, h, stride, PixelFormat::RGB8_SRGB).unwrap(),
+    )
+    .unwrap();
+    let _ = enc.finish().unwrap();
+    let ip_n = ip_polls.load(Ordering::Relaxed);
+    assert!(
+        ip_n > 0 && ip_n <= 4,
+        "push_rows_in_place polled {ip_n} times on 1x65536 padded strip"
+    );
+
+    let dec_polls = Arc::new(AtomicUsize::new(0));
+    let pulse = zencodec::SharedPulse::new(zencodec::how_far::StopOnly::new(CountPolls(
+        Arc::clone(&dec_polls),
+    )));
+    let mut stream = QoiDecoderConfig::new()
+        .job()
+        .with_pulse(pulse)
+        .streaming_decoder(Cow::Borrowed(&encoded), &[])
+        .unwrap();
+    let mut rows = 0u32;
+    while stream.next_batch().unwrap().is_some() {
+        rows += 1;
+    }
+    assert_eq!(rows, h);
+    let dec_n = dec_polls.load(Ordering::Relaxed);
+    assert_eq!(
+        dec_n, h as usize,
+        "streaming_decoder should poll once per next_batch call (no double-poll), got {dec_n}"
+    );
+}
+
+#[test]
+fn qoi_retained_cancellation_stops_at_next_decode_boundary() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use zencodec::decode::StreamingDecode as _;
+    use zenpixels::{PixelFormat, PixelView};
+
+    struct FlagStop(Arc<AtomicBool>);
+    impl enough::Stop for FlagStop {
+        fn check(&self) -> Result<(), enough::StopReason> {
+            if self.0.load(Ordering::Relaxed) {
+                Err(enough::StopReason::Cancelled)
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    let (w, h) = (64u32, 2000u32);
+    let pixels = vec![0u8; w as usize * h as usize * 3];
+    let encoded = QoiEncoderConfig::new()
+        .encode(PixelView::from_bytes(&pixels, w, h, PixelFormat::RGB8_SRGB).unwrap())
+        .unwrap()
+        .into_vec();
+
+    // Native incremental decoder cancels on the very next empty-input step.
+    let flag = Arc::new(AtomicBool::new(false));
+    let pulse = zencodec::SharedPulse::new(zencodec::how_far::StopOnly::new(FlagStop(Arc::clone(
+        &flag,
+    ))));
+    let mut inc = QoiDecoderConfig::new()
+        .job()
+        .with_pulse(pulse)
+        .into_incremental_decoder(&[])
+        .unwrap();
+    let mut sink = CollectSink::new();
+    let prog = inc
+        .step(Input::new(0, &encoded[..14]), &mut sink, None)
+        .unwrap();
+    assert_eq!(prog.consumed, 14);
+    flag.store(true, Ordering::Relaxed);
+    assert!(matches!(
+        inc.step(Input::new(14, &[]), &mut sink, None),
+        Err(StepError::Cancelled(enough::StopReason::Cancelled))
+    ));
+
+    // Erased incremental decoder cancels on the very next empty-input step.
+    let flag = Arc::new(AtomicBool::new(false));
+    let pulse = zencodec::SharedPulse::new(zencodec::how_far::StopOnly::new(FlagStop(Arc::clone(
+        &flag,
+    ))));
+    let mut dyn_inc = QoiDecoderConfig::new()
+        .job()
+        .with_pulse(pulse)
+        .dyn_incremental_decoder(&[])
+        .unwrap();
+    let mut sink = CollectSink::new();
+    let prog = dyn_inc
+        .step(Input::new(0, &encoded[..14]), &mut sink, None)
+        .unwrap();
+    assert_eq!(prog.consumed, 14);
+    flag.store(true, Ordering::Relaxed);
+    assert!(matches!(
+        dyn_inc.step(Input::new(14, &[]), &mut sink, None),
+        Err(StepError::Cancelled(enough::StopReason::Cancelled))
+    ));
+
+    // Pull streaming decoder emits zero rows after cancellation.
+    let flag = Arc::new(AtomicBool::new(false));
+    let pulse = zencodec::SharedPulse::new(zencodec::how_far::StopOnly::new(FlagStop(Arc::clone(
+        &flag,
+    ))));
+    let mut stream = QoiDecoderConfig::new()
+        .job()
+        .with_pulse(pulse)
+        .streaming_decoder(Cow::Borrowed(&encoded), &[])
+        .unwrap();
+    assert!(stream.next_batch().unwrap().is_some());
+    flag.store(true, Ordering::Relaxed);
+    assert!(stream.next_batch().is_err());
+}
+
+#[test]
+fn qoi_incremental_streams_fragmented_solid_black_before_eof() {
+    use zenpixels::{PixelFormat, PixelView};
+
+    // 64x2000 solid-black RGB8 QOI is ~2.1 KiB total, well above worst_row (320 B).
+    let (w, h) = (64u32, 2000u32);
+    let pixels = vec![0u8; w as usize * h as usize * 3];
+    let view = PixelView::from_bytes(&pixels, w, h, PixelFormat::RGB8_SRGB).unwrap();
+    let encoded = QoiEncoderConfig::new().encode(view).unwrap().into_vec();
+    assert!(encoded.len() > w as usize * 5 * 4);
+
+    // 1. Caller strictly respecting requested()[0] after Event::Need with total_len: None.
+    let mut inc = QoiDecoderConfig::new()
+        .job()
+        .into_incremental_decoder(&[])
+        .unwrap();
+    assert!(inc.requested().is_empty());
+    let mut sink = CollectSink::new();
+    let mut pos = 0usize;
+    let mut end = 0usize;
+    let mut rows_before_eof = 0u32;
+    let mut first_rows_pos = None;
+    for _ in 0..4096 {
+        let input = Input::new(pos as u64, &encoded[pos..end]);
+        let prog = inc.step(input, &mut sink, None).unwrap();
+        pos += prog.consumed;
+        match prog.event {
+            Event::Need => {
+                let zencodec::decode::InputRequest::AtLeast { offset, min_len } =
+                    inc.requested()[0]
+                else {
+                    panic!("unexpected request: {:?}", inc.requested()[0]);
+                };
+                assert_eq!(offset, pos as u64);
+                assert!(
+                    min_len <= w as usize * 5,
+                    "requested {min_len} bytes (> worst_row)"
+                );
+                end = (pos + min_len).min(encoded.len());
+            }
+            Event::Rows { rows, .. } => {
+                assert!(inc.requested().is_empty());
+                if first_rows_pos.is_none() {
+                    first_rows_pos = Some(pos);
+                }
+                rows_before_eof += rows;
+            }
+            _ => assert!(inc.requested().is_empty()),
+        }
+        if rows_before_eof == h {
+            break;
+        }
+    }
+    assert!(first_rows_pos.unwrap() < encoded.len() / 2);
+    assert_eq!(rows_before_eof, h);
+    assert!(
+        pos < encoded.len(),
+        "must emit all rows before reaching end marker"
+    );
+    assert_eq!(sink.bytes(), pixels);
+
+    // 2. Direct QoiIncrementalDecoder::step honors an already-cancelled borrowed pulse.
+    struct Cancelled;
+    impl enough::Stop for Cancelled {
+        fn check(&self) -> Result<(), enough::StopReason> {
+            Err(enough::StopReason::Cancelled)
+        }
+    }
+    let cancelled = zencodec::how_far::StopOnly::new(Cancelled);
+    let mut direct = QoiDecoderConfig::new()
+        .job()
+        .into_incremental_decoder(&[])
+        .unwrap();
+    let err = direct
+        .step(
+            Input::new(0, &encoded),
+            &mut CollectSink::new(),
+            Some(&cancelled),
+        )
+        .unwrap_err();
+    assert!(matches!(err, StepError::Cancelled(_)));
+
+    // 3. Caller trickling 1 byte at a time with total_len: None.
+    let (sw, sh) = (64u32, 64u32);
+    let small = vec![0u8; sw as usize * sh as usize * 3];
+    let small_qoi = QoiEncoderConfig::new()
+        .encode(PixelView::from_bytes(&small, sw, sh, PixelFormat::RGB8_SRGB).unwrap())
+        .unwrap()
+        .into_vec();
+    let mut inc = QoiDecoderConfig::new()
+        .job()
+        .into_incremental_decoder(&[])
+        .unwrap();
+    let mut sink = CollectSink::new();
+    let mut pos = 0usize;
+    let mut end = 0usize;
+    let mut rows = 0u32;
+    while rows < sh && end < small_qoi.len() {
+        end = (end + 1).min(small_qoi.len());
+        let prog = inc
+            .step(
+                Input::new(pos as u64, &small_qoi[pos..end]),
+                &mut sink,
+                None,
+            )
+            .unwrap();
+        pos += prog.consumed;
+        if let Event::Rows { rows: r, .. } = prog.event {
+            rows += r;
+        }
+    }
+    assert_eq!(rows, sh);
+    assert!(pos < small_qoi.len());
+    assert_eq!(sink.bytes(), small);
 }

@@ -35,7 +35,8 @@ pub struct BmpArray<'a> {
 
 impl<'a> BmpArray<'a> {
     /// Read the directory of BM members without decoding their pixels.
-    pub fn parse(data: &'a [u8], stop: impl Stop) -> Result<Self> {
+    pub fn parse(data: &'a [u8], stop: Option<&dyn Stop>) -> Result<Self> {
+        let stop = stop.unwrap_or(&enough::Unstoppable);
         if !data.starts_with(b"BA") {
             return Err(at!(BitmapError::UnrecognizedFormat));
         }
@@ -162,8 +163,9 @@ impl<'a> BmpArray<'a> {
         &self,
         index: usize,
         limits: Option<&Limits>,
-        stop: impl Stop,
+        stop: Option<&dyn Stop>,
     ) -> Result<PixelBuf> {
+        let stop = stop.unwrap_or(&enough::Unstoppable);
         let entry = self.entries.get(index).ok_or_else(invalid)?;
         let header = &self.data[entry.header.clone()];
         let raster = &self.data[entry.raster.clone()];
@@ -196,7 +198,7 @@ impl<'a> BmpArray<'a> {
             ),
             ..limits.cloned().unwrap_or_default()
         };
-        super::decode(&file, Some(&tightened), &stop)?
+        super::decode(&file, Some(&tightened), stop)?
             .into_pixel_buf()
             .map_err(crate::decode::buffer_error)
     }
@@ -205,8 +207,9 @@ impl<'a> BmpArray<'a> {
 /// Write OS/2 v2 RGB bitmaps in an array with per-image display dimensions.
 pub fn encode_bmp_array(
     images: &[(PixelView<'_>, (u16, u16))],
-    stop: impl Stop,
+    stop: Option<&dyn Stop>,
 ) -> Result<Vec<u8>> {
+    let stop = stop.unwrap_or(&enough::Unstoppable);
     use zenpixels::PixelFormat;
     if images.is_empty() {
         return Err(invalid());

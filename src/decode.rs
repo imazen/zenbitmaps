@@ -74,17 +74,11 @@ pub(crate) struct DecodeOutput<'a> {
 impl<'a> DecodeOutput<'a> {
     /// Access the pixel data.
     #[cfg(any(
-        all(test, feature = "bmp"),
-        all(
-            feature = "zencodec",
-            any(
-                feature = "pnm",
-                feature = "farbfeld",
-                feature = "bmp",
-                feature = "qoi",
-                feature = "tga"
-            )
-        )
+        feature = "pnm",
+        feature = "farbfeld",
+        feature = "bmp",
+        feature = "qoi",
+        feature = "tga"
     ))]
     pub fn pixels(&self) -> &[u8] {
         &self.pixels
@@ -115,7 +109,7 @@ impl<'a> DecodeOutput<'a> {
 
     /// Take ownership as a zenpixels raster. Borrowed or misaligned bytes are copied.
     #[cfg(any(
-        all(feature = "pnm", feature = "zencodec"),
+        feature = "pnm",
         feature = "farbfeld",
         feature = "bmp",
         feature = "qoi",
@@ -129,7 +123,7 @@ impl<'a> DecodeOutput<'a> {
         feature = "qoi",
         feature = "tga",
         feature = "ico",
-        all(feature = "zencodec", feature = "pnm"),
+        feature = "pnm",
     ))]
     pub fn into_pixel_buf(self) -> Result<PixelBuf, whereat::At<BufferError>> {
         let format = self.pixel_format();
@@ -148,15 +142,12 @@ impl<'a> DecodeOutput<'a> {
         self
     }
 
-    #[cfg(all(
-        feature = "zencodec",
-        any(
-            feature = "pnm",
-            feature = "farbfeld",
-            feature = "bmp",
-            feature = "qoi",
-            feature = "tga"
-        )
+    #[cfg(any(
+        feature = "pnm",
+        feature = "farbfeld",
+        feature = "bmp",
+        feature = "qoi",
+        feature = "tga"
     ))]
     pub(crate) fn into_pixel_bytes(self) -> Vec<u8> {
         self.pixels.into_owned()

@@ -2,9 +2,7 @@ use super::*;
 use alloc::sync::Arc;
 use whereat::At;
 use zencodec::decode::DecodePolicy;
-use zencodec::encode::{
-    EncodeDeclaration, EncodePlan, Encoder as _, Fidelity, InputRetention, OutputTiming,
-};
+use zencodec::encode::{EncodeDeclaration, EncodePlan, Fidelity, InputRetention, OutputTiming};
 use zencodec::output_patch::OutputFinish;
 
 use crate::alloc_util::AllocPref;
@@ -55,6 +53,7 @@ static BMP_DECODE_FORMATS: &[PixelFormat] = &[
     PixelFormat::RGB8_SRGB,
     PixelFormat::RGBA8_SRGB,
     PixelFormat::GRAY8_SRGB,
+    #[cfg(feature = "convert")]
     PixelFormat::BGRA8_SRGB,
     PixelFormat::RGBA16_SRGB,
 ];
@@ -360,9 +359,12 @@ impl BmpEncoder {
         if !pixels.format().packing().is_full()
             || pixels.format().alpha() == zenpixels::AlphaMode::Premultiplied
         {
-            return Err(BitmapError::from(zencodec::UnsupportedOperation::PixelFormat).into());
+            return Err(super::unsupported_encode_format(
+                pixels.format(),
+                BMP_ENCODE_FORMATS,
+            ));
         }
-        // Reject impossible memory budgets before attempting compaction allocation.
+        // Reject impossible memory budgets before attempting compaction/conversion allocation.
         let limits = self.effective_limits();
         let min_est = crate::bmp::encode::estimate_encoded_bytes(
             pixels.width(),
@@ -376,6 +378,19 @@ impl BmpEncoder {
                 .map_err(zencodec::CodecError::of)?;
             crate::limits::check_encode_memory(min_est, Some(lim))
                 .map_err(zencodec::CodecError::of)?;
+        }
+        if !super::is_encode_format_supported(pixels.format(), BMP_ENCODE_FORMATS) {
+            if let Some(buf) = super::convert_for_encode_bounded(
+                &pixels,
+                BMP_ENCODE_FORMATS,
+                limits.as_ref(),
+                min_est,
+                &self.pulse,
+            )? {
+                let held = buf.held_bytes();
+                return self.encode_native_pixels(buf.as_view(), held);
+            }
+            return self.encode_native_pixels(pixels, 0);
         }
         let reduced =
             super::reduce_for_raw_encode_bounded(&pixels, limits.as_ref(), min_est, |d| {
@@ -599,7 +614,7 @@ fn validate_bmp_format<'a>(
     policy: Option<zencodec::encode::EncodePolicy>,
     metadata: &BmpMetadataRequirements,
 ) -> Result<Option<EmbeddedProfile<'a>>, At<zencodec::CodecError>> {
-    let reject = || BmpEncoder::reject(zencodec::UnsupportedOperation::PixelFormat);
+    let reject = || super::unsupported_encode_format(format, BMP_ENCODE_FORMATS);
     let zenpixels::ColorSpace::Icc {
         profile, intent, ..
     } = format.color()

@@ -26,5 +26,5 @@ zencodec-io = { version = "0.1.0", features = ["std"] }
 [features]
 default = []
 std = ["zenbitmaps/std"]
-zencodec = ["zenbitmaps/zencodec"]
-inventory = ["zencodec", "zenbitmaps/inventory"]
+convert = ["zenbitmaps/convert"]
+inventory = ["zenbitmaps/inventory"]

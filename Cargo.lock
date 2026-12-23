@@ -99,15 +99,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ccitt"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a91d31ca3100c5b69ece4742b24ade48e8d6cb4556af1b5fe01139d813c10f9c"
-dependencies = [
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1227,7 +1218,6 @@ version = "0.3.0"
 dependencies = [
  "archmage",
  "bytemuck",
- "ccitt",
  "codec-corpus",
  "enough",
  "garb",

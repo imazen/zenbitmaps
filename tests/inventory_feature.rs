@@ -6,7 +6,6 @@
     feature = "tga",
     feature = "hdr"
 ))]
-#![cfg(feature = "zencodec")]
 use zencodec::decode::DecodeJob as _;
 
 #[cfg(not(feature = "inventory"))]

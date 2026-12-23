@@ -347,7 +347,6 @@ impl VariantWriter {
         })
     }
 
-    #[cfg(feature = "zencodec")]
     pub(crate) fn exact_row_bytes(self, width: u32) -> Option<usize> {
         match self {
             Self::Native { format, layout, .. } => {

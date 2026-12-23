@@ -11,21 +11,167 @@
 
 #![forbid(unsafe_code)]
 #![allow(unused_imports)]
-#![cfg(all(
-    feature = "zencodec",
-    any(
-        feature = "pnm",
-        feature = "farbfeld",
-        feature = "bmp",
-        feature = "qoi",
-        feature = "tga",
-        feature = "hdr",
-        feature = "ico",
-    )
+#![cfg(any(
+    feature = "pnm",
+    feature = "farbfeld",
+    feature = "bmp",
+    feature = "qoi",
+    feature = "tga",
+    feature = "hdr",
+    feature = "ico",
 ))]
 
 use enough::{Stop, StopReason, Unstoppable};
 use zenpixels::{PixelFormat, PixelView};
+
+#[allow(dead_code)]
+fn bitmap_err(err: &zenbitmaps::At<zenbitmaps::CodecError>) -> Option<&zenbitmaps::BitmapError> {
+    use zenbitmaps::zencodec::CodecErrorExt as _;
+    err.find_cause::<zenbitmaps::BitmapError>()
+}
+
+#[cfg(feature = "pnm")]
+#[allow(dead_code)]
+fn encode_pnm(
+    view: PixelView<'_>,
+    cfg: &zenbitmaps::PnmEncoderConfig,
+    _stop: impl Stop,
+) -> Result<Vec<u8>, zenbitmaps::At<zenbitmaps::CodecError>> {
+    use zenbitmaps::EncoderConfig as _;
+    Ok(cfg.clone().encode(view)?.into_vec())
+}
+
+#[cfg(feature = "farbfeld")]
+#[allow(dead_code)]
+fn encode_farbfeld(
+    view: PixelView<'_>,
+    cfg: &zenbitmaps::FarbfeldEncoderConfig,
+    _stop: impl Stop,
+) -> Result<Vec<u8>, zenbitmaps::At<zenbitmaps::CodecError>> {
+    use zenbitmaps::EncoderConfig as _;
+    Ok(cfg.clone().encode(view)?.into_vec())
+}
+
+#[cfg(feature = "farbfeld")]
+#[allow(dead_code)]
+fn decode_farbfeld(
+    data: &[u8],
+    cfg: &zenbitmaps::FarbfeldDecoderConfig,
+    _stop: impl Stop,
+) -> Result<zenpixels::PixelBuf, zenbitmaps::At<zenbitmaps::CodecError>> {
+    use zenbitmaps::DecoderConfig as _;
+    Ok(cfg.clone().decode(data)?.into_buffer())
+}
+
+#[cfg(feature = "bmp")]
+#[allow(dead_code)]
+fn encode_bmp(
+    view: PixelView<'_>,
+    cfg: &zenbitmaps::BmpEncoderConfig,
+    _stop: impl Stop,
+) -> Result<Vec<u8>, zenbitmaps::At<zenbitmaps::CodecError>> {
+    use zenbitmaps::EncoderConfig as _;
+    Ok(cfg.clone().encode(view)?.into_vec())
+}
+
+#[cfg(feature = "bmp")]
+#[allow(dead_code)]
+fn decode_bmp(
+    data: &[u8],
+    cfg: &zenbitmaps::BmpDecoderConfig,
+    _stop: impl Stop,
+) -> Result<zenpixels::PixelBuf, zenbitmaps::At<zenbitmaps::CodecError>> {
+    use zenbitmaps::DecoderConfig as _;
+    Ok(cfg.clone().decode(data)?.into_buffer())
+}
+
+#[cfg(feature = "qoi")]
+#[allow(dead_code)]
+fn encode_qoi(
+    view: PixelView<'_>,
+    cfg: &zenbitmaps::QoiEncoderConfig,
+    _stop: impl Stop,
+) -> Result<Vec<u8>, zenbitmaps::At<zenbitmaps::CodecError>> {
+    use zenbitmaps::EncoderConfig as _;
+    Ok(cfg.clone().encode(view)?.into_vec())
+}
+
+#[cfg(feature = "qoi")]
+#[allow(dead_code)]
+fn decode_qoi(
+    data: &[u8],
+    cfg: &zenbitmaps::QoiDecoderConfig,
+    _stop: impl Stop,
+) -> Result<zenpixels::PixelBuf, zenbitmaps::At<zenbitmaps::CodecError>> {
+    use zenbitmaps::DecoderConfig as _;
+    Ok(cfg.clone().decode(data)?.into_buffer())
+}
+
+#[cfg(feature = "tga")]
+#[allow(dead_code)]
+fn encode_tga(
+    view: PixelView<'_>,
+    cfg: &zenbitmaps::TgaEncoderConfig,
+    _stop: impl Stop,
+) -> Result<Vec<u8>, zenbitmaps::At<zenbitmaps::CodecError>> {
+    use zenbitmaps::EncoderConfig as _;
+    Ok(cfg.clone().encode(view)?.into_vec())
+}
+
+#[cfg(feature = "tga")]
+#[allow(dead_code)]
+fn decode_tga(
+    data: &[u8],
+    cfg: &zenbitmaps::TgaDecoderConfig,
+    _stop: impl Stop,
+) -> Result<zenpixels::PixelBuf, zenbitmaps::At<zenbitmaps::CodecError>> {
+    use zenbitmaps::DecoderConfig as _;
+    Ok(cfg.clone().decode(data)?.into_buffer())
+}
+
+#[cfg(feature = "hdr")]
+#[allow(dead_code)]
+fn encode_hdr(
+    view: PixelView<'_>,
+    cfg: &zenbitmaps::HdrEncoderConfig,
+    _stop: impl Stop,
+) -> Result<Vec<u8>, zenbitmaps::At<zenbitmaps::CodecError>> {
+    use zenbitmaps::EncoderConfig as _;
+    Ok(cfg.clone().encode(view)?.into_vec())
+}
+
+#[cfg(feature = "hdr")]
+#[allow(dead_code)]
+fn decode_hdr(
+    data: &[u8],
+    cfg: &zenbitmaps::HdrDecoderConfig,
+    _stop: impl Stop,
+) -> Result<zenpixels::PixelBuf, zenbitmaps::At<zenbitmaps::CodecError>> {
+    use zenbitmaps::DecoderConfig as _;
+    Ok(cfg.clone().decode(data)?.into_buffer())
+}
+
+#[cfg(feature = "ico")]
+#[allow(dead_code)]
+fn encode_ico(
+    view: PixelView<'_>,
+    cfg: &zenbitmaps::IcoEncoderConfig,
+    _stop: impl Stop,
+) -> Result<Vec<u8>, zenbitmaps::At<zenbitmaps::CodecError>> {
+    use zenbitmaps::EncoderConfig as _;
+    Ok(cfg.clone().encode(view)?.into_vec())
+}
+
+#[cfg(feature = "ico")]
+#[allow(dead_code)]
+fn decode_ico(
+    data: &[u8],
+    cfg: &zenbitmaps::IcoDecoderConfig,
+    _stop: impl Stop,
+) -> Result<zenpixels::PixelBuf, zenbitmaps::At<zenbitmaps::CodecError>> {
+    use zenbitmaps::DecoderConfig as _;
+    Ok(cfg.clone().decode(data)?.into_buffer())
+}
 
 #[allow(dead_code)]
 struct AlreadyStopped;
@@ -95,11 +241,11 @@ where
 // Gap 1: BMP BI_PNG and BI_JPEG across probe, decode, streaming, inventory
 // ══════════════════════════════════════════════════════════════════════
 
-#[cfg(all(feature = "bmp", feature = "dib-png", feature = "zencodec"))]
+#[cfg(all(feature = "bmp", feature = "dib-png"))]
 #[test]
 fn bmp_bi_png_works_across_probe_decode_push_incremental_and_inventory() {
     use std::borrow::Cow;
-    use zenbitmaps::{BmpDecoderConfig, bmp, decode_bmp};
+    use zenbitmaps::{BmpDecoderConfig, bmp};
     use zencodec::decode::{Decode, DecodeJob, DecoderConfig};
     use zencodec_io::{CollectSink, drive_from_slice};
     use zenpixels::ColorSpace;
@@ -203,18 +349,18 @@ fn bmp_bi_png_works_across_probe_decode_push_incremental_and_inventory() {
     }
 }
 
-#[cfg(all(feature = "bmp", feature = "dib-jpeg", feature = "zencodec"))]
+#[cfg(all(feature = "bmp", feature = "dib-jpeg"))]
 #[test]
 fn bmp_bi_jpeg_works_across_probe_decode_push_incremental_and_inventory() {
     use std::borrow::Cow;
-    use zenbitmaps::{BmpDecoderConfig, bmp, decode_bmp, dib};
+    use zenbitmaps::{BmpDecoderConfig, bmp, dib};
     use zencodec::decode::{Decode, DecodeJob, DecoderConfig};
     use zencodec_io::{CollectSink, drive_from_slice};
 
     let gray_jpg = include_bytes!("fixtures/variants/dib-gray-progressive.jpg");
-    let gray_bmp = dib::wrap_bmp(dib::Compression::Jpeg, gray_jpg, None, Unstoppable).unwrap();
+    let gray_bmp = dib::wrap_bmp(dib::Compression::Jpeg, gray_jpg, None, None).unwrap();
     let p3_jpg = include_bytes!("fixtures/dib-pillow-display-p3.jpg");
-    let p3_bmp = dib::wrap_bmp(dib::Compression::Jpeg, p3_jpg, None, Unstoppable).unwrap();
+    let p3_bmp = dib::wrap_bmp(dib::Compression::Jpeg, p3_jpg, None, None).unwrap();
     let p3_icc = &include_bytes!("fixtures/bmp-v5-display-p3.bmp")[154..];
 
     let xyb_jpg = zenjpeg::encoder::EncoderConfig::xyb(90, zenjpeg::encoder::XybSubsampling::Full)
@@ -225,7 +371,7 @@ fn bmp_bi_jpeg_works_across_probe_decode_push_incremental_and_inventory() {
             zenjpeg::encoder::PixelLayout::Rgb8Srgb,
         )
         .unwrap();
-    let xyb_bmp = dib::wrap_bmp(dib::Compression::Jpeg, &xyb_jpg, None, Unstoppable).unwrap();
+    let xyb_bmp = dib::wrap_bmp(dib::Compression::Jpeg, &xyb_jpg, None, None).unwrap();
 
     for (name, file, expected_icc) in [
         ("gray-progressive", gray_bmp.as_slice(), None),
@@ -307,13 +453,13 @@ fn bmp_bi_jpeg_works_across_probe_decode_push_incremental_and_inventory() {
 // Gap 2: ICO zencodec pair, selection, collection (lazy ReadAt), inventory
 // ══════════════════════════════════════════════════════════════════════
 
-#[cfg(all(feature = "ico", feature = "zencodec"))]
+#[cfg(feature = "ico")]
 #[test]
 fn ico_single_image_zencodec_pair_selection_and_inventory() {
     use std::borrow::Cow;
     use zenbitmaps::{
         IcoDecoderConfig, IcoEncoderConfig, IcoEntryFormat, IcoEntrySelection, ImageFormat, decode,
-        decode_ico, detect_format, encode_ico, ico,
+        detect_format, ico,
     };
     use zencodec::decode::{Decode, DecodeJob, DecoderConfig};
     use zencodec_io::{CollectSink, drive_from_slice};
@@ -335,7 +481,7 @@ fn ico_single_image_zencodec_pair_selection_and_inventory() {
             &format!("ico {entry_fmt:?}"),
         );
 
-        let decoded_auto = decode(&direct, Unstoppable).unwrap();
+        let decoded_auto = decode(&direct, None).unwrap();
         let decoded_ico = decode_ico(&direct, &IcoDecoderConfig::new(), Unstoppable).unwrap();
         assert_eq!(
             decoded_auto.as_view().as_contiguous_bytes().unwrap(),
@@ -461,7 +607,7 @@ fn ico_single_image_zencodec_pair_selection_and_inventory() {
     }
 }
 
-#[cfg(all(feature = "ico", feature = "zencodec"))]
+#[cfg(feature = "ico")]
 #[test]
 fn ico_collection_lazy_read_at_describe_decode_and_foreign_handle_rejection() {
     use std::cell::RefCell;
@@ -625,14 +771,14 @@ fn ico_collection_lazy_read_at_describe_decode_and_foreign_handle_rejection() {
 // Gap 3: PNM options, BGR/BGRA/BGRX, PFM variant, and zero-copy decode
 // ══════════════════════════════════════════════════════════════════════
 
-#[cfg(all(feature = "pnm", feature = "zencodec"))]
+#[cfg(feature = "pnm")]
 #[test]
 fn pnm_options_and_layouts_agree_across_direct_one_shot_and_rows() {
     use core::num::NonZeroU16;
     use zenbitmaps::{
         PfmByteOrder, PfmOptions, PfmScaleConvention, PnmAlphaPolicy, PnmDecoderConfig,
         PnmEncoderConfig, PnmGrayPolicy, PnmIntegerOptions, PnmSamplePolicy, PnmTransfer,
-        PnmVariant, decode_pnm, encode_pnm,
+        PnmVariant,
     };
     use zenpixels::Transfer;
 
@@ -730,11 +876,11 @@ fn pnm_options_and_layouts_agree_across_direct_one_shot_and_rows() {
     assert_row_parity(pfm_cfg.clone(), float_view, &direct_pfm, "pnm variant pfm");
     assert!(encode_pnm(gray_view.clone(), &pfm_cfg, Unstoppable).is_err());
 
-    // Zero-copy decode_pnm returns PixelCow::Borrowed pointing inside the input slice.
+    // Zero-copy pnm::decode_borrowed returns PixelCow::Borrowed pointing inside the input slice.
     let p6_bytes = PnmEncoderConfig::new()
-        .encode_rgb8_srgb(&[1, 2, 3, 4, 5, 6], 2, 1, Unstoppable)
+        .encode_rgb8_srgb(&[1, 2, 3, 4, 5, 6], 2, 1, None)
         .unwrap();
-    let cow = decode_pnm(&p6_bytes, &PnmDecoderConfig::new(), Unstoppable).unwrap();
+    let cow = zenbitmaps::pnm::decode_borrowed(&p6_bytes, &PnmDecoderConfig::new(), None).unwrap();
     assert!(cow.is_borrowed(), "binary P6 maxval=255 must be zero-copy");
     let ptr = cow.as_view().row(0).as_ptr() as usize;
     let base = p6_bytes.as_ptr() as usize;
@@ -748,21 +894,18 @@ fn pnm_options_and_layouts_agree_across_direct_one_shot_and_rows() {
 // Gap 4: TGA 2.0 extension default, EOF streaming contract, encoder options
 // ══════════════════════════════════════════════════════════════════════
 
-#[cfg(all(feature = "tga", feature = "zencodec"))]
+#[cfg(feature = "tga")]
 #[test]
 fn tga_extension_default_eof_contract_and_encoder_options() {
     use std::borrow::Cow;
-    use zenbitmaps::{
-        TgaCompression, TgaDecoderConfig, TgaEncoderConfig, TgaOrigin, decode, decode_tga,
-        encode_tga, tga,
-    };
+    use zenbitmaps::{TgaCompression, TgaDecoderConfig, TgaEncoderConfig, TgaOrigin, decode, tga};
     use zencodec::decode::{Decode, DecodeJob, DecoderConfig, StreamingDecode};
     use zencodec_io::{CollectSink, drive_from_slice};
     use zenpixels::AlphaMode;
 
     // tga-associated.tga carries premultiplied alpha + gamma in its TGA 2.0 extension.
     let assoc = include_bytes!("fixtures/variants/tga-associated.tga");
-    let d_auto = decode(assoc, Unstoppable).unwrap();
+    let d_auto = decode(assoc, None).unwrap();
     let d_direct = decode_tga(assoc, &TgaDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(d_auto.format().alpha(), AlphaMode::Premultiplied);
     assert_eq!(d_direct.format().alpha(), AlphaMode::Premultiplied);
@@ -826,7 +969,7 @@ fn tga_extension_default_eof_contract_and_encoder_options() {
     // Top-down uncompressed TGA: streams_before_eof is false by default, true when opted out.
     let top_down_cfg = TgaEncoderConfig::new().with_origin(TgaOrigin::TopLeft);
     let td_bytes = top_down_cfg
-        .encode_rgb8_srgb(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], 2, 2, Unstoppable)
+        .encode_rgb8_srgb(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], 2, 2, None)
         .unwrap();
     for (cfg, expect_streams) in [(TgaDecoderConfig::new(), false), (no_ext, true)] {
         for chunk in [5usize, td_bytes.len() * 2] {
@@ -880,11 +1023,11 @@ fn tga_extension_default_eof_contract_and_encoder_options() {
 // Gap 5: QOI strict default, permissive opt-in, contradictory policy, BGR/linear
 // ══════════════════════════════════════════════════════════════════════
 
-#[cfg(all(feature = "qoi", feature = "zencodec"))]
+#[cfg(feature = "qoi")]
 #[test]
 fn qoi_strict_default_permissive_opt_in_and_bgr_linear_parity() {
     use std::borrow::Cow;
-    use zenbitmaps::{QoiDecoderConfig, QoiEncoderConfig, decode, decode_qoi, encode_qoi};
+    use zenbitmaps::{QoiDecoderConfig, QoiEncoderConfig, decode};
     use zencodec::decode::{Decode, DecodeJob, DecodePolicy, DecoderConfig, StreamingDecode};
     use zencodec_io::{CollectSink, drive_from_slice};
     use zenpixels::Transfer;
@@ -897,7 +1040,7 @@ fn qoi_strict_default_permissive_opt_in_and_bgr_linear_parity() {
 
     // All three non-strict inputs are rejected by default across every decode path.
     for bad in [missing_marker, partial_marker, trailing.as_slice()] {
-        assert!(decode(bad, Unstoppable).is_err());
+        assert!(decode(bad, None).is_err());
         assert!(decode_qoi(bad, &QoiDecoderConfig::new(), Unstoppable).is_err());
         let job = || QoiDecoderConfig::new().job();
         assert!(
@@ -1048,17 +1191,12 @@ fn qoi_strict_default_permissive_opt_in_and_bgr_linear_parity() {
 // Gap 6: Farbfeld, BMP, HDR adapter option & format parity
 // ══════════════════════════════════════════════════════════════════════
 
-#[cfg(all(
-    feature = "farbfeld",
-    feature = "bmp",
-    feature = "hdr",
-    feature = "zencodec"
-))]
+#[cfg(all(feature = "farbfeld", feature = "bmp", feature = "hdr"))]
 #[test]
 fn farbfeld_bmp_and_hdr_adapter_options_agree_across_all_paths() {
     use zenbitmaps::{
         BmpEncoderConfig, BmpGrayEncoding, FarbfeldEncoderConfig, HdrCompression, HdrEncoderConfig,
-        HdrSamplePolicy, encode_bmp, encode_farbfeld, encode_hdr,
+        HdrSamplePolicy,
     };
     use zenpixels::Transfer;
 
@@ -1142,8 +1280,7 @@ fn farbfeld_bmp_and_hdr_adapter_options_agree_across_all_paths() {
     feature = "qoi",
     feature = "tga",
     feature = "hdr",
-    feature = "ico",
-    feature = "zencodec"
+    feature = "ico"
 ))]
 #[test]
 fn canonical_packed_byte_slice_encode_contract_all_seven_formats() {
@@ -1183,7 +1320,7 @@ fn canonical_packed_byte_slice_encode_contract_all_seven_formats() {
             let expected = $direct_view_fn(view, &cfg, Unstoppable).unwrap();
 
             // 1. Valid direct config byte-slice matches PixelView byte-for-byte.
-            let got_cfg = cfg.$method(bytes, w, h, Unstoppable).unwrap();
+            let got_cfg = cfg.$method(bytes, w, h, None).unwrap();
             assert_eq!(got_cfg, expected, "{}: config byte-slice mismatch", $name);
 
             // 2. Valid zencodec Encoder byte-slice matches PixelView byte-for-byte.
@@ -1204,7 +1341,7 @@ fn canonical_packed_byte_slice_encode_contract_all_seven_formats() {
             // 3. Zero dimensions rejected.
             assert!(
                 matches!(
-                    cfg.$method(&[], 0, h, Unstoppable).unwrap_err().error(),
+                    cfg.$method(&[], 0, h, None).unwrap_err().error(),
                     BitmapError::Unrepresentable(_)
                 ),
                 "{}: zero width must fail",
@@ -1212,7 +1349,7 @@ fn canonical_packed_byte_slice_encode_contract_all_seven_formats() {
             );
             assert!(
                 matches!(
-                    cfg.$method(&[], w, 0, Unstoppable).unwrap_err().error(),
+                    cfg.$method(&[], w, 0, None).unwrap_err().error(),
                     BitmapError::Unrepresentable(_)
                 ),
                 "{}: zero height must fail",
@@ -1222,7 +1359,7 @@ fn canonical_packed_byte_slice_encode_contract_all_seven_formats() {
             // 4. Huge / overflowing dimensions rejected cleanly.
             assert!(
                 matches!(
-                    cfg.$method(bytes, u32::MAX, u32::MAX, Unstoppable)
+                    cfg.$method(bytes, u32::MAX, u32::MAX, None)
                         .unwrap_err()
                         .error(),
                     BitmapError::DimensionsTooLarge { .. } | BitmapError::BufferTooSmall { .. }
@@ -1234,7 +1371,7 @@ fn canonical_packed_byte_slice_encode_contract_all_seven_formats() {
             // 5. Short slice rejected with BufferTooSmall.
             assert!(
                 matches!(
-                    cfg.$method(&bytes[..bytes.len() - 1], w, h, Unstoppable)
+                    cfg.$method(&bytes[..bytes.len() - 1], w, h, None)
                         .unwrap_err()
                         .error(),
                     BitmapError::BufferTooSmall { .. }
@@ -1248,7 +1385,7 @@ fn canonical_packed_byte_slice_encode_contract_all_seven_formats() {
             over.extend_from_slice(&[0u8; 4]);
             assert!(
                 matches!(
-                    cfg.$method(&over, w, h, Unstoppable).unwrap_err().error(),
+                    cfg.$method(&over, w, h, None).unwrap_err().error(),
                     BitmapError::Unrepresentable(_)
                 ),
                 "{}: trailing bytes must fail",
@@ -1276,9 +1413,7 @@ fn canonical_packed_byte_slice_encode_contract_all_seven_formats() {
                 assert_ne!(unaligned.as_ptr() as usize % align, 0);
                 assert!(
                     matches!(
-                        cfg.$method(unaligned, w, h, Unstoppable)
-                            .unwrap_err()
-                            .error(),
+                        cfg.$method(unaligned, w, h, None).unwrap_err().error(),
                         BitmapError::Unrepresentable(_)
                     ),
                     "{}: misaligned slice must fail",
@@ -1288,7 +1423,7 @@ fn canonical_packed_byte_slice_encode_contract_all_seven_formats() {
 
             // 8. Cancellation and job max_output_bytes enforced.
             assert!(matches!(
-                cfg.$method(bytes, w, h, AlreadyStopped)
+                cfg.$method(bytes, w, h, Some(&AlreadyStopped))
                     .unwrap_err()
                     .error(),
                 BitmapError::Cancelled(_)
@@ -1468,16 +1603,11 @@ fn canonical_packed_byte_slice_encode_contract_all_seven_formats() {
 // Sol review blocker regressions & edge-case coverage
 // ══════════════════════════════════════════════════════════════════════
 
-#[cfg(all(
-    feature = "bmp",
-    feature = "dib-png",
-    feature = "ico",
-    feature = "zencodec"
-))]
+#[cfg(all(feature = "bmp", feature = "dib-png", feature = "ico"))]
 #[test]
 fn embedded_display_p3_cicp_png_reports_p3_in_bmp_and_ico_image_info() {
     use std::borrow::Cow;
-    use zenbitmaps::{BmpDecoderConfig, IcoDecoderConfig, IcoEncoderConfig, dib, encode_ico};
+    use zenbitmaps::{BmpDecoderConfig, IcoDecoderConfig, IcoEncoderConfig, dib};
     use zencodec::Cicp;
     use zencodec::color::ColorAuthority;
     use zencodec::decode::{Decode, DecodeJob, DecoderConfig};
@@ -1509,7 +1639,7 @@ fn embedded_display_p3_cicp_png_reports_p3_in_bmp_and_ico_image_info() {
             .unwrap()
             .into_vec()
     };
-    let bi_png = dib::wrap_bmp(dib::Compression::Png, &png, None, Unstoppable).unwrap();
+    let bi_png = dib::wrap_bmp(dib::Compression::Png, &png, None, None).unwrap();
     let ico_png = encode_ico(view, &IcoEncoderConfig::new(), Unstoppable).unwrap();
 
     // 1. BI_PNG probe, output_info, decode, and incremental metadata must report Display P3 CICP.
@@ -1573,8 +1703,7 @@ fn embedded_display_p3_cicp_png_reports_p3_in_bmp_and_ico_image_info() {
     feature = "qoi",
     feature = "tga",
     feature = "hdr",
-    feature = "ico",
-    feature = "zencodec"
+    feature = "ico"
 ))]
 #[test]
 fn encode_max_memory_bytes_enforced_across_all_seven_formats() {
@@ -1599,22 +1728,15 @@ fn encode_max_memory_bytes_enforced_across_all_seven_formats() {
     macro_rules! check_mem_cap {
         ($label:expr, $cfg:expr, $direct:ident, $method:ident, $bytes:expr, $view:expr) => {{
             let cfg_tiny = $cfg.clone().with_limits(tiny.clone());
+            let err = $direct($view.clone(), &cfg_tiny, Unstoppable).unwrap_err();
             assert!(
-                matches!(
-                    $direct($view.clone(), &cfg_tiny, Unstoppable)
-                        .unwrap_err()
-                        .error(),
-                    BitmapError::LimitExceeded(_)
-                ),
+                matches!(bitmap_err(&err), Some(BitmapError::LimitExceeded(_))),
                 "{}: direct encode must enforce max_memory_bytes",
                 $label
             );
             assert!(
                 matches!(
-                    cfg_tiny
-                        .$method($bytes, 1, 1, Unstoppable)
-                        .unwrap_err()
-                        .error(),
+                    cfg_tiny.$method($bytes, 1, 1, None).unwrap_err().error(),
                     BitmapError::LimitExceeded(_)
                 ),
                 "{}: byte-slice encode must enforce max_memory_bytes",
@@ -1710,13 +1832,13 @@ fn encode_max_memory_bytes_enforced_across_all_seven_formats() {
     );
 }
 
-#[cfg(all(feature = "ico", feature = "zencodec"))]
+#[cfg(feature = "ico")]
 #[test]
 fn ico_collection_memory_accounting_alias_inventory_and_srgb_metadata_conflict() {
     use std::borrow::Cow;
     use zenbitmaps::{
         IcoCollectionConfig, IcoDecoderConfig, IcoEncoderConfig, IcoEntryFormat, IcoEntrySelection,
-        Limits, encode_ico, ico,
+        Limits, ico,
     };
     use zencodec::collection::{CollectionFactory, Composition, ImageRequest, OpenRequest};
     use zencodec::decode::{Decode, DecodeJob, DecoderConfig};
@@ -1916,12 +2038,10 @@ fn ico_collection_memory_accounting_alias_inventory_and_srgb_metadata_conflict()
     );
 }
 
-#[cfg(all(feature = "tga", feature = "zencodec"))]
+#[cfg(feature = "tga")]
 #[test]
 fn tga_argb1555_opaque_validation_indexed_palette_and_gamma_narrow_range() {
-    use zenbitmaps::{
-        TgaEncoderConfig, TgaInterleave, TgaWriteOptions, decode_tga, encode_tga, tga,
-    };
+    use zenbitmaps::{TgaEncoderConfig, TgaInterleave, TgaWriteOptions, tga};
     use zencodec::encode::{EncodeDeclaration, EncodeJob, EncoderConfig};
     use zenpixels::{
         AlphaMode, BitPacking, ChannelOrder, ColorSpace, Gamma, Primaries, SampleLayout,
@@ -1987,19 +2107,13 @@ fn tga_argb1555_opaque_validation_indexed_palette_and_gamma_narrow_range() {
             bad_pal_view,
             0,
             TgaWriteOptions::new(),
-            Unstoppable
+            None
         )
         .is_err(),
         "indexed TGA must reject opaque-tagged palette containing alpha=0"
     );
-    let ok_idx = tga::encode_indexed(
-        idx_view,
-        good_pal_view,
-        0,
-        TgaWriteOptions::new(),
-        Unstoppable,
-    )
-    .unwrap();
+    let ok_idx =
+        tga::encode_indexed(idx_view, good_pal_view, 0, TgaWriteOptions::new(), None).unwrap();
     let ok_idx_dec =
         decode_tga(&ok_idx, &zenbitmaps::TgaDecoderConfig::new(), Unstoppable).unwrap();
     assert_eq!(ok_idx_dec.row(0), &[255, 0, 0, 255]);
@@ -2061,12 +2175,11 @@ fn tga_argb1555_opaque_validation_indexed_palette_and_gamma_narrow_range() {
     );
 }
 
-#[cfg(all(feature = "hdr", feature = "pnm", feature = "zencodec"))]
+#[cfg(all(feature = "hdr", feature = "pnm"))]
 #[test]
 fn hdr_exact_serialized_decimals_and_buffered_row_orientation_checks() {
     use zenbitmaps::{
         BitmapError, HdrDecoderConfig, HdrEncoderConfig, HdrSamplePolicy, PnmEncoderConfig,
-        decode_hdr, encode_hdr,
     };
     use zencodec::encode::{EncodeDeclaration, EncodeJob, EncoderConfig, RowEncoder};
 
@@ -2075,18 +2188,16 @@ fn hdr_exact_serialized_decimals_and_buffered_row_orientation_checks() {
     let samples = [v, v, v];
     let view = PixelView::from_samples(&samples, 1, 1, PixelFormat::RGBF32_LINEAR).unwrap();
     let exp_cfg = HdrEncoderConfig::new().with_exposure(0.002);
+    let err = encode_hdr(view.clone(), &exp_cfg, Unstoppable).unwrap_err();
     assert!(matches!(
-        encode_hdr(view.clone(), &exp_cfg, Unstoppable)
-            .unwrap_err()
-            .error(),
-        BitmapError::Unrepresentable(_)
+        bitmap_err(&err),
+        Some(BitmapError::Unrepresentable(_))
     ));
     let corr_cfg = HdrEncoderConfig::new().with_color_correction([0.002, 0.002, 0.002]);
+    let err = encode_hdr(view.clone(), &corr_cfg, Unstoppable).unwrap_err();
     assert!(matches!(
-        encode_hdr(view.clone(), &corr_cfg, Unstoppable)
-            .unwrap_err()
-            .error(),
-        BitmapError::Unrepresentable(_)
+        bitmap_err(&err),
+        Some(BitmapError::Unrepresentable(_))
     ));
     let quantized = encode_hdr(
         view,
@@ -2146,8 +2257,7 @@ fn hdr_exact_serialized_decimals_and_buffered_row_orientation_checks() {
     feature = "qoi",
     feature = "tga",
     feature = "hdr",
-    feature = "ico",
-    feature = "zencodec"
+    feature = "ico"
 ))]
 #[test]
 fn config_getters_defaults_ico_collection_errors_and_embedded_png_probe_variants() {
@@ -2380,7 +2490,7 @@ fn config_getters_defaults_ico_collection_errors_and_embedded_png_probe_variants
             .encode(view.clone())
             .unwrap()
             .into_vec();
-        let bi_png = dib::wrap_bmp(dib::Compression::Png, &png, None, Unstoppable).unwrap();
+        let bi_png = dib::wrap_bmp(dib::Compression::Png, &png, None, None).unwrap();
         let info = BmpDecoderConfig::new().job().probe(&bi_png).unwrap();
         assert_eq!(
             info.source_color.bit_depth,
@@ -2398,12 +2508,12 @@ fn config_getters_defaults_ico_collection_errors_and_embedded_png_probe_variants
     }
 }
 
-#[cfg(all(feature = "farbfeld", feature = "ico", feature = "zencodec"))]
+#[cfg(all(feature = "farbfeld", feature = "ico"))]
 #[test]
 fn u16_and_u32_bitfield_opaque_validation_and_ico_trait_contract() {
     use zenbitmaps::{
         FarbfeldEncoderConfig, IcoCollectionConfig, IcoDecoderConfig, IcoEncoderConfig,
-        IcoEntryFormat, decode_farbfeld, encode_farbfeld, ico,
+        IcoEntryFormat, ico,
     };
     use zencodec::collection::{CollectionFactory, CollectionOpenContext, Composition};
     use zencodec::decode::{DecodePolicy, DecoderConfig};
@@ -2508,7 +2618,7 @@ fn u16_and_u32_bitfield_opaque_validation_and_ico_trait_contract() {
 
     // 4. IcoCollectionConfig rejects unsupported composition, policy, and limits cleanly.
     let px = [1u8, 2, 3, 255];
-    let sample_ico = zenbitmaps::encode_ico(
+    let sample_ico = encode_ico(
         PixelView::from_bytes(&px, 1, 1, PixelFormat::RGBA8_SRGB).unwrap(),
         &IcoEncoderConfig::new(),
         Unstoppable,
@@ -2550,18 +2660,13 @@ fn u16_and_u32_bitfield_opaque_validation_and_ico_trait_contract() {
     assert!(factory.open_with(&mut s3, ctx3).is_err());
 }
 
-#[cfg(all(
-    feature = "farbfeld",
-    feature = "qoi",
-    feature = "ico",
-    feature = "zencodec"
-))]
+#[cfg(all(feature = "farbfeld", feature = "qoi", feature = "ico"))]
 #[test]
 fn memory_admission_streaming_qoi_capacity_ico_simultaneous_and_profiled_preflight() {
     use std::borrow::Cow;
     use zenbitmaps::{
         FarbfeldEncoderConfig, IcoDecoderConfig, IcoEncoderConfig, IcoEntryFormat, Limits,
-        QoiEncoderConfig, encode_ico, encode_qoi,
+        QoiEncoderConfig,
     };
     use zencodec::ResourceLimits;
     use zencodec::decode::{Decode, DecodeJob, DecoderConfig};
@@ -2606,7 +2711,7 @@ fn memory_admission_streaming_qoi_capacity_ico_simultaneous_and_profiled_preflig
         .unwrap();
     let tail = ff_drained.finish().unwrap();
     streamed.extend_from_slice(tail.data());
-    let expected_ff = zenbitmaps::encode_farbfeld(
+    let expected_ff = encode_farbfeld(
         PixelView::from_bytes(
             &[10, 20, 30, 255, 40, 50, 60, 255],
             1,
@@ -2891,7 +2996,7 @@ fn memory_admission_streaming_qoi_capacity_ico_simultaneous_and_profiled_preflig
                 ..Default::default()
             });
         assert!(
-            zenbitmaps::encode_hdr(hdr1_view.clone(), &hdr1_cap103, Unstoppable).is_err(),
+            encode_hdr(hdr1_view.clone(), &hdr1_cap103, Unstoppable).is_err(),
             "1x1 HDR direct encode must reject 103-byte cap (needs 103 B output + 4 B scratch)"
         );
         assert!(
@@ -2909,8 +3014,7 @@ fn memory_admission_streaming_qoi_capacity_ico_simultaneous_and_profiled_preflig
                 max_memory_bytes: Some(107),
                 ..Default::default()
             });
-        let hdr1_direct =
-            zenbitmaps::encode_hdr(hdr1_view.clone(), &hdr1_cap107, Unstoppable).unwrap();
+        let hdr1_direct = encode_hdr(hdr1_view.clone(), &hdr1_cap107, Unstoppable).unwrap();
         assert_eq!(hdr1_direct.len(), 103);
         assert_eq!(hdr1_direct.capacity(), 103);
         let hdr1_one_shot = hdr1_cap107
@@ -2923,4 +3027,214 @@ fn memory_admission_streaming_qoi_capacity_ico_simultaneous_and_profiled_preflig
         assert_eq!(hdr1_one_shot, hdr1_direct);
         assert_eq!(hdr1_one_shot.capacity(), 103);
     }
+}
+
+// ══════════════════════════════════════════════════════════════════════
+// Opt-in `convert` feature: exact native errors vs lossless auto-convert
+// and explicit lossy opt-in via `zenpixels-convert`
+// ══════════════════════════════════════════════════════════════════════
+
+#[cfg(all(
+    not(feature = "convert"),
+    feature = "bmp",
+    feature = "qoi",
+    feature = "farbfeld",
+    feature = "hdr",
+    feature = "ico"
+))]
+#[test]
+fn convert_disabled_errors_list_native_formats_and_opt_in_guidance() {
+    use zenbitmaps::{
+        BitmapError, BmpEncoderConfig, EncoderConfig as _, FarbfeldEncoderConfig, HdrEncoderConfig,
+        HdrSamplePolicy, IcoEncoderConfig, QoiEncoderConfig,
+    };
+    use zencodec::UnsupportedOperation;
+
+    let gray8 = [128u8];
+    let graya8 = [128u8, 200];
+    let rgb8 = [10u8, 20, 30];
+    let rgb16 = [1000u16, 2000, 3000];
+
+    let cases: [(&str, Result<zenbitmaps::EncodeOutput, _>); 5] = [
+        (
+            "qoi gray8",
+            QoiEncoderConfig::new()
+                .encode(PixelView::from_bytes(&gray8, 1, 1, PixelFormat::GRAY8_SRGB).unwrap()),
+        ),
+        (
+            "bmp graya8",
+            BmpEncoderConfig::new()
+                .encode(PixelView::from_bytes(&graya8, 1, 1, PixelFormat::GRAYA8_SRGB).unwrap()),
+        ),
+        (
+            "ico rgb8",
+            IcoEncoderConfig::new()
+                .encode(PixelView::from_bytes(&rgb8, 1, 1, PixelFormat::RGB8_SRGB).unwrap()),
+        ),
+        (
+            "hdr gray8",
+            HdrEncoderConfig::new()
+                .with_sample_policy(HdrSamplePolicy::Quantize)
+                .encode(PixelView::from_bytes(&gray8, 1, 1, PixelFormat::GRAY8_SRGB).unwrap()),
+        ),
+        (
+            "farbfeld rgb16",
+            FarbfeldEncoderConfig::new()
+                .encode(PixelView::from_samples(&rgb16, 1, 1, PixelFormat::RGB16_SRGB).unwrap()),
+        ),
+    ];
+
+    for (label, res) in cases {
+        let err = res.expect_err(&format!("{label}: must fail without `convert` feature"));
+        assert!(
+            matches!(
+                bitmap_err(&err),
+                Some(BitmapError::UnsupportedOperation(
+                    UnsupportedOperation::PixelFormat
+                ))
+            ),
+            "{label}: expected UnsupportedOperation::PixelFormat, got {err:?}"
+        );
+        let msg = err.to_string();
+        assert!(
+            msg.contains("accepted native formats:"),
+            "{label}: error should list accepted native formats, got: {msg}"
+        );
+        assert!(
+            msg.contains("convert"),
+            "{label}: error should mention the `convert` feature, got: {msg}"
+        );
+        assert!(
+            msg.contains("ConvertPolicy::permissive()"),
+            "{label}: error should mention `ConvertPolicy::permissive()` for lossy opt-in, got: {msg}"
+        );
+    }
+}
+
+#[cfg(all(
+    feature = "convert",
+    feature = "bmp",
+    feature = "qoi",
+    feature = "farbfeld",
+    feature = "hdr",
+    feature = "ico"
+))]
+#[test]
+fn convert_enabled_adapts_lossless_and_rejects_lossy_with_opt_in_guidance() {
+    use zenbitmaps::{
+        BitmapError, BmpDecoderConfig, BmpEncoderConfig, DecoderConfig as _, EncodeJob as _,
+        Encoder as _, EncoderConfig as _, FarbfeldDecoderConfig, FarbfeldEncoderConfig,
+        HdrEncoderConfig, HdrSamplePolicy, IcoDecoderConfig, IcoEncoderConfig, QoiDecoderConfig,
+        QoiEncoderConfig, ResourceLimits,
+    };
+    use zencodec::UnsupportedOperation;
+    use zenpixels_convert::{ConvertPolicy, PixelConvertExt as _};
+
+    // 1. Lossless auto-conversion succeeds across codecs and preserves exact values.
+    let gray8 = [77u8, 200];
+    let qoi = QoiEncoderConfig::new()
+        .encode(PixelView::from_bytes(&gray8, 2, 1, PixelFormat::GRAY8_SRGB).unwrap())
+        .expect("GRAY8 -> QOI RGB8 is lossless under `convert`");
+    let qoi_dec = QoiDecoderConfig::new().decode(qoi.data()).unwrap();
+    assert_eq!(qoi_dec.pixel_format(), &PixelFormat::RGB8_SRGB);
+    assert_eq!(qoi_dec.pixels().row(0), &[77, 77, 77, 200, 200, 200]);
+
+    let graya8 = [55u8, 128, 210, 0];
+    let bmp = BmpEncoderConfig::new()
+        .encode(PixelView::from_bytes(&graya8, 2, 1, PixelFormat::GRAYA8_SRGB).unwrap())
+        .expect("GRAYA8 -> BMP RGBA8 is lossless under `convert`");
+    let bmp_dec = BmpDecoderConfig::new().decode(bmp.data()).unwrap();
+    assert_eq!(bmp_dec.pixel_format(), &PixelFormat::RGBA8_SRGB);
+    assert_eq!(
+        bmp_dec.pixels().row(0),
+        &[55, 55, 55, 128, 210, 210, 210, 0]
+    );
+
+    let rgb8 = [10u8, 20, 30, 40, 50, 60];
+    let ico = IcoEncoderConfig::new()
+        .encode(PixelView::from_bytes(&rgb8, 2, 1, PixelFormat::RGB8_SRGB).unwrap())
+        .expect("RGB8 -> ICO RGBA8 is lossless under `convert`");
+    let ico_dec = IcoDecoderConfig::new().decode(ico.data()).unwrap();
+    assert_eq!(ico_dec.pixel_format(), &PixelFormat::RGBA8_SRGB);
+    assert_eq!(ico_dec.pixels().row(0), &[10, 20, 30, 255, 40, 50, 60, 255]);
+
+    let rgb16: [u16; 3] = [1000, 20000, 65000];
+    let ff = FarbfeldEncoderConfig::new()
+        .encode(PixelView::from_samples(&rgb16, 1, 1, PixelFormat::RGB16_SRGB).unwrap())
+        .expect("RGB16 -> Farbfeld RGBA16 is lossless under `convert`");
+    let ff_dec = FarbfeldDecoderConfig::new().decode(ff.data()).unwrap();
+    assert_eq!(ff_dec.pixel_format(), &PixelFormat::RGBA16_SRGB);
+    assert_eq!(
+        ff_dec.pixels().row(0),
+        bytemuck::cast_slice(&[1000u16, 20000, 65000, 65535])
+    );
+
+    // Lossless conversion still enforces max_memory_bytes before allocating the staging buffer.
+    let big_gray = vec![42u8; 64 * 64];
+    assert!(
+        QoiEncoderConfig::new()
+            .job()
+            .with_limits(ResourceLimits::none().with_max_memory(100))
+            .encoder()
+            .unwrap()
+            .encode(PixelView::from_bytes(&big_gray, 64, 64, PixelFormat::GRAY8_SRGB).unwrap())
+            .is_err(),
+        "lossless encode conversion must respect max_memory_bytes"
+    );
+
+    // 2. Lossy conversions are STILL rejected even with `convert` enabled,
+    //    and the error points callers to explicit `ConvertPolicy::permissive()`.
+    let rgba16: [u16; 4] = [1000, 20000, 65000, 32768];
+    let rgba16_view = PixelView::from_samples(&rgba16, 1, 1, PixelFormat::RGBA16_SRGB).unwrap();
+    let rgbf32: [f32; 3] = [0.5, 0.25, 0.125];
+    let rgbf32_view = PixelView::from_samples(&rgbf32, 1, 1, PixelFormat::RGBF32_LINEAR).unwrap();
+    let rgba8_translucent = [10u8, 20, 30, 128];
+    let rgba8_view =
+        PixelView::from_bytes(&rgba8_translucent, 1, 1, PixelFormat::RGBA8_SRGB).unwrap();
+
+    for (label, res) in [
+        (
+            "bmp rgba16",
+            BmpEncoderConfig::new().encode(rgba16_view.clone()),
+        ),
+        (
+            "qoi rgba16",
+            QoiEncoderConfig::new().encode(rgba16_view.clone()),
+        ),
+        ("qoi rgbf32", QoiEncoderConfig::new().encode(rgbf32_view)),
+        (
+            "hdr translucent rgba8",
+            HdrEncoderConfig::new()
+                .with_sample_policy(HdrSamplePolicy::Quantize)
+                .encode(rgba8_view),
+        ),
+    ] {
+        let err = res.expect_err(&format!(
+            "{label}: lossy encode must still fail under `convert`"
+        ));
+        assert!(
+            matches!(
+                bitmap_err(&err),
+                Some(BitmapError::UnsupportedOperation(
+                    UnsupportedOperation::PixelFormat
+                ))
+            ),
+            "{label}: expected UnsupportedOperation::PixelFormat, got {err:?}"
+        );
+        let msg = err.to_string();
+        assert!(
+            msg.contains("ConvertPolicy::permissive()"),
+            "{label}: lossy error should point to `ConvertPolicy::permissive()`, got: {msg}"
+        );
+    }
+
+    // 3. Explicit lossy opt-in via `zenpixels-convert` (`ConvertPolicy::permissive()`) works end-to-end.
+    let converted = rgba16_view
+        .convert_to(&PixelFormat::RGB8_SRGB, &ConvertPolicy::permissive())
+        .expect("explicit permissive conversion from RGBA16 -> RGB8");
+    let bmp_lossy = BmpEncoderConfig::new()
+        .encode(converted.as_view())
+        .expect("encoding explicitly converted RGB8 BMP must succeed");
+    let bmp_lossy_dec = BmpDecoderConfig::new().decode(bmp_lossy.data()).unwrap();
+    assert_eq!(bmp_lossy_dec.pixel_format(), &PixelFormat::RGB8_SRGB);
 }

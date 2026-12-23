@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
-#![cfg(all(feature = "zencodec", feature = "bmp", feature = "qoi"))]
+#![cfg(all(feature = "bmp", feature = "qoi"))]
 
 use zenbitmaps::{BmpDecoderConfig, BmpEncoderConfig, QoiDecoderConfig, QoiEncoderConfig};
 use zencodec::advanced::MetadataFields;

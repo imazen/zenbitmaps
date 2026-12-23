@@ -168,7 +168,6 @@ impl Orientation {
         }
     }
 
-    #[cfg(feature = "zencodec")]
     pub(crate) fn streams_top_down(self) -> bool {
         !self.columns && !self.reverse_y
     }
@@ -689,7 +688,6 @@ pub(crate) fn flat_or_old_scanline(
     Err(at!(BitmapError::UnexpectedEof))
 }
 
-#[cfg(feature = "zencodec")]
 /// The most input bytes one scanline of width `w` can take: a new-style RLE
 /// marker plus four channels of single-pixel runs (2 bytes per pixel each),
 /// which exceeds a flat RGBE scanline (`4 * w`).

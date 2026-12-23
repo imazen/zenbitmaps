@@ -12,9 +12,8 @@ use whereat::At;
 ///
 /// ```
 /// use zenbitmaps::{decode, BitmapError};
-/// use enough::Unstoppable;
 ///
-/// match decode(b"not an image", Unstoppable) {
+/// match decode(b"not an image", None) {
 ///     Ok(_) => {}
 ///     Err(e) => {
 ///         // `e` is `At<BitmapError>`; the inner enum is `e.error()`.
@@ -26,12 +25,10 @@ pub type Result<T> = core::result::Result<T, At<BitmapError>>;
 
 /// Which kind of "unsupported" a [`BitmapError::UnsupportedVariant`] describes.
 ///
-/// Mirrors the origin-first split in zencodec's `UnsupportedImageKind` — when
-/// the `zencodec` feature is enabled, `CategorizedError::category()`
-/// maps [`Type`](Self::Type) to `ImageError::Unsupported(UnsupportedImageKind::Type)`
-/// and [`Feature`](Self::Feature) to `..::Feature` — but this enum has no
-/// dependency on `zencodec` itself, so it stays available in the bare
-/// (no-`zencodec`-feature) build too.
+/// Mirrors the origin-first split in `zencodec::UnsupportedImageKind`:
+/// `CategorizedError::category()` maps [`Type`](Self::Type) to
+/// `ImageError::Unsupported(UnsupportedImageKind::Type)` and
+/// [`Feature`](Self::Feature) to `..::Feature`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum UnsupportedKind {
@@ -102,7 +99,6 @@ pub enum BitmapError {
     Cancelled(StopReason),
 
     /// Unsupported codec operation.
-    #[cfg(feature = "zencodec")]
     #[error("{0}")]
     UnsupportedOperation(#[from] zencodec::UnsupportedOperation),
 }
@@ -137,7 +133,6 @@ impl From<StopReason> for BitmapError {
 /// `category_limit_exceeded_matches_every_real_site` test below locks every
 /// real template against this function, so a future wording change fails a
 /// test rather than silently miscategorizing.
-#[cfg(feature = "zencodec")]
 fn limit_kind_from_message(msg: &str) -> zencodec::errors::LimitKind {
     use zencodec::errors::LimitKind;
     if msg.starts_with("width ") {
@@ -155,7 +150,6 @@ fn limit_kind_from_message(msg: &str) -> zencodec::errors::LimitKind {
     }
 }
 
-#[cfg(feature = "zencodec")]
 impl zencodec::errors::CategorizedError for BitmapError {
     fn codec_name(&self) -> Option<&'static str> {
         Some("zenbitmaps")
@@ -216,7 +210,6 @@ impl zencodec::errors::CategorizedError for BitmapError {
 
             BitmapError::Cancelled(reason) => zencodec::ErrorCategory::Stopped(*reason),
 
-            #[cfg(feature = "zencodec")]
             BitmapError::UnsupportedOperation(op) => op.category(),
         }
     }
@@ -236,7 +229,6 @@ impl zencodec::errors::CategorizedError for BitmapError {
 /// `.map_err(CodecError::of)` instead — the orphan rule forbids a
 /// `From<At<BitmapError>>` impl here (`At` is not a fundamental type, so
 /// `At<BitmapError>` is not a local type).
-#[cfg(feature = "zencodec")]
 impl From<BitmapError> for At<zencodec::CodecError> {
     #[track_caller]
     fn from(e: BitmapError) -> Self {
@@ -245,7 +237,7 @@ impl From<BitmapError> for At<zencodec::CodecError> {
     }
 }
 
-#[cfg(all(test, feature = "zencodec"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use whereat::at;

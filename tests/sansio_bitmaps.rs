@@ -6,7 +6,7 @@
 //! one-shot decoder fails; bounded `max_buffer_rows` honored; `streams_before_eof`
 //! honest; and the testkit's contracts hold.
 
-#![cfg(all(feature = "zencodec", feature = "std"))]
+#![cfg(feature = "std")]
 
 #[path = "support/pixels.rs"]
 mod pixel_fixtures;
@@ -640,14 +640,11 @@ fn hdr_srgb_encoder_linearizes_one_shot_and_rows() {
     let mut rows = cfg.job().row_encoder(&decl).unwrap();
     rows.push_rows(pixels()).unwrap();
     assert_eq!(whole.data(), rows.finish().unwrap().data());
-    let raw = zenbitmaps::decode_hdr(
-        whole.data(),
-        &zenbitmaps::HdrDecoderConfig::new(),
-        Unstoppable,
-    )
-    .unwrap();
+    let raw = zenbitmaps::HdrDecoderConfig::new()
+        .decode(whole.data())
+        .unwrap();
     let r = f32::from_ne_bytes(
-        raw.as_view().as_contiguous_bytes().unwrap()[..4]
+        raw.pixels().as_contiguous_bytes().unwrap()[..4]
             .try_into()
             .unwrap(),
     );
@@ -1278,15 +1275,12 @@ fn bmp_rows_match_one_shot_and_hold_to_the_declaration() {
     // Gray8 is supported uniformly across direct, one-shot, and row encoders.
     let gray_data = noise((w * h) as usize, 24);
     let gray_view = PixelView::new(&gray_data, w, h, w as usize, &formats::GRAY8_SRGB).unwrap();
-    let gray_direct = zenbitmaps::encode_bmp(
-        gray_view.clone(),
-        &zenbitmaps::BmpEncoderConfig::new(),
-        Unstoppable,
-    )
-    .unwrap();
+    let gray_direct = zenbitmaps::BmpEncoderConfig::new()
+        .encode(gray_view.clone())
+        .unwrap();
     let mut gray_rows = row_enc(w, h, PixelFormat::GRAY8_SRGB).unwrap();
     gray_rows.push_rows(gray_view).unwrap();
-    assert_eq!(gray_rows.finish().unwrap().data(), gray_direct.as_slice());
+    assert_eq!(gray_rows.finish().unwrap().data(), gray_direct.data());
     assert!(
         row_enc(w, h, desc.clone()).unwrap().finish().is_err(),
         "finish without rows"
@@ -1340,6 +1334,7 @@ fn output_limit_enforced_on_both_paths() {
     );
 }
 
+#[cfg(feature = "convert")]
 fn assert_preferred_decode<C: DecoderConfig + 'static>(
     cfg: C,
     data: &[u8],
@@ -1410,6 +1405,7 @@ fn assert_preferred_decode<C: DecoderConfig + 'static>(
     }
 }
 
+#[cfg(feature = "convert")]
 #[test]
 fn preferred_decode_is_lossless_and_agrees_across_delivery_paths() {
     let p6 = b"P6\n2 1\n255\n\x14\x50\x8c\xb4\x28\x64";

@@ -1,6 +1,6 @@
 #![cfg(feature = "bmp")]
 
-use zenbitmaps::{BmpArray, Unstoppable, bmp};
+use zenbitmaps::{BmpArray, bmp};
 use zenpixels::{PixelFormat, PixelView};
 
 #[test]
@@ -18,13 +18,13 @@ fn os2_array_keeps_members_and_display_attributes() {
             (640, 480),
         ),
     ];
-    let bytes = bmp::encode_array(&images, Unstoppable).unwrap();
-    let array = BmpArray::parse(&bytes, Unstoppable).unwrap();
+    let bytes = bmp::encode_array(&images, None).unwrap();
+    let array = BmpArray::parse(&bytes, None).unwrap();
     assert_eq!(array.entries().len(), 2);
     assert_eq!(array.entries()[0].display_size(), (0, 0));
     assert_eq!(array.entries()[1].display_size(), (640, 480));
     for (index, (image, _)) in images.iter().enumerate() {
-        let decoded = array.decode(index, None, Unstoppable).unwrap();
+        let decoded = array.decode(index, None, None).unwrap();
         assert_eq!(decoded.format(), &format);
         assert_eq!(
             decoded.as_view().as_contiguous_bytes(),
@@ -34,8 +34,8 @@ fn os2_array_keeps_members_and_display_attributes() {
 
     let mut invalid = bytes.clone();
     invalid[6..10].copy_from_slice(&14u32.to_le_bytes());
-    assert!(BmpArray::parse(&invalid, Unstoppable).is_err());
-    assert!(array.decode(2, None, Unstoppable).is_err());
+    assert!(BmpArray::parse(&invalid, None).is_err());
+    assert!(array.decode(2, None, None).is_err());
 }
 
 #[test]
@@ -55,14 +55,11 @@ fn os2_array_bounds_implicit_palettes_by_the_next_header() {
         bytes.extend_from_slice(&[30, 20, 10, 60, 50, 40]);
     }
     bytes.extend_from_slice(&[0, 1, 0, 0, 1, 0, 0, 0]);
-    let array = BmpArray::parse(&bytes, Unstoppable).unwrap();
+    let array = BmpArray::parse(&bytes, None).unwrap();
     for (index, expected) in [[10, 20, 30, 40, 50, 60], [40, 50, 60, 10, 20, 30]]
         .into_iter()
         .enumerate()
     {
-        assert_eq!(
-            array.decode(index, None, Unstoppable).unwrap().row(0),
-            expected
-        );
+        assert_eq!(array.decode(index, None, None).unwrap().row(0), expected);
     }
 }

@@ -1,4 +1,4 @@
-#![cfg(all(feature = "bmp", feature = "zencodec"))]
+#![cfg(feature = "bmp")]
 
 use zenbitmaps::BmpEncoderConfig;
 use zencodec::ResourceLimits;

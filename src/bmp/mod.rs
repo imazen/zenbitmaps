@@ -1,10 +1,10 @@
 //! Full BMP image format decoder and encoder.
 //!
-//! Use top-level [`crate::encode_bmp`], [`crate::decode_bmp`],
-//! [`crate::BmpEncoderConfig`], and [`crate::BmpDecoderConfig`] for standard BMP
-//! encoding and decoding. Specialized BMP operations (metadata probing, native
-//! BGR decode, calibrated/linked color resolution, indexed/bitfields/OS/2 writers,
-//! and BMP arrays) live in this module.
+//! Use top-level [`crate::BmpEncoderConfig`] and [`crate::BmpDecoderConfig`]
+//! (via `EncoderConfig::encode` / `DecoderConfig::decode` or `.job()`) for
+//! standard BMP encoding and decoding. Specialized BMP operations (metadata
+//! probing, native BGR decode, calibrated/linked color resolution,
+//! indexed/bitfields/OS/2 writers, and BMP arrays) live in this module.
 
 pub(crate) mod array;
 pub(crate) mod color;
@@ -38,12 +38,11 @@ use zenpixels::{PixelBuf, PixelFormat, PixelView};
 /// bottom-up row order, physical resolution (`pels_per_meter`), and active
 /// RGB ICC profiles (V5).
 ///
-/// With the `zencodec` feature enabled, also implements `zencodec::encode::EncoderConfig`.
+/// Implements [`zencodec::encode::EncoderConfig`].
 #[derive(Clone, Debug)]
 pub struct BmpEncoderConfig {
     pub(crate) options: BmpRasterOptions,
     pub(crate) limits: Option<Limits>,
-    #[cfg(feature = "zencodec")]
     pub(crate) decode_complexity: Option<zencodec::encode::DecodeComplexity>,
 }
 
@@ -59,7 +58,6 @@ impl BmpEncoderConfig {
         Self {
             options: BmpRasterOptions::new(),
             limits: None,
-            #[cfg(feature = "zencodec")]
             decode_complexity: None,
         }
     }
@@ -113,10 +111,10 @@ impl BmpEncoderConfig {
         bytes: &[u8],
         width: u32,
         height: u32,
-        stop: impl Stop,
+        stop: Option<&dyn Stop>,
     ) -> crate::Result<Vec<u8>> {
         let view = packed_byte_view(bytes, width, height, PixelFormat::RGB8_SRGB)?;
-        encode_with_config(view, self, &stop)
+        encode_with_config(view, self, stop.unwrap_or(&enough::Unstoppable))
     }
 
     /// Encode tightly packed 8-bit sRGB straight-alpha RGBA bytes (`4 * width * height`)
@@ -128,16 +126,16 @@ impl BmpEncoderConfig {
         bytes: &[u8],
         width: u32,
         height: u32,
-        stop: impl Stop,
+        stop: Option<&dyn Stop>,
     ) -> crate::Result<Vec<u8>> {
         let view = packed_byte_view(bytes, width, height, PixelFormat::RGBA8_SRGB)?;
-        encode_with_config(view, self, &stop)
+        encode_with_config(view, self, stop.unwrap_or(&enough::Unstoppable))
     }
 }
 
 /// Decoding configuration for BMP format.
 ///
-/// With the `zencodec` feature enabled, also implements `zencodec::decode::DecoderConfig`.
+/// Implements [`zencodec::decode::DecoderConfig`].
 #[derive(Clone, Debug)]
 pub struct BmpDecoderConfig {
     pub(crate) limits: Option<Limits>,
@@ -201,23 +199,6 @@ pub(crate) fn encode_with_config(
     let out = encode::encode_view(pixels, config.options, stop)?;
     crate::limits::check_encode_memory(out.len(), config.limits.as_ref())?;
     Ok(out)
-}
-
-pub(crate) fn decode_with_config(
-    data: &[u8],
-    config: &BmpDecoderConfig,
-    stop: &dyn Stop,
-) -> crate::Result<PixelBuf> {
-    #[cfg(any(feature = "dib-png", feature = "dib-jpeg"))]
-    {
-        crate::embedded::stop_check(stop)?;
-        if let Some(pixels) = crate::dib::decode_embedded_bmp(data, config.limits.as_ref(), stop)? {
-            return Ok(pixels);
-        }
-    }
-    decode_with_permissiveness(data, config.limits.as_ref(), config.permissiveness, stop)?
-        .into_pixel_buf()
-        .map_err(buffer_error)
 }
 
 /// Metadata extracted from a BMP file header.
@@ -438,24 +419,24 @@ pub fn probe(data: &[u8]) -> crate::Result<BmpMetadata> {
 pub fn decode_native(
     data: &[u8],
     limits: Option<&Limits>,
-    stop: impl Stop,
+    stop: Option<&dyn Stop>,
 ) -> crate::Result<PixelBuf> {
-    decode_native_internal(data, limits, &stop)?
+    decode_native_internal(data, limits, stop.unwrap_or(&enough::Unstoppable))?
         .into_pixel_buf()
         .map_err(buffer_error)
 }
 
 /// Read a calibrated or linked BMP color reference without loading a profile.
-pub fn inspect_color_reference(
-    data: &[u8],
-    stop: impl Stop,
-) -> crate::Result<Option<BmpColorReference<'_>>> {
+pub fn inspect_color_reference<'a>(
+    data: &'a [u8],
+    stop: Option<&dyn Stop>,
+) -> crate::Result<Option<BmpColorReference<'a>>> {
+    let stop = stop.unwrap_or(&enough::Unstoppable);
     #[cfg(any(feature = "dib-png", feature = "dib-jpeg"))]
-    if let Some(reference) = crate::dib::inspect_embedded_bmp_reference(data, &stop)? {
+    if let Some(reference) = crate::dib::inspect_embedded_bmp_reference(data, stop)? {
         return Ok(reference);
     }
-    let header =
-        decode::parse_bmp_header_with_stop(data, crate::limits::DEFAULT_MAX_PIXELS, &stop)?;
+    let header = decode::parse_bmp_header_with_stop(data, crate::limits::DEFAULT_MAX_PIXELS, stop)?;
     Ok(header.color.reference(data))
 }
 
@@ -465,14 +446,15 @@ pub fn inspect_color_reference(
 pub fn decode_resolving_color(
     data: &[u8],
     limits: Option<&Limits>,
-    stop: impl Stop,
+    stop: Option<&dyn Stop>,
     resolve: impl FnOnce(BmpColorReference<'_>) -> crate::Result<Option<alloc::sync::Arc<[u8]>>>,
 ) -> crate::Result<PixelBuf> {
+    let stop = stop.unwrap_or(&enough::Unstoppable);
     #[cfg(any(feature = "dib-png", feature = "dib-jpeg"))]
     let resolve = {
         let mut resolver = Some(resolve);
         if let Some(pixels) =
-            crate::dib::decode_embedded_bmp_resolving(data, limits, &stop, |reference| {
+            crate::dib::decode_embedded_bmp_resolving(data, limits, stop, |reference| {
                 resolver.take().expect("resolver invoked at most once")(reference)
             })?
         {
@@ -485,7 +467,7 @@ pub fn decode_resolving_color(
         limits,
         BmpPermissiveness::Standard,
         AllocPref::CodecDefault,
-        &stop,
+        stop,
     )?;
     if let Some(reference) = header.color.reference(data)
         && let Some(profile) = resolve(reference)?
@@ -523,10 +505,10 @@ pub fn decode_resolving_color(
 pub fn encode_color_reference(
     pixels: PixelView<'_>,
     reference: BmpColorReference<'_>,
-    stop: impl Stop,
+    stop: Option<&dyn Stop>,
 ) -> crate::Result<Vec<u8>> {
     crate::require_display_order(&pixels)?;
-    encode::encode_color_reference(pixels, reference, &stop)
+    encode::encode_color_reference(pixels, reference, stop.unwrap_or(&enough::Unstoppable))
 }
 
 /// Encode explicit U8 palette indices and a one-row RGB8 or BGR8 sRGB palette.
@@ -535,33 +517,33 @@ pub fn encode_indexed(
     palette: PixelView<'_>,
     encoding: BmpIndexEncoding,
     options: BmpRasterOptions,
-    stop: impl Stop,
+    stop: Option<&dyn Stop>,
 ) -> crate::Result<Vec<u8>> {
     crate::require_display_order(&indices)?;
     crate::require_display_order(&palette)?;
-    variants::encode_indexed(indices, palette, encoding, options, &stop)
+    variants::encode_indexed(
+        indices,
+        palette,
+        encoding,
+        options,
+        stop.unwrap_or(&enough::Unstoppable),
+    )
 }
 
 /// Encode sRGB RGB or straight RGBA in a U16 or U32 bitfield pixel layout.
 pub fn encode_bitfields(
     pixels: PixelView<'_>,
     options: BmpRasterOptions,
-    stop: impl Stop,
+    stop: Option<&dyn Stop>,
 ) -> crate::Result<Vec<u8>> {
     crate::require_display_order(&pixels)?;
-    variants::encode_bitfields(pixels, options, &stop)
+    variants::encode_bitfields(pixels, options, stop.unwrap_or(&enough::Unstoppable))
 }
 
 /// Encode an OS/2 2.x BMP with 24-bit run-length compression.
-pub fn encode_os2_rle24(pixels: PixelView<'_>, stop: impl Stop) -> crate::Result<Vec<u8>> {
+pub fn encode_os2_rle24(pixels: PixelView<'_>, stop: Option<&dyn Stop>) -> crate::Result<Vec<u8>> {
     crate::require_display_order(&pixels)?;
-    rle24::encode(pixels, &stop)
-}
-
-/// Encode a black-and-white Gray8 sRGB view using OS/2 Huffman compression.
-pub fn encode_os2_huffman(pixels: PixelView<'_>, stop: impl Stop) -> crate::Result<Vec<u8>> {
-    crate::require_display_order(&pixels)?;
-    huffman::encode(pixels, &stop)
+    rle24::encode(pixels, stop.unwrap_or(&enough::Unstoppable))
 }
 
 /// Encode a classic BMP for internal wire tests.

@@ -10,7 +10,6 @@
     feature = "tga",
     feature = "hdr"
 ))]
-#![cfg(feature = "zencodec")]
 
 #[path = "support/pixels.rs"]
 mod pixel_fixtures;
@@ -254,7 +253,7 @@ fn every_format_polls_the_retained_and_borrowed_pulse() {
     }
 }
 
-#[cfg(feature = "pnm")]
+#[cfg(all(feature = "pnm", feature = "convert"))]
 #[test]
 fn negotiated_decode_polls_within_a_wide_row() {
     let data = crate::pixel_fixtures::encode_ppm(

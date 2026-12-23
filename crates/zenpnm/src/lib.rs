@@ -3,13 +3,12 @@
 #![doc = include_str!("../README.md")]
 
 pub use zenbitmaps::{
-    At, BitmapError, Limits, PamInfo, PfmByteOrder, PfmOptions, PfmScaleConvention, PnmAlphaPolicy,
-    PnmDecoderConfig, PnmEncoderConfig, PnmGrayPolicy, PnmIntegerOptions, PnmSamplePolicy,
-    PnmTransfer, PnmVariant, Result, Stop, Unstoppable, UnsupportedKind, decode_pnm, encode_pnm,
-    pnm,
+    At, BitmapError, CodecError, Decode, DecodeJob, DecodeOutput, DecoderConfig, EncodeJob,
+    EncodeOutput, Encoder, EncoderConfig, Limits, PamInfo, PfmByteOrder, PfmOptions,
+    PfmScaleConvention, PnmAlphaPolicy, PnmDecodeJob, PnmDecoder, PnmDecoderConfig, PnmEncodeJob,
+    PnmEncoder, PnmEncoderConfig, PnmGrayPolicy, PnmIntegerOptions, PnmRowEncoder, PnmSamplePolicy,
+    PnmTransfer, PnmVariant, ResourceLimits, Result, RowEncoder, SharedPulse, Stop, Unstoppable,
+    UnsupportedKind, pnm, zencodec,
 };
-
-#[cfg(feature = "zencodec")]
-pub use zenbitmaps::{PnmDecodeJob, PnmDecoder, PnmEncodeJob, PnmEncoder, PnmRowEncoder};
 
 pub use zenpixels;

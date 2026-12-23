@@ -1,7 +1,7 @@
 //! Embedded JPEG and PNG payloads in Windows device-independent bitmaps.
 //!
 //! GDI accepts the bitmap information header and compressed payload separately.
-//! For a file that includes the BMP file header, use [`crate::decode_bmp`].
+//! For a file that includes the BMP file header, use [`crate::BmpDecoderConfig`].
 
 use alloc::{sync::Arc, vec::Vec};
 use whereat::at;
@@ -346,10 +346,11 @@ pub fn decode_dib(
     header: &[u8],
     payload: &[u8],
     limits: Option<&Limits>,
-    stop: impl Stop,
+    stop: Option<&dyn Stop>,
 ) -> Result<PixelBuf> {
-    stop_check(&stop)?;
-    Header::parse(header)?.decode(header, payload, limits, &stop, |_| Ok(None))
+    let stop = stop.unwrap_or(&enough::Unstoppable);
+    stop_check(stop)?;
+    Header::parse(header)?.decode(header, payload, limits, stop, |_| Ok(None))
 }
 
 /// Read a linked profile name or calibrated RGB values from a compressed DIB.
@@ -365,11 +366,12 @@ pub fn decode_dib_resolving_color(
     header: &[u8],
     payload: &[u8],
     limits: Option<&Limits>,
-    stop: impl Stop,
+    stop: Option<&dyn Stop>,
     resolve: impl FnOnce(BmpColorReference<'_>) -> Result<Option<Arc<[u8]>>>,
 ) -> Result<PixelBuf> {
-    stop_check(&stop)?;
-    Header::parse(header)?.decode(header, payload, limits, &stop, resolve)
+    let stop = stop.unwrap_or(&enough::Unstoppable);
+    stop_check(stop)?;
+    Header::parse(header)?.decode(header, payload, limits, stop, resolve)
 }
 
 fn unsupported_outer() -> crate::At<BitmapError> {
@@ -384,13 +386,10 @@ pub(crate) struct EmbeddedBmpProbe {
     pub(crate) width: u32,
     pub(crate) height: u32,
     pub(crate) pixel_format: PixelFormat,
-    #[cfg(feature = "zencodec")]
     pub(crate) bit_depth: u8,
-    #[cfg(feature = "zencodec")]
     pub(crate) has_alpha: bool,
     pub(crate) x_pels_per_meter: u32,
     pub(crate) y_pels_per_meter: u32,
-    #[cfg(feature = "zencodec")]
     pub(crate) is_png: bool,
 }
 
@@ -437,7 +436,6 @@ pub(crate) fn inspect_embedded_bmp_inventory(data: &[u8]) -> Option<Result<Embed
     })())
 }
 
-#[cfg(feature = "zencodec")]
 pub(crate) fn inspect_embedded_bmp_prefix(
     prefix: &[u8],
 ) -> Option<Result<(u32, u32, Compression)>> {
@@ -575,20 +573,14 @@ pub(crate) fn probe_embedded_bmp(
         check_output_size(out_bytes, Some(lim))?;
     }
 
-    #[cfg(not(feature = "zencodec"))]
-    let _ = (bit_depth, has_alpha, is_png);
-
     Ok(Some(EmbeddedBmpProbe {
         width,
         height,
         pixel_format: format,
-        #[cfg(feature = "zencodec")]
         bit_depth,
-        #[cfg(feature = "zencodec")]
         has_alpha,
         x_pels_per_meter,
         y_pels_per_meter,
-        #[cfg(feature = "zencodec")]
         is_png,
     }))
 }
@@ -667,10 +659,11 @@ pub fn compressed_dib_header(
     compression: Compression,
     payload: &[u8],
     limits: Option<&Limits>,
-    stop: impl Stop,
+    stop: Option<&dyn Stop>,
 ) -> Result<[u8; 40]> {
-    stop_check(&stop)?;
-    let (width, height) = compression.dimensions(payload, &stop)?;
+    let stop = stop.unwrap_or(&enough::Unstoppable);
+    stop_check(stop)?;
+    let (width, height) = compression.dimensions(payload, stop)?;
     dimensions_match((width, height), (width, height), limits)?;
     let width = i32::try_from(width).map_err(|_| bad_header("DIB width exceeds i32"))?;
     let height = i32::try_from(height).map_err(|_| bad_header("DIB height exceeds i32"))?;
@@ -692,7 +685,7 @@ pub fn wrap_bmp(
     compression: Compression,
     payload: &[u8],
     limits: Option<&Limits>,
-    stop: impl Stop,
+    stop: Option<&dyn Stop>,
 ) -> Result<Vec<u8>> {
     let header = compressed_dib_header(compression, payload, limits, stop)?;
     wrap(&header, payload, &[], limits)
@@ -706,17 +699,18 @@ pub fn wrap_bmp_with_profile(
     profile: &[u8],
     intent: zenpixels::RenderingIntent,
     limits: Option<&Limits>,
-    stop: impl Stop,
+    stop: Option<&dyn Stop>,
 ) -> Result<Vec<u8>> {
-    let base = compressed_dib_header(compression, payload, limits, &stop)?;
-    if payload_declares_color(compression, payload, &stop)? {
+    let base = compressed_dib_header(compression, payload, limits, stop)?;
+    let stop = stop.unwrap_or(&enough::Unstoppable);
+    if payload_declares_color(compression, payload, stop)? {
         return Err(bad_data(
             "the compressed payload already declares its color space",
         ));
     }
     let gray = match compression {
         #[cfg(feature = "dib-jpeg")]
-        Compression::Jpeg => jpeg::probe(payload, &stop)?.gray,
+        Compression::Jpeg => jpeg::probe(payload, stop)?.gray,
         #[cfg(feature = "dib-png")]
         Compression::Png => matches!(
             *payload
@@ -761,10 +755,11 @@ pub fn wrap_bmp_with_color_reference(
     payload: &[u8],
     reference: BmpColorReference<'_>,
     limits: Option<&Limits>,
-    stop: impl Stop,
+    stop: Option<&dyn Stop>,
 ) -> Result<Vec<u8>> {
-    let base = compressed_dib_header(compression, payload, limits, &stop)?;
-    if payload_declares_color(compression, payload, &stop)? {
+    let base = compressed_dib_header(compression, payload, limits, stop)?;
+    let stop = stop.unwrap_or(&enough::Unstoppable);
+    if payload_declares_color(compression, payload, stop)? {
         return Err(bad_data(
             "the compressed payload already declares its color space",
         ));

@@ -1,5 +1,5 @@
 # zenbitmaps public API — additions from non-default features
-# features: all,bmp,dib-jpeg,dib-png,farbfeld,hdr,ico,imgref,inventory,pnm,qoi,rgb,simd,std,tga,zencodec
+# features: all,bmp,convert,dib-jpeg,dib-png,farbfeld,hdr,ico,imgref,inventory,pnm,qoi,rgb,simd,std,tga
 # (regenerated on every `cargo test` by zenutils-apidoc; ZEN_API_DOC=check verifies, =off skips).
 # Encodings: crate-name prefix stripped; auto traits collapse to a
 # count + exceptions; trait impls collapse to one roster line per
@@ -12,24 +12,24 @@
 #   pub modules                                 5
 #   pub types (struct/enum/trait/alias)       126
 #   pub consts/statics                        175
-#   free functions                             45
+#   free functions                             31
 #   inherent methods                          165
 #   struct fields                              28
-#   enum variants                             109
+#   enum variants                             108
 #   re-exports                                  1
-#   trait roster entries (type × trait)       266
+#   trait roster entries (type × trait)       263
 #   auto-trait-complete types                  47
 #   auto-trait exceptions                      39
 #
 # per-module pub lines:
-#   (root)                          442
-#   bmp                              54
+#   (root)                          427
+#   bmp                              53
 #   dib                              10
 #   ico                              43
-#   pnm                              67
+#   pnm                              68
 #   tga                              38
 
-## items (552 lines)
+## items (537 lines)
 
 pub mod bmp
 pub bmp::BmpColorReference::Calibrated(BmpCalibration)
@@ -47,9 +47,9 @@ pub bmp::BmpIndexEncoding::Rle8
 pub bmp::BmpPermissiveness::Permissive
 pub bmp::BmpPermissiveness::Standard
 pub bmp::BmpPermissiveness::Strict
-pub fn BmpArray<'a>::decode(&self, usize, core::option::Option<&Limits>, impl enough::Stop) -> Result<zenpixels::pixel::buf::PixelBuf>
+pub fn BmpArray<'a>::decode(&self, usize, core::option::Option<&Limits>, core::option::Option<&dyn enough::Stop>) -> Result<zenpixels::pixel::buf::PixelBuf>
 pub fn BmpArray<'a>::entries(&self) -> &[BmpArrayEntry]
-pub fn BmpArray<'a>::parse(&'a [u8], impl enough::Stop) -> Result<Self>
+pub fn BmpArray<'a>::parse(&'a [u8], core::option::Option<&dyn enough::Stop>) -> Result<Self>
 pub fn BmpArrayEntry::display_size(&self) -> (u16, u16)
 pub const fn BmpCalibration::endpoints(self) -> [[i32; 3]; 3] [also: (root)]
 pub const fn BmpCalibration::gamma(self) -> [u32; 3] [also: (root)]
@@ -61,8 +61,8 @@ pub const fn bmp::BmpDecoderConfig::new() -> Self [also: (root)]
 pub const fn bmp::BmpDecoderConfig::permissiveness(&self) -> BmpPermissiveness [also: (root)]
 pub fn bmp::BmpDecoderConfig::with_limits(self, Limits) -> Self
 pub const fn bmp::BmpDecoderConfig::with_permissiveness(self, BmpPermissiveness) -> Self [also: (root)]
-pub fn bmp::BmpEncoderConfig::encode_rgb8_srgb(&self, &[u8], u32, u32, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
-pub fn bmp::BmpEncoderConfig::encode_rgba8_srgb(&self, &[u8], u32, u32, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
+pub fn bmp::BmpEncoderConfig::encode_rgb8_srgb(&self, &[u8], u32, u32, core::option::Option<&dyn enough::Stop>) -> Result<alloc::vec::Vec<u8>>
+pub fn bmp::BmpEncoderConfig::encode_rgba8_srgb(&self, &[u8], u32, u32, core::option::Option<&dyn enough::Stop>) -> Result<alloc::vec::Vec<u8>>
 pub fn bmp::BmpEncoderConfig::limits(&self) -> core::option::Option<&Limits>
 pub const fn bmp::BmpEncoderConfig::new() -> Self [also: (root)]
 pub const fn bmp::BmpEncoderConfig::raster_options(&self) -> BmpRasterOptions [also: (root)]
@@ -81,27 +81,26 @@ pub const fn BmpRasterOptions::new() -> Self [also: (root)]
 pub const fn BmpRasterOptions::with_gray_encoding(self, BmpGrayEncoding) -> Self [also: (root)]
 pub const fn BmpRasterOptions::with_pels_per_meter(self, u32, u32) -> Self [also: (root)]
 pub const fn BmpRasterOptions::with_top_down(self, bool) -> Self [also: (root)]
-pub fn bmp::decode_native(&[u8], core::option::Option<&Limits>, impl enough::Stop) -> Result<zenpixels::pixel::buf::PixelBuf>
-pub fn bmp::decode_resolving_color(&[u8], core::option::Option<&Limits>, impl enough::Stop, impl core::ops::function::FnOnce(BmpColorReference<'_>) -> Result<core::option::Option<alloc::rcs::arc::Arc<[u8]>>>) -> Result<zenpixels::pixel::buf::PixelBuf>
-pub fn bmp::encode_array(&[(zenpixels::pixel::view::PixelView<'_>, (u16, u16))], impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
-pub fn bmp::encode_bitfields(zenpixels::pixel::view::PixelView<'_>, BmpRasterOptions, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
-pub fn bmp::encode_color_reference(zenpixels::pixel::view::PixelView<'_>, BmpColorReference<'_>, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
-pub fn bmp::encode_indexed(zenpixels::pixel::view::PixelView<'_>, zenpixels::pixel::view::PixelView<'_>, BmpIndexEncoding, BmpRasterOptions, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
-pub fn bmp::encode_os2_huffman(zenpixels::pixel::view::PixelView<'_>, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
-pub fn bmp::encode_os2_rle24(zenpixels::pixel::view::PixelView<'_>, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
-pub fn bmp::inspect_color_reference(&[u8], impl enough::Stop) -> Result<core::option::Option<BmpColorReference<'_>>>
+pub fn bmp::decode_native(&[u8], core::option::Option<&Limits>, core::option::Option<&dyn enough::Stop>) -> Result<zenpixels::pixel::buf::PixelBuf>
+pub fn bmp::decode_resolving_color(&[u8], core::option::Option<&Limits>, core::option::Option<&dyn enough::Stop>, impl core::ops::function::FnOnce(BmpColorReference<'_>) -> Result<core::option::Option<alloc::rcs::arc::Arc<[u8]>>>) -> Result<zenpixels::pixel::buf::PixelBuf>
+pub fn bmp::encode_array(&[(zenpixels::pixel::view::PixelView<'_>, (u16, u16))], core::option::Option<&dyn enough::Stop>) -> Result<alloc::vec::Vec<u8>>
+pub fn bmp::encode_bitfields(zenpixels::pixel::view::PixelView<'_>, BmpRasterOptions, core::option::Option<&dyn enough::Stop>) -> Result<alloc::vec::Vec<u8>>
+pub fn bmp::encode_color_reference(zenpixels::pixel::view::PixelView<'_>, BmpColorReference<'_>, core::option::Option<&dyn enough::Stop>) -> Result<alloc::vec::Vec<u8>>
+pub fn bmp::encode_indexed(zenpixels::pixel::view::PixelView<'_>, zenpixels::pixel::view::PixelView<'_>, BmpIndexEncoding, BmpRasterOptions, core::option::Option<&dyn enough::Stop>) -> Result<alloc::vec::Vec<u8>>
+pub fn bmp::encode_os2_rle24(zenpixels::pixel::view::PixelView<'_>, core::option::Option<&dyn enough::Stop>) -> Result<alloc::vec::Vec<u8>>
+pub fn bmp::inspect_color_reference<'a>(&'a [u8], core::option::Option<&dyn enough::Stop>) -> Result<core::option::Option<BmpColorReference<'a>>>
 pub fn bmp::probe(&[u8]) -> Result<bmp::BmpMetadata>
 pub mod dib
 #[non_exhaustive] pub enum dib::Compression
 pub dib::Compression::Jpeg
 pub dib::Compression::Png
-pub fn dib::compressed_dib_header(dib::Compression, &[u8], core::option::Option<&Limits>, impl enough::Stop) -> Result<[u8; 40]>
-pub fn dib::decode_dib(&[u8], &[u8], core::option::Option<&Limits>, impl enough::Stop) -> Result<zenpixels::pixel::buf::PixelBuf>
-pub fn dib::decode_dib_resolving_color(&[u8], &[u8], core::option::Option<&Limits>, impl enough::Stop, impl core::ops::function::FnOnce(BmpColorReference<'_>) -> Result<core::option::Option<alloc::rcs::arc::Arc<[u8]>>>) -> Result<zenpixels::pixel::buf::PixelBuf>
+pub fn dib::compressed_dib_header(dib::Compression, &[u8], core::option::Option<&Limits>, core::option::Option<&dyn enough::Stop>) -> Result<[u8; 40]>
+pub fn dib::decode_dib(&[u8], &[u8], core::option::Option<&Limits>, core::option::Option<&dyn enough::Stop>) -> Result<zenpixels::pixel::buf::PixelBuf>
+pub fn dib::decode_dib_resolving_color(&[u8], &[u8], core::option::Option<&Limits>, core::option::Option<&dyn enough::Stop>, impl core::ops::function::FnOnce(BmpColorReference<'_>) -> Result<core::option::Option<alloc::rcs::arc::Arc<[u8]>>>) -> Result<zenpixels::pixel::buf::PixelBuf>
 pub fn dib::inspect_dib_color_reference(&[u8]) -> Result<core::option::Option<BmpColorReference<'_>>>
-pub fn dib::wrap_bmp(dib::Compression, &[u8], core::option::Option<&Limits>, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
-pub fn dib::wrap_bmp_with_color_reference(dib::Compression, &[u8], BmpColorReference<'_>, core::option::Option<&Limits>, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
-pub fn dib::wrap_bmp_with_profile(dib::Compression, &[u8], &[u8], zenpixels::color::RenderingIntent, core::option::Option<&Limits>, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
+pub fn dib::wrap_bmp(dib::Compression, &[u8], core::option::Option<&Limits>, core::option::Option<&dyn enough::Stop>) -> Result<alloc::vec::Vec<u8>>
+pub fn dib::wrap_bmp_with_color_reference(dib::Compression, &[u8], BmpColorReference<'_>, core::option::Option<&Limits>, core::option::Option<&dyn enough::Stop>) -> Result<alloc::vec::Vec<u8>>
+pub fn dib::wrap_bmp_with_profile(dib::Compression, &[u8], &[u8], zenpixels::color::RenderingIntent, core::option::Option<&Limits>, core::option::Option<&dyn enough::Stop>) -> Result<alloc::vec::Vec<u8>>
 pub mod ico
 pub use ico::SharedPulse
 #[non_exhaustive] pub enum ico::IcoEntry<'a>
@@ -126,7 +125,7 @@ pub ico::IcoEntrySelection::BestFit::width: u32
 pub ico::IcoEntrySelection::Index(u16)
 pub ico::IcoEntrySelection::Largest
 pub struct ico::Ico<'a>
-pub fn ico::Ico<'a>::decode(&self, u16, core::option::Option<&Limits>, impl enough::Stop) -> Result<zenpixels::pixel::buf::PixelBuf>
+pub fn ico::Ico<'a>::decode(&self, u16, core::option::Option<&Limits>, core::option::Option<&dyn enough::Stop>) -> Result<zenpixels::pixel::buf::PixelBuf>
 pub fn ico::Ico<'a>::dimensions(&self, u16) -> Result<(u32, u32)>
 pub const fn ico::Ico<'a>::entry_count(&self) -> u16
 pub fn ico::Ico<'a>::parse(&'a [u8]) -> Result<Self>
@@ -136,7 +135,7 @@ pub const fn ico::IcoDecoderConfig::new() -> Self [also: (root)]
 pub const fn ico::IcoDecoderConfig::selection(&self) -> ico::IcoEntrySelection [also: (root)]
 pub fn ico::IcoDecoderConfig::with_limits(self, Limits) -> Self
 pub const fn ico::IcoDecoderConfig::with_selection(self, ico::IcoEntrySelection) -> Self [also: (root)]
-pub fn ico::IcoEncoderConfig::encode_rgba8_srgb(&self, &[u8], u32, u32, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
+pub fn ico::IcoEncoderConfig::encode_rgba8_srgb(&self, &[u8], u32, u32, core::option::Option<&dyn enough::Stop>) -> Result<alloc::vec::Vec<u8>>
 pub const fn ico::IcoEncoderConfig::entry_format(&self) -> ico::IcoEntryFormat [also: (root)]
 pub fn ico::IcoEncoderConfig::limits(&self) -> core::option::Option<&Limits>
 pub const fn ico::IcoEncoderConfig::new() -> Self [also: (root)]
@@ -183,9 +182,9 @@ pub const fn pnm::PnmDecoderConfig::pfm_scale_convention(&self) -> PfmScaleConve
 pub const fn pnm::PnmDecoderConfig::with_integer_transfer(self, PnmTransfer) -> Self [also: (root)]
 pub fn pnm::PnmDecoderConfig::with_limits(self, Limits) -> Self
 pub const fn pnm::PnmDecoderConfig::with_pfm_scale_convention(self, PfmScaleConvention) -> Self [also: (root)]
-pub fn pnm::PnmEncoderConfig::encode_gray8_srgb(&self, &[u8], u32, u32, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
-pub fn pnm::PnmEncoderConfig::encode_rgb8_srgb(&self, &[u8], u32, u32, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
-pub fn pnm::PnmEncoderConfig::encode_rgba8_srgb(&self, &[u8], u32, u32, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
+pub fn pnm::PnmEncoderConfig::encode_gray8_srgb(&self, &[u8], u32, u32, core::option::Option<&dyn enough::Stop>) -> Result<alloc::vec::Vec<u8>>
+pub fn pnm::PnmEncoderConfig::encode_rgb8_srgb(&self, &[u8], u32, u32, core::option::Option<&dyn enough::Stop>) -> Result<alloc::vec::Vec<u8>>
+pub fn pnm::PnmEncoderConfig::encode_rgba8_srgb(&self, &[u8], u32, u32, core::option::Option<&dyn enough::Stop>) -> Result<alloc::vec::Vec<u8>>
 pub const fn pnm::PnmEncoderConfig::integer_options(&self) -> PnmIntegerOptions [also: (root)]
 pub fn pnm::PnmEncoderConfig::limits(&self) -> core::option::Option<&Limits>
 pub const fn pnm::PnmEncoderConfig::new() -> Self [also: (root)]
@@ -206,13 +205,14 @@ pub const fn PnmIntegerOptions::with_gray_policy(self, PnmGrayPolicy) -> Self [a
 pub const fn PnmIntegerOptions::with_maxval(self, core::num::nonzero::NonZeroU16) -> Self [also: (root)]
 pub const fn PnmIntegerOptions::with_sample_policy(self, PnmSamplePolicy) -> Self [also: (root)]
 pub const fn PnmIntegerOptions::with_transfer(self, PnmTransfer) -> Self [also: (root)]
-pub fn pnm::append_frame(&mut alloc::vec::Vec<u8>, zenpixels::pixel::view::PixelView<'_>, &pnm::PnmEncoderConfig, impl enough::Stop) -> Result<()>
-pub fn pnm::decode_codes(&[u8], core::option::Option<&Limits>, impl enough::Stop) -> Result<(zenpixels::pixel::buf::PixelBuf, u16)>
-pub fn pnm::decode_next<'a>(&'a [u8], &pnm::PnmDecoderConfig, impl enough::Stop) -> Result<core::option::Option<(zenpixels::pixel::PixelCow<'a>, &'a [u8])>>
-pub fn pnm::decode_pam_codes(&[u8], core::option::Option<&Limits>, impl enough::Stop) -> Result<(pnm::PamInfo, zenpixels::pixel::buf::PixelBuf)>
-pub fn pnm::decode_pam_next_codes(&mut &[u8], core::option::Option<&Limits>, impl enough::Stop) -> Result<core::option::Option<(pnm::PamInfo, zenpixels::pixel::buf::PixelBuf)>>
-pub fn pnm::encode_pam_code_rows(zenpixels::pixel::view::PixelView<'_>, u32, u16, &str, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
-pub fn pnm::encode_pam_codes(zenpixels::pixel::view::PixelView<'_>, u16, &str, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
+pub fn pnm::append_frame(&mut alloc::vec::Vec<u8>, zenpixels::pixel::view::PixelView<'_>, &pnm::PnmEncoderConfig, core::option::Option<&dyn enough::Stop>) -> Result<()>
+pub fn pnm::decode_borrowed<'a>(&'a [u8], &pnm::PnmDecoderConfig, core::option::Option<&dyn enough::Stop>) -> Result<zenpixels::pixel::PixelCow<'a>>
+pub fn pnm::decode_codes(&[u8], core::option::Option<&Limits>, core::option::Option<&dyn enough::Stop>) -> Result<(zenpixels::pixel::buf::PixelBuf, u16)>
+pub fn pnm::decode_next<'a>(&'a [u8], &pnm::PnmDecoderConfig, core::option::Option<&dyn enough::Stop>) -> Result<core::option::Option<(zenpixels::pixel::PixelCow<'a>, &'a [u8])>>
+pub fn pnm::decode_pam_codes(&[u8], core::option::Option<&Limits>, core::option::Option<&dyn enough::Stop>) -> Result<(pnm::PamInfo, zenpixels::pixel::buf::PixelBuf)>
+pub fn pnm::decode_pam_next_codes(&mut &[u8], core::option::Option<&Limits>, core::option::Option<&dyn enough::Stop>) -> Result<core::option::Option<(pnm::PamInfo, zenpixels::pixel::buf::PixelBuf)>>
+pub fn pnm::encode_pam_code_rows(zenpixels::pixel::view::PixelView<'_>, u32, u16, &str, core::option::Option<&dyn enough::Stop>) -> Result<alloc::vec::Vec<u8>>
+pub fn pnm::encode_pam_codes(zenpixels::pixel::view::PixelView<'_>, u16, &str, core::option::Option<&dyn enough::Stop>) -> Result<alloc::vec::Vec<u8>>
 pub fn pnm::inspect_pam(&[u8]) -> Result<pnm::PamInfo>
 pub mod tga
 pub tga::TgaCompression::RunLength
@@ -234,8 +234,8 @@ pub fn TgaDeveloperDirectory<'a>::is_empty(self) -> bool
 pub fn TgaDeveloperDirectory<'a>::len(self) -> usize
 pub fn tga::TgaEncoderConfig::author(&self) -> core::option::Option<&str>
 pub const fn tga::TgaEncoderConfig::compression(&self) -> TgaCompression [also: (root)]
-pub fn tga::TgaEncoderConfig::encode_rgb8_srgb(&self, &[u8], u32, u32, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
-pub fn tga::TgaEncoderConfig::encode_rgba8_srgb(&self, &[u8], u32, u32, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
+pub fn tga::TgaEncoderConfig::encode_rgb8_srgb(&self, &[u8], u32, u32, core::option::Option<&dyn enough::Stop>) -> Result<alloc::vec::Vec<u8>>
+pub fn tga::TgaEncoderConfig::encode_rgba8_srgb(&self, &[u8], u32, u32, core::option::Option<&dyn enough::Stop>) -> Result<alloc::vec::Vec<u8>>
 pub const fn tga::TgaEncoderConfig::extension(&self) -> bool [also: (root)]
 pub const fn tga::TgaEncoderConfig::gamma(&self) -> core::option::Option<(u16, u16)> [also: (root)]
 pub const fn tga::TgaEncoderConfig::interleave(&self) -> TgaInterleave [also: (root)]
@@ -274,11 +274,10 @@ pub fn TgaWriteOptions<'a>::with_interleave(self, TgaInterleave) -> Self
 pub fn TgaWriteOptions<'a>::with_metadata(self, TgaMetadata<'a>) -> Self
 pub fn TgaWriteOptions<'a>::with_origin(self, TgaOrigin) -> Self
 pub fn TgaWriteOptions<'a>::with_pixel_aspect_ratio(self, u16, u16) -> Self
-pub fn tga::encode_indexed(zenpixels::pixel::view::PixelView<'_>, zenpixels::pixel::view::PixelView<'_>, u16, TgaWriteOptions<'_>, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
-pub fn tga::encode_with_options(zenpixels::pixel::view::PixelView<'_>, TgaWriteOptions<'_>, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
+pub fn tga::encode_indexed(zenpixels::pixel::view::PixelView<'_>, zenpixels::pixel::view::PixelView<'_>, u16, TgaWriteOptions<'_>, core::option::Option<&dyn enough::Stop>) -> Result<alloc::vec::Vec<u8>>
+pub fn tga::encode_with_options(zenpixels::pixel::view::PixelView<'_>, TgaWriteOptions<'_>, core::option::Option<&dyn enough::Stop>) -> Result<alloc::vec::Vec<u8>>
 pub fn tga::inspect_developer(&[u8]) -> Result<core::option::Option<TgaDeveloperDirectory<'_>>>
 pub fn tga::inspect_extension(&[u8]) -> Result<core::option::Option<TgaExtension<'_>>>
-pub BitmapError::UnsupportedOperation(zencodec::capabilities::UnsupportedOperation)
 #[non_exhaustive] pub enum BmpColorReference<'a> [also: bmp]
 pub BmpColorReference::Calibrated(BmpCalibration)
 pub BmpColorReference::Linked
@@ -355,9 +354,9 @@ pub TgaOrigin::BottomRight
 pub TgaOrigin::TopLeft
 pub TgaOrigin::TopRight
 pub struct BmpArray<'a> [also: bmp]
-pub fn BmpArray<'a>::decode(&self, usize, core::option::Option<&Limits>, impl enough::Stop) -> Result<zenpixels::pixel::buf::PixelBuf>
+pub fn BmpArray<'a>::decode(&self, usize, core::option::Option<&Limits>, core::option::Option<&dyn enough::Stop>) -> Result<zenpixels::pixel::buf::PixelBuf>
 pub fn BmpArray<'a>::entries(&self) -> &[BmpArrayEntry]
-pub fn BmpArray<'a>::parse(&'a [u8], impl enough::Stop) -> Result<Self>
+pub fn BmpArray<'a>::parse(&'a [u8], core::option::Option<&dyn enough::Stop>) -> Result<Self>
 pub struct BmpArrayEntry [also: bmp]
 pub fn BmpArrayEntry::display_size(&self) -> (u16, u16)
 pub struct BmpCalibration [also: bmp]
@@ -371,8 +370,8 @@ pub struct BmpEncoder
 pub fn BmpEncoder::encode_rgb8_srgb(self, &[u8], u32, u32) -> core::result::Result<zencodec::output::EncodeOutput, whereat::at::At<zencodec::error::CodecError>>
 pub fn BmpEncoder::encode_rgba8_srgb(self, &[u8], u32, u32) -> core::result::Result<zencodec::output::EncodeOutput, whereat::at::At<zencodec::error::CodecError>>
 pub struct BmpEncoderConfig [also: bmp]
-pub fn bmp::BmpEncoderConfig::encode_rgb8_srgb(&self, &[u8], u32, u32, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
-pub fn bmp::BmpEncoderConfig::encode_rgba8_srgb(&self, &[u8], u32, u32, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
+pub fn bmp::BmpEncoderConfig::encode_rgb8_srgb(&self, &[u8], u32, u32, core::option::Option<&dyn enough::Stop>) -> Result<alloc::vec::Vec<u8>>
+pub fn bmp::BmpEncoderConfig::encode_rgba8_srgb(&self, &[u8], u32, u32, core::option::Option<&dyn enough::Stop>) -> Result<alloc::vec::Vec<u8>>
 pub fn bmp::BmpEncoderConfig::limits(&self) -> core::option::Option<&Limits>
 pub fn bmp::BmpEncoderConfig::with_limits(self, Limits) -> Self
 #[non_exhaustive] pub struct BmpMetadata [also: bmp]
@@ -395,8 +394,8 @@ pub struct FarbfeldEncoder
 pub fn FarbfeldEncoder::encode_rgba16_ne_srgb(self, &[u8], u32, u32) -> core::result::Result<zencodec::output::EncodeOutput, whereat::at::At<zencodec::error::CodecError>>
 pub fn FarbfeldEncoder::encode_rgba8_srgb(self, &[u8], u32, u32) -> core::result::Result<zencodec::output::EncodeOutput, whereat::at::At<zencodec::error::CodecError>>
 pub struct FarbfeldEncoderConfig
-pub fn FarbfeldEncoderConfig::encode_rgba16_ne_srgb(&self, &[u8], u32, u32, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
-pub fn FarbfeldEncoderConfig::encode_rgba8_srgb(&self, &[u8], u32, u32, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
+pub fn FarbfeldEncoderConfig::encode_rgba16_ne_srgb(&self, &[u8], u32, u32, core::option::Option<&dyn enough::Stop>) -> Result<alloc::vec::Vec<u8>>
+pub fn FarbfeldEncoderConfig::encode_rgba8_srgb(&self, &[u8], u32, u32, core::option::Option<&dyn enough::Stop>) -> Result<alloc::vec::Vec<u8>>
 pub fn FarbfeldEncoderConfig::limits(&self) -> core::option::Option<&Limits>
 pub const fn FarbfeldEncoderConfig::new() -> Self
 pub fn FarbfeldEncoderConfig::with_limits(self, Limits) -> Self
@@ -416,7 +415,7 @@ pub struct HdrEncoderConfig
 pub const fn HdrEncoderConfig::color_correction(&self) -> [f32; 3]
 pub const fn HdrEncoderConfig::column_major(&self) -> bool
 pub const fn HdrEncoderConfig::compression(&self) -> HdrCompression
-pub fn HdrEncoderConfig::encode_rgbf32_ne_linear(&self, &[u8], u32, u32, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
+pub fn HdrEncoderConfig::encode_rgbf32_ne_linear(&self, &[u8], u32, u32, core::option::Option<&dyn enough::Stop>) -> Result<alloc::vec::Vec<u8>>
 pub const fn HdrEncoderConfig::exposure(&self) -> f32
 pub fn HdrEncoderConfig::limits(&self) -> core::option::Option<&Limits>
 pub const fn HdrEncoderConfig::new() -> Self
@@ -466,7 +465,7 @@ pub struct IcoEncodeJob
 pub struct IcoEncoder
 pub fn IcoEncoder::encode_rgba8_srgb(self, &[u8], u32, u32) -> core::result::Result<zencodec::output::EncodeOutput, whereat::at::At<zencodec::error::CodecError>>
 pub struct IcoEncoderConfig [also: ico]
-pub fn ico::IcoEncoderConfig::encode_rgba8_srgb(&self, &[u8], u32, u32, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
+pub fn ico::IcoEncoderConfig::encode_rgba8_srgb(&self, &[u8], u32, u32, core::option::Option<&dyn enough::Stop>) -> Result<alloc::vec::Vec<u8>>
 pub fn ico::IcoEncoderConfig::limits(&self) -> core::option::Option<&Limits>
 pub fn ico::IcoEncoderConfig::with_limits(self, Limits) -> Self
 pub struct IcoRowEncoder
@@ -490,9 +489,9 @@ pub fn PnmEncoder::encode_gray8_srgb(self, &[u8], u32, u32) -> core::result::Res
 pub fn PnmEncoder::encode_rgb8_srgb(self, &[u8], u32, u32) -> core::result::Result<zencodec::output::EncodeOutput, whereat::at::At<zencodec::error::CodecError>>
 pub fn PnmEncoder::encode_rgba8_srgb(self, &[u8], u32, u32) -> core::result::Result<zencodec::output::EncodeOutput, whereat::at::At<zencodec::error::CodecError>>
 pub struct PnmEncoderConfig [also: pnm]
-pub fn pnm::PnmEncoderConfig::encode_gray8_srgb(&self, &[u8], u32, u32, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
-pub fn pnm::PnmEncoderConfig::encode_rgb8_srgb(&self, &[u8], u32, u32, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
-pub fn pnm::PnmEncoderConfig::encode_rgba8_srgb(&self, &[u8], u32, u32, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
+pub fn pnm::PnmEncoderConfig::encode_gray8_srgb(&self, &[u8], u32, u32, core::option::Option<&dyn enough::Stop>) -> Result<alloc::vec::Vec<u8>>
+pub fn pnm::PnmEncoderConfig::encode_rgb8_srgb(&self, &[u8], u32, u32, core::option::Option<&dyn enough::Stop>) -> Result<alloc::vec::Vec<u8>>
+pub fn pnm::PnmEncoderConfig::encode_rgba8_srgb(&self, &[u8], u32, u32, core::option::Option<&dyn enough::Stop>) -> Result<alloc::vec::Vec<u8>>
 pub fn pnm::PnmEncoderConfig::limits(&self) -> core::option::Option<&Limits>
 pub fn pnm::PnmEncoderConfig::with_limits(self, Limits) -> Self
 pub struct PnmIntegerOptions [also: pnm]
@@ -511,8 +510,8 @@ pub struct QoiEncoder
 pub fn QoiEncoder::encode_rgb8_srgb(self, &[u8], u32, u32) -> core::result::Result<zencodec::output::EncodeOutput, whereat::at::At<zencodec::error::CodecError>>
 pub fn QoiEncoder::encode_rgba8_srgb(self, &[u8], u32, u32) -> core::result::Result<zencodec::output::EncodeOutput, whereat::at::At<zencodec::error::CodecError>>
 pub struct QoiEncoderConfig
-pub fn QoiEncoderConfig::encode_rgb8_srgb(&self, &[u8], u32, u32, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
-pub fn QoiEncoderConfig::encode_rgba8_srgb(&self, &[u8], u32, u32, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
+pub fn QoiEncoderConfig::encode_rgb8_srgb(&self, &[u8], u32, u32, core::option::Option<&dyn enough::Stop>) -> Result<alloc::vec::Vec<u8>>
+pub fn QoiEncoderConfig::encode_rgba8_srgb(&self, &[u8], u32, u32, core::option::Option<&dyn enough::Stop>) -> Result<alloc::vec::Vec<u8>>
 pub fn QoiEncoderConfig::limits(&self) -> core::option::Option<&Limits>
 pub const fn QoiEncoderConfig::new() -> Self
 pub fn QoiEncoderConfig::with_limits(self, Limits) -> Self
@@ -533,8 +532,8 @@ pub fn TgaEncoder::encode_rgb8_srgb(self, &[u8], u32, u32) -> core::result::Resu
 pub fn TgaEncoder::encode_rgba8_srgb(self, &[u8], u32, u32) -> core::result::Result<zencodec::output::EncodeOutput, whereat::at::At<zencodec::error::CodecError>>
 pub struct TgaEncoderConfig [also: tga]
 pub fn tga::TgaEncoderConfig::author(&self) -> core::option::Option<&str>
-pub fn tga::TgaEncoderConfig::encode_rgb8_srgb(&self, &[u8], u32, u32, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
-pub fn tga::TgaEncoderConfig::encode_rgba8_srgb(&self, &[u8], u32, u32, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
+pub fn tga::TgaEncoderConfig::encode_rgb8_srgb(&self, &[u8], u32, u32, core::option::Option<&dyn enough::Stop>) -> Result<alloc::vec::Vec<u8>>
+pub fn tga::TgaEncoderConfig::encode_rgba8_srgb(&self, &[u8], u32, u32, core::option::Option<&dyn enough::Stop>) -> Result<alloc::vec::Vec<u8>>
 pub fn tga::TgaEncoderConfig::limits(&self) -> core::option::Option<&Limits>
 pub fn tga::TgaEncoderConfig::with_author(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn tga::TgaEncoderConfig::with_limits(self, Limits) -> Self
@@ -565,28 +564,13 @@ pub fn TgaWriteOptions<'a>::with_interleave(self, TgaInterleave) -> Self
 pub fn TgaWriteOptions<'a>::with_metadata(self, TgaMetadata<'a>) -> Self
 pub fn TgaWriteOptions<'a>::with_origin(self, TgaOrigin) -> Self
 pub fn TgaWriteOptions<'a>::with_pixel_aspect_ratio(self, u16, u16) -> Self
-pub fn decode_bmp(&[u8], &bmp::BmpDecoderConfig, impl enough::Stop) -> Result<zenpixels::pixel::buf::PixelBuf>
-pub fn decode_farbfeld(&[u8], &FarbfeldDecoderConfig, impl enough::Stop) -> Result<zenpixels::pixel::buf::PixelBuf>
-pub fn decode_hdr(&[u8], &HdrDecoderConfig, impl enough::Stop) -> Result<zenpixels::pixel::buf::PixelBuf>
-pub fn decode_ico(&[u8], &ico::IcoDecoderConfig, impl enough::Stop) -> Result<zenpixels::pixel::buf::PixelBuf>
-pub fn decode_pnm<'a>(&'a [u8], &pnm::PnmDecoderConfig, impl enough::Stop) -> Result<zenpixels::pixel::PixelCow<'a>>
-pub fn decode_qoi(&[u8], &QoiDecoderConfig, impl enough::Stop) -> Result<zenpixels::pixel::buf::PixelBuf>
-pub fn decode_tga(&[u8], &tga::TgaDecoderConfig, impl enough::Stop) -> Result<zenpixels::pixel::buf::PixelBuf>
-pub fn encode_bmp(zenpixels::pixel::view::PixelView<'_>, &bmp::BmpEncoderConfig, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
-pub fn encode_farbfeld(zenpixels::pixel::view::PixelView<'_>, &FarbfeldEncoderConfig, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
-pub fn encode_hdr(zenpixels::pixel::view::PixelView<'_>, &HdrEncoderConfig, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
-pub fn encode_ico(zenpixels::pixel::view::PixelView<'_>, &ico::IcoEncoderConfig, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
-pub fn encode_pnm(zenpixels::pixel::view::PixelView<'_>, &pnm::PnmEncoderConfig, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
-pub fn encode_qoi(zenpixels::pixel::view::PixelView<'_>, &QoiEncoderConfig, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
-pub fn encode_tga(zenpixels::pixel::view::PixelView<'_>, &tga::TgaEncoderConfig, impl enough::Stop) -> Result<alloc::vec::Vec<u8>>
 pub type BGR8 = rgb::formats::bgr::Bgr<u8>
 pub type BGRA8 = rgb::formats::bgra::Bgra<u8>
 pub type RGB8 = rgb::formats::rgb::Rgb<u8>
 pub type RGBA8 = rgb::formats::rgba::Rgba<u8>
 
-## trait impls (89 types)
+## trait impls (87 types)
 
-BitmapError: From<zencodec::capabilities::UnsupportedOperation>, zencodec::error::CategorizedError
 BmpArray<'a>: Clone, Debug
 BmpArrayEntry: Clone, Debug
 BmpCalibration: Clone, Copy, Debug, Eq, PartialEq
@@ -674,7 +658,6 @@ pnm::PnmDecoderConfig: Clone, Debug, Default, zencodec::traits::decoding::Decode
 pnm::PnmEncoderConfig: Clone, Debug, Default, zencodec::traits::encoding::EncoderConfig
 tga::TgaDecoderConfig: Clone, Debug, Default, zencodec::traits::decoding::DecoderConfig
 tga::TgaEncoderConfig: Clone, Debug, Default, zencodec::traits::encoding::EncoderConfig
-whereat::at::At<zencodec::error::CodecError>: From<BitmapError>
 
 ## auto traits
 
