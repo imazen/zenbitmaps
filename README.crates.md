@@ -429,7 +429,6 @@ wrapped in `At` for location tracking.
 - BMP: forked from [zune-bmp](https://github.com/etemesi254/zune-image) 0.5.2 by Caleb Etemesi (MIT/Apache-2.0/Zlib)
 - Farbfeld: forked from [zune-farbfeld](https://github.com/etemesi254/zune-image) 0.5.2 by Caleb Etemesi (MIT/Apache-2.0/Zlib)
 - QOI: vendored core from [rapid-qoi](https://github.com/zakarumych/rapid-qoi) by Zakarum (MIT/Apache-2.0)
-- OS/2 Huffman 1D: ITU-T T.4 1D tables cross-checked against [fax](https://github.com/pdf-rs/fax) (MIT)
 - TGA, HDR: from-scratch implementations, no external dependencies
 
 ### Production Supply Chain

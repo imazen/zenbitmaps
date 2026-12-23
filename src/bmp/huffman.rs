@@ -14,8 +14,7 @@
 //! - Truncated streams never synthesize phantom zero bits past EOF.
 //! - Cooperative cancellation checked every row and every 64 codewords within a row.
 //!
-//! ITU-T T.4 Tables 1–3 code definitions cross-checked against MIT-licensed
-//! `pdf-rs/fax` (`src/unified/tables.rs`).
+//! Uses ITU-T T.4 Tables 1–3 code definitions.
 
 use whereat::at;
 
