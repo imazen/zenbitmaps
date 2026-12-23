@@ -507,16 +507,6 @@ pub use tga_codec::*;
 // Shared helpers
 // ══════════════════════════════════════════════════════════════════════
 
-#[cfg(feature = "qoi")]
-pub(crate) fn contiguous_bytes<'a>(
-    pixels: &PixelView<'a>,
-) -> Result<Cow<'a, [u8]>, whereat::At<zencodec::CodecError>> {
-    pixels.to_contiguous_bytes().map_err(|e| match e.error() {
-        zenpixels::BufferError::AllocationFailed => BitmapError::OutOfMemory(e.to_string()).into(),
-        _ => BitmapError::InvalidData(e.to_string()).into(),
-    })
-}
-
 /// Deduct `held` live heap bytes from the effective `max_memory_bytes` budget
 /// stored in `(limits, config_limits)` so a buffered row encoder's nested
 /// whole-image encode cannot exceed the caller's peak memory limit while the

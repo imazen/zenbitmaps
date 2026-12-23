@@ -1,8 +1,8 @@
 //! QOI decoder.
 //!
 //! Headers are parsed via the forked QOI core ([`crate::qoi::rapid_qoi`]);
-//! pixel chunks are decoded by the same forked `decode_range` kernel (runs
-//! are clamped to the output and carried across rows via [`QoiDecodeState`]).
+//! pixel chunks are decoded by the same forked kernel (runs are clamped to
+//! the output and carried across blocks/rows via [`QoiDecodeState`]).
 
 use alloc::vec::Vec;
 use enough::Stop;
@@ -12,6 +12,10 @@ use crate::error::{BitmapError, UnsupportedKind};
 use crate::qoi::rapid_qoi;
 
 pub(crate) const END_MARKER: [u8; 8] = [0, 0, 0, 0, 0, 0, 0, 1];
+
+/// Maximum pixels processed per cancellation-check block so wide single-row
+/// images stay well under the 20 ms cooperative cancellation target.
+pub(crate) const CANCEL_BLOCK_PIXELS: usize = 65_536;
 
 /// Parsed QOI header info.
 pub(crate) struct QoiHeaderInfo {
@@ -40,22 +44,12 @@ impl QoiHeaderInfo {
     }
 }
 
-/// Map the forked decoder's [`rapid_qoi::DecodeError`] to the crate's own
-/// [`BitmapError`], variant-by-variant, instead of stringifying it via
-/// `{e:?}` — so a truncated buffer categorizes as
-/// [`BitmapError::UnexpectedEof`] (incomplete client input) rather than a
-/// generic malformed-header string, and a non-QOI buffer categorizes as
-/// [`BitmapError::UnrecognizedFormat`] rather than "invalid header".
+/// Map [`rapid_qoi::DecodeError`] to [`BitmapError`] variant-by-variant.
 fn map_decode_header_error(e: rapid_qoi::DecodeError) -> BitmapError {
     use rapid_qoi::DecodeError as E;
     match e {
-        // Too few bytes for even a 14-byte QOI header — an incomplete
-        // request, not a malformed one.
         E::NotEnoughData => BitmapError::UnexpectedEof,
-        // First 4 bytes aren't "qoif" — this isn't a QOI file at all.
         E::InvalidMagic => BitmapError::UnrecognizedFormat,
-        // Header is QOI-shaped but a field is out of the spec'd range —
-        // recognized container, unsupported header value.
         E::InvalidChannelsValue => BitmapError::UnsupportedVariant(
             UnsupportedKind::Feature,
             "QOI channels value must be 3 or 4".into(),
@@ -64,11 +58,6 @@ fn map_decode_header_error(e: rapid_qoi::DecodeError) -> BitmapError {
             UnsupportedKind::Feature,
             "QOI color space value must be 0 or 1".into(),
         ),
-        // Not producible by `decode_header` (only by a buffer-writing decode
-        // call this crate never makes here) — kept for match exhaustiveness.
-        E::OutputIsTooSmall => {
-            BitmapError::InvalidData("QOI decode_header: unexpected output-size error".into())
-        }
     }
 }
 
@@ -98,10 +87,7 @@ pub(crate) fn parse_header(data: &[u8]) -> crate::Result<QoiHeaderInfo> {
     })
 }
 
-/// Decode QOI pixel data with row-level cancellation.
-///
-/// The output buffer is sized from the (untrusted) header dimensions →
-/// `alloc_pref` with site default `true` (fallible).
+/// Decode QOI pixel data with bounded-block cancellation (safe for wide single-row images).
 pub(crate) fn decode_pixels(
     data: &[u8],
     width: u32,
@@ -121,71 +107,57 @@ pub(crate) fn decode_pixels(
 
     let mut output = alloc_util::alloc_zeroed(alloc_pref, true, total_bytes)?;
 
-    // Row-level streaming decode with cancellation checks, using the forked
-    // QOI kernel via `QoiDecodeState` (runs are clamped to the remaining output
-    // and carried across rows).
     let encoded = data
         .get(14..)
         .ok_or_else(|| whereat::at!(BitmapError::UnexpectedEof))?;
 
     let mut state = QoiDecodeState::new();
     let mut offset = 0;
-    if has_alpha {
-        for row_idx in 0..height as usize {
-            if row_idx % 16 == 0 {
+    let block_bytes = CANCEL_BLOCK_PIXELS * channels;
+    let mut pixels_since_check = 0usize;
+
+    let mut decode_chunks = |out: &mut [u8]| -> crate::Result<()> {
+        for chunk in out.chunks_mut(block_bytes) {
+            if pixels_since_check == 0 || pixels_since_check >= CANCEL_BLOCK_PIXELS {
                 stop.check()
                     .map_err(|r| whereat::at!(BitmapError::from(r)))?;
+                pixels_since_check = 0;
             }
-            let row_start = row_idx * row_bytes;
-            let row_end = row_start + row_bytes;
-            let consumed = state
-                .decode_into::<4>(&encoded[offset..], &mut output[row_start..row_end])
-                .map_err(|()| whereat::at!(BitmapError::UnexpectedEof))?;
-            offset += consumed;
-        }
-    } else {
-        for row_idx in 0..height as usize {
-            if row_idx % 16 == 0 {
-                stop.check()
-                    .map_err(|r| whereat::at!(BitmapError::from(r)))?;
+            let consumed = if has_alpha {
+                state.decode_into::<4>(&encoded[offset..], chunk)
+            } else {
+                state.decode_into::<3>(&encoded[offset..], chunk)
             }
-            let row_start = row_idx * row_bytes;
-            let row_end = row_start + row_bytes;
-            let consumed = state
-                .decode_into::<3>(&encoded[offset..], &mut output[row_start..row_end])
-                .map_err(|()| whereat::at!(BitmapError::UnexpectedEof))?;
+            .map_err(|()| whereat::at!(BitmapError::UnexpectedEof))?;
             offset += consumed;
+            pixels_since_check += chunk.len() / channels;
         }
+        Ok(())
+    };
+
+    for row_idx in 0..height as usize {
+        let row_start = row_idx * row_bytes;
+        decode_chunks(&mut output[row_start..row_start + row_bytes])?;
     }
 
+    // Raster completeness (no run overflowing past image dimensions) applies
+    // regardless of strict trailer policy.
+    state.validate_complete()?;
     if strict {
         state.validate_end(&encoded[offset..])?;
     }
     Ok(output)
 }
 
-/// Streaming QOI decode state carried across output chunks (rows).
-///
-/// Each stored pixel has four channels. This is a thin
-/// wrapper around the forked [`rapid_qoi::Qoi::decode_range`] kernel: it owns
-/// the running index array, the previous pixel, and any run-length left over
-/// from a `QOI_OP_RUN` that did not fit in the previous output chunk. The
-/// forked kernel clamps runs to the remaining output and reports the unfilled
-/// remainder, so a run that spans multiple rows decodes correctly.
+/// Streaming QOI decode state carried across output chunks and rows.
 pub(crate) struct QoiDecodeState {
-    /// Running array of previously seen pixels, indexed by the QOI hash.
     index: [[u8; 4]; 64],
-    /// Previous pixel value.
     px: [u8; 4],
-    /// Run-length remaining from a `QOI_OP_RUN` that did not fit in the
-    /// previous output chunk.
     run: usize,
 }
 
 impl QoiDecodeState {
-    /// Create fresh decode state per the QOI spec: the running index array is
-    /// zero-initialized and the previous pixel starts at opaque black
-    /// `{0,0,0,255}` (alpha implicit for RGB).
+    /// Fresh QOI decode state per spec: zeroed index, opaque black previous pixel.
     #[inline]
     pub(crate) fn new() -> Self {
         Self {
@@ -195,12 +167,19 @@ impl QoiDecodeState {
         }
     }
 
-    pub(crate) fn validate_end(&self, remaining: &[u8]) -> crate::Result<()> {
+    /// Reject any final `QOI_OP_RUN` that extends beyond the declared image dimensions.
+    pub(crate) fn validate_complete(&self) -> crate::Result<()> {
         if self.run != 0 {
             return Err(whereat::at!(BitmapError::InvalidData(
                 "QOI run exceeds image dimensions".into()
             )));
         }
+        Ok(())
+    }
+
+    /// Validate raster completeness plus strict 8-byte end marker and no trailing bytes.
+    pub(crate) fn validate_end(&self, remaining: &[u8]) -> crate::Result<()> {
+        self.validate_complete()?;
         if remaining.len() < END_MARKER.len() {
             return Err(whereat::at!(BitmapError::UnexpectedEof));
         }
@@ -212,15 +191,7 @@ impl QoiDecodeState {
         Ok(())
     }
 
-    /// Decode QOI chunks from `bytes` into `out`, filling exactly `out.len()`
-    /// bytes (which must be a whole multiple of `N`).
-    ///
-    /// Returns the number of bytes consumed from `bytes`. Decode state
-    /// (`index`, `px`, `run`) is carried in `self` so the next call resumes
-    /// where this one left off.
-    ///
-    /// Returns `Err(())` on truncated input (a chunk that needs more bytes than
-    /// are available).
+    /// Decode QOI chunks from `bytes` into `out`, filling exactly `out.len()` bytes.
     pub(crate) fn decode_into<const N: usize>(
         &mut self,
         bytes: &[u8],
@@ -228,5 +199,21 @@ impl QoiDecodeState {
     ) -> Result<usize, ()> {
         rapid_qoi::Qoi::decode_range::<N>(&mut self.index, &mut self.px, &mut self.run, bytes, out)
             .map_err(|_| ())
+    }
+
+    /// Decode available complete QOI opcodes from `bytes` into `out`.
+    /// Returns `(bytes_consumed, pixels_written)`.
+    pub(crate) fn decode_partial<const N: usize>(
+        &mut self,
+        bytes: &[u8],
+        out: &mut [u8],
+    ) -> (usize, usize) {
+        rapid_qoi::Qoi::decode_partial::<N>(
+            &mut self.index,
+            &mut self.px,
+            &mut self.run,
+            bytes,
+            out,
+        )
     }
 }

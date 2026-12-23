@@ -2,9 +2,10 @@
 //!
 //! QOI is a fast, lossless image format supporting RGB and RGBA at 8-bit depth.
 //! Both encoding and decoding use the forked QOI core in [`rapid_qoi`]
-//! (forked from rapid-qoi, with the local `QOI_OP_RUN` clamp fix); decoding
-//! wraps the forked `decode_range` in a small streaming state
-//! ([`decode::QoiDecodeState`]) for row-level cancellation and runs that cross
+//! (forked from rapid-qoi 0.6.3 with spec fixes for RGBA hash state, index
+//! updates after `INDEX`/`RUN`, consecutive `INDEX` avoidance, and resumable
+//! partial decode); decoding wraps `decode_range` / `decode_partial` in
+//! [`decode::QoiDecodeState`] for bounded-block cancellation and runs that cross
 //! row boundaries.
 
 pub(crate) mod decode;
@@ -12,7 +13,7 @@ mod encode;
 pub(crate) mod rapid_qoi;
 
 use crate::alloc_util::AllocPref;
-use crate::decode::{DecodeOutput, buffer_error};
+use crate::decode::DecodeOutput;
 use crate::error::{BitmapError, UnsupportedKind};
 use crate::limits::{self, Limits};
 use crate::pixel::{PixelLayout, packed_byte_view, validate_opaque_alpha};
@@ -223,7 +224,7 @@ pub(crate) fn encode_with_config(
     }
     stop.check()
         .map_err(|reason| whereat::at!(BitmapError::from(reason)))?;
-    let bytes = view.to_contiguous_bytes().map_err(buffer_error)?;
+    let bytes = copy_view_to_contiguous_stop(&view, stop)?;
     let live_bytes = match &bytes {
         alloc::borrow::Cow::Borrowed(_) => 0,
         alloc::borrow::Cow::Owned(v) => v.capacity(),
@@ -238,6 +239,51 @@ pub(crate) fn encode_with_config(
         config.limits.as_ref(),
         stop,
     )
+}
+
+/// Borrow contiguous view bytes directly, or copy strided rows into a
+/// fallibly allocated buffer in `CANCEL_BLOCK_PIXELS` chunks with cancellation
+/// polling so wide/tall padded rasters stay well under the 20 ms limit.
+pub(crate) fn copy_view_to_contiguous_stop<'a>(
+    view: &'a PixelView<'_>,
+    stop: &dyn Stop,
+) -> crate::Result<alloc::borrow::Cow<'a, [u8]>> {
+    if let Some(bytes) = view.as_contiguous_bytes() {
+        return Ok(alloc::borrow::Cow::Borrowed(bytes));
+    }
+    let bpp = view.format().layout().bytes_per_pixel();
+    let w = view.width() as usize;
+    let h = view.height() as usize;
+    let row_bytes = w.checked_mul(bpp).ok_or_else(|| {
+        whereat::at!(BitmapError::DimensionsTooLarge {
+            width: view.width(),
+            height: view.height(),
+        })
+    })?;
+    let total = row_bytes.checked_mul(h).ok_or_else(|| {
+        whereat::at!(BitmapError::DimensionsTooLarge {
+            width: view.width(),
+            height: view.height(),
+        })
+    })?;
+    let mut out = Vec::new();
+    out.try_reserve_exact(total)
+        .map_err(|_| whereat::at!(BitmapError::OutOfMemory("QOI contiguous copy".into())))?;
+    let block_bytes = decode::CANCEL_BLOCK_PIXELS * bpp;
+    let mut pixels_since_check = 0usize;
+    for y in 0..h {
+        let row = &view.row(y as u32)[..row_bytes];
+        for chunk in row.chunks(block_bytes) {
+            if pixels_since_check >= decode::CANCEL_BLOCK_PIXELS {
+                stop.check()
+                    .map_err(|r| whereat::at!(BitmapError::from(r)))?;
+                pixels_since_check = 0;
+            }
+            out.extend_from_slice(chunk);
+            pixels_since_check += chunk.len() / bpp;
+        }
+    }
+    Ok(alloc::borrow::Cow::Owned(out))
 }
 
 /// Decode QOI data to RGB8 or RGBA8 pixels with strict end-marker validation.
@@ -320,7 +366,7 @@ pub(crate) fn encode_with_limits(
 }
 
 /// Encode pixels as QOI.
-#[cfg(test)]
+#[cfg(all(test, feature = "rgb", feature = "imgref"))]
 pub(crate) fn encode(
     pixels: &[u8],
     width: u32,
