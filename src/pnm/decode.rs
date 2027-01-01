@@ -561,7 +561,7 @@ pub(crate) fn decode_ascii_samples(
     // ASCII and binary integer PNM share the same full-range representation.
     let layout_is_16bit = header.maxval > 255;
     let bytes_per_sample = if layout_is_16bit { 2 } else { 1 };
-    let scale8 = (!layout_is_16bit && header.maxval != 255).then(|| 255.0 / header.maxval as f32);
+    let scale8 = (!layout_is_16bit && header.maxval != 255).then_some(255.0 / header.maxval as f32);
 
     let mut out =
         alloc_util::vec_with_capacity(alloc_pref, true, total.saturating_mul(bytes_per_sample))?;

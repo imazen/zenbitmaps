@@ -158,7 +158,7 @@ fn pnm_corpus() {
             let ascii = std::fs::read(&f)
                 .unwrap()
                 .get(1)
-                .is_some_and(|b| matches!(b, b'1' | b'2' | b'3'));
+                .is_some_and(|b| matches!(b, b'1'..=b'3'));
             accepted += usize::from(check_file(PnmDecoderConfig::new(), &f, u64::from(!ascii)));
         }
     }
