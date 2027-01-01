@@ -384,7 +384,7 @@ fn walk_pixels(
     control: &super::WalkControl<'_>,
 ) -> Res<()> {
     let len = data.len() as u64;
-    let ascii = matches!(data[1], b'1' | b'2' | b'3');
+    let ascii = matches!(data[1], b'1'..=b'3');
     let pixels = |inv: &mut Inventory, range: Range<u64>, detail: Option<String>| -> Res<PartId> {
         // A truncated file is rejected by every PNM decode path.
         let disposition = if detail
