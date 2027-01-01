@@ -395,46 +395,36 @@ fn write_pam_rows(
     let pixel_count = w * h;
     match layout {
         PixelLayout::Bgr8 => {
-            // Swizzle BGR → RGB
+            // Swizzle BGR → RGB in banded chunks.
             let band = w.saturating_mul(16).max(1);
             for start in (0..pixel_count).step_by(band) {
                 stop.check()
                     .map_err(|r| whereat::at!(BitmapError::from(r)))?;
-                for i in start..start.saturating_add(band).min(pixel_count) {
-                    let off = i * 3;
-                    out.push(pixels[off + 2]); // R
-                    out.push(pixels[off + 1]); // G
-                    out.push(pixels[off]); // B
-                }
+                let end = start.saturating_add(band).min(pixel_count);
+                let byte_len = (end - start) * 3;
+                let dst_start = out.len();
+                out.resize(dst_start + byte_len, 0);
+                crate::swizzle::bgr_to_rgb_into(
+                    &pixels[start * 3..end * 3],
+                    &mut out[dst_start..dst_start + byte_len],
+                );
             }
         }
-        PixelLayout::Bgra8 => {
-            // Swizzle BGRA → RGBA
+        PixelLayout::Bgra8 | PixelLayout::Bgrx8 => {
+            // Swizzle BGRA/BGRX → RGBA (forcing A=255 for BGRX) in banded chunks.
+            let force_opaque = layout == PixelLayout::Bgrx8;
             let band = w.saturating_mul(16).max(1);
             for start in (0..pixel_count).step_by(band) {
                 stop.check()
                     .map_err(|r| whereat::at!(BitmapError::from(r)))?;
-                for i in start..start.saturating_add(band).min(pixel_count) {
-                    let off = i * 4;
-                    out.push(pixels[off + 2]); // R
-                    out.push(pixels[off + 1]); // G
-                    out.push(pixels[off]); // B
-                    out.push(pixels[off + 3]); // A
-                }
-            }
-        }
-        PixelLayout::Bgrx8 => {
-            // Swizzle BGRX → RGBA (A=255)
-            let band = w.saturating_mul(16).max(1);
-            for start in (0..pixel_count).step_by(band) {
-                stop.check()
-                    .map_err(|r| whereat::at!(BitmapError::from(r)))?;
-                for i in start..start.saturating_add(band).min(pixel_count) {
-                    let off = i * 4;
-                    out.push(pixels[off + 2]); // R
-                    out.push(pixels[off + 1]); // G
-                    out.push(pixels[off]); // B
-                    out.push(255); // A (opaque)
+                let end = start.saturating_add(band).min(pixel_count);
+                let byte_len = (end - start) * 4;
+                let dst_start = out.len();
+                out.resize(dst_start + byte_len, 0);
+                let dst = &mut out[dst_start..dst_start + byte_len];
+                crate::swizzle::swap_rb_4_into(&pixels[start * 4..end * 4], dst);
+                if force_opaque {
+                    crate::swizzle::fill_alpha_4(dst);
                 }
             }
         }

@@ -837,7 +837,7 @@ impl<'a> zencodec::decode::DecodeJob<'a> for PnmDecodeJob {
         let limits = self.limits.as_ref().or(self.config.limits.as_ref());
         let output = || {
             pnm::decode::parse_header(data).ok().map(|h| {
-                let binary_8bit = !matches!(data.get(1), Some(b'1' | b'2' | b'3'))
+                let binary_8bit = !matches!(data.get(1), Some(b'1'..=b'3'))
                     && h.maxval == 255
                     && matches!(
                         h.format,
@@ -985,7 +985,7 @@ impl super::strips::StripFormat for PnmStrips {
                 height: header.height,
             })
         };
-        let ascii = matches!(prefix[1], b'1' | b'2' | b'3');
+        let ascii = matches!(prefix[1], b'1'..=b'3');
         let data_offset = header.data_offset as u64;
         let body = match header.format {
             _ if ascii => Body::Whole,
