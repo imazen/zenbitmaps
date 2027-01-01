@@ -78,16 +78,31 @@ pub(crate) struct ProbedPng {
 }
 
 #[cfg(any(feature = "ico", feature = "dib-png"))]
+fn map_zencodec_png_err(error: At<zencodec::CodecError>) -> At<BitmapError> {
+    use zencodec::errors::{ImageError, ResourceError};
+    match error.error().category() {
+        zencodec::ErrorCategory::Stopped(reason) => at!(BitmapError::from(reason)),
+        zencodec::ErrorCategory::Resource(ResourceError::Limits(_)) => {
+            at!(BitmapError::LimitExceeded(alloc::format!("{error}")))
+        }
+        zencodec::ErrorCategory::Resource(ResourceError::OutOfMemory) => {
+            at!(BitmapError::OutOfMemory(alloc::format!("{error}")))
+        }
+        zencodec::ErrorCategory::Image(ImageError::UnexpectedEof) => {
+            at!(BitmapError::UnexpectedEof)
+        }
+        _ => bad_data(error),
+    }
+}
+
+#[cfg(any(feature = "ico", feature = "dib-png"))]
 pub(crate) fn probe_png(
     payload: &[u8],
     expected: (u32, u32),
     limits: Option<&Limits>,
     stop: &dyn Stop,
 ) -> Result<ProbedPng> {
-    use zenpixels::{
-        ColorSpace, CustomPrimaries, Gamma, IccColorSpace, PixelFormat, Primaries, RenderingIntent,
-        SampleLayout, SignalRange, Transfer,
-    };
+    use zencodec::decode::{DecodeJob as _, DecoderConfig as _};
 
     stop_check(stop)?;
     let dims = png_dimensions(payload)?;
@@ -96,106 +111,23 @@ pub(crate) fn probe_png(
             "embedded image dimensions disagree with the container",
         ));
     }
-    let info = zenpng::probe(payload).map_err(|error| match error.error() {
-        zenpng::PngError::Stopped(reason) => at!(BitmapError::from(*reason)),
-        zenpng::PngError::LimitExceeded(limit) => {
-            at!(BitmapError::LimitExceeded(alloc::format!("{limit}")))
-        }
-        zenpng::PngError::Truncated(_) => at!(BitmapError::UnexpectedEof),
-        _ => bad_data(error),
-    })?;
+    let job = zenpng::PngDecoderConfig::new().job();
+    let info = job.probe(payload).map_err(map_zencodec_png_err)?;
     if (info.width, info.height) != expected {
         return Err(bad_header(
             "embedded image dimensions disagree with the container",
         ));
     }
-    if let Some(icc) = &info.icc_profile {
+    if let Some(icc) = &info.source_color.icc_profile {
         crate::limits::check_output_size(icc.len(), limits)?;
     }
-
-    let intrinsic_alpha = info.color_type == 4 || info.color_type == 6;
-    let has_trns = info.has_alpha && !intrinsic_alpha;
-    let mut spec = match (info.color_type, info.bit_depth, has_trns) {
-        (0, 16, false) => PixelFormat::GRAY16_SRGB,
-        (0, 16, true) => crate::pixel::PixelLayout::GRAYA16_SRGB,
-        (0, _, false) => PixelFormat::GRAY8_SRGB,
-        (0, _, true) => PixelFormat::RGBA8_SRGB,
-        (2, 16, false) => PixelFormat::RGB16_SRGB,
-        (2, 16, true) => PixelFormat::RGBA16_SRGB,
-        (2, 8, false) => PixelFormat::RGB8_SRGB,
-        (2, 8, true) => PixelFormat::RGBA8_SRGB,
-        (3, _, true) => PixelFormat::RGBA8_SRGB,
-        (3, _, false) => PixelFormat::RGB8_SRGB,
-        (4, 16, _) => crate::pixel::PixelLayout::GRAYA16_SRGB,
-        (4, 8, _) => PixelFormat::RGBA8_SRGB,
-        (6, 16, _) => PixelFormat::RGBA16_SRGB,
-        _ => PixelFormat::RGBA8_SRGB,
-    };
-
-    let layout = spec.layout();
-    let gray = layout.order().is_gray_family();
-    let alpha = spec.color().alpha();
-
-    if let Some(cicp) = info.cicp.filter(|c| c.matrix_coefficients == 0) {
-        let transfer =
-            Transfer::from_cicp(cicp.transfer_characteristics).unwrap_or(Transfer::Unknown);
-        let range = if cicp.full_range {
-            SignalRange::Full
-        } else {
-            SignalRange::Narrow
-        };
-        let color = if gray {
-            ColorSpace::gray(transfer, range, alpha, None)
-        } else {
-            ColorSpace::rgb(
-                Primaries::from_cicp(cicp.color_primaries).unwrap_or(Primaries::Unknown),
-                transfer,
-                range,
-                alpha,
-                None,
-            )
-        };
-        spec = PixelFormat::new(layout, color).map_err(bad_data)?;
-    } else if let Some(icc) = &info.icc_profile {
-        let expected_cs = if gray {
-            IccColorSpace::Gray
-        } else {
-            IccColorSpace::Rgb
-        };
-        if IccColorSpace::from_icc(icc) == Some(expected_cs) {
-            let profile: alloc::sync::Arc<[u8]> = alloc::sync::Arc::from(icc.as_slice());
-            let color = ColorSpace::from_icc(profile, alpha, RenderingIntent::default())
-                .map_err(bad_data)?;
-            spec = PixelFormat::new(layout, color).map_err(bad_data)?;
-        }
-    } else if info.srgb_intent.is_none() {
-        if let Some(gamma) = info
-            .source_gamma
-            .and_then(|g| Gamma::from_encoding_gamma(g as f32 / 100_000.0))
-        {
-            spec = spec
-                .with_transfer(Transfer::Gamma(gamma))
-                .map_err(bad_data)?;
-        }
-        if let Some(chrm) = info.chromaticities {
-            let xy = |x, y| (x as f32 / 100_000.0, y as f32 / 100_000.0);
-            if let Some(primaries) = CustomPrimaries::new(
-                xy(chrm.red_x, chrm.red_y),
-                xy(chrm.green_x, chrm.green_y),
-                xy(chrm.blue_x, chrm.blue_y),
-                xy(chrm.white_x, chrm.white_y),
-            ) {
-                spec = spec.with_custom_primaries(primaries).map_err(bad_data)?;
-            }
-        }
-    }
-    let _ = SampleLayout::RGBA8;
+    let out = job.output_info(payload).map_err(map_zencodec_png_err)?;
 
     Ok(ProbedPng {
         width: info.width,
         height: info.height,
-        pixel_format: spec,
-        bit_depth: info.bit_depth,
+        pixel_format: out.native_format,
+        bit_depth: info.source_color.bit_depth.unwrap_or(payload[24]),
         has_alpha: info.has_alpha,
     })
 }
@@ -207,21 +139,23 @@ pub(crate) fn decode_png(
     limits: Option<&Limits>,
     stop: &dyn Stop,
 ) -> Result<PixelBuf> {
+    use zencodec::decode::{Decode as _, DecodeJob as _, DecoderConfig as _};
+
     stop_check(stop)?;
     dimensions_match(expected, png_dimensions(payload)?, limits)?;
-    let config = zenpng::PngDecodeConfig::strict()
+    let zc_limits = zencodec::ResourceLimits::none()
         .with_max_memory(max_memory(limits))
         .with_max_pixels(max_pixels(limits))
-        .with_max_threads(1);
-    let decoded = zenpng::decode(payload, &config, stop).map_err(|error| match error.error() {
-        zenpng::PngError::Stopped(reason) => at!(BitmapError::from(*reason)),
-        zenpng::PngError::LimitExceeded(limit) => {
-            at!(BitmapError::LimitExceeded(alloc::format!("{limit}")))
-        }
-        zenpng::PngError::Truncated(_) => at!(BitmapError::UnexpectedEof),
-        _ => bad_data(error),
-    })?;
-    Ok(decoded.pixels)
+        .with_threading(zencodec::ThreadingPolicy::Sequential);
+    let decoded = zenpng::PngDecoderConfig::new()
+        .job()
+        .with_limits(zc_limits)
+        .decoder(alloc::borrow::Cow::Borrowed(payload), &[])
+        .map_err(map_zencodec_png_err)?
+        .decode()
+        .map_err(map_zencodec_png_err)?;
+    stop_check(stop)?;
+    Ok(decoded.into_buffer())
 }
 
 pub(crate) fn le16(bytes: &[u8], offset: usize) -> u16 {

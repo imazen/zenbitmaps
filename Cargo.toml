@@ -77,7 +77,8 @@ std = ["enough/std", "whereat/std", "zenpixels/std", "zencodec/std"]
 pnm = []   # Netpbm PBM, PGM, PPM, PAM, and PFM
 farbfeld = []   # big-endian RGBA16 farbfeld
 bmp = []   # Full BMP support (all bit depths, RLE, bitfields, palettes)
-ico = ["dib-png", "dib-jpeg"]
+# Windows ICO entries only contain PNG or classic DIB payloads; keep `dib-jpeg` opt-in independently.
+ico = ["dib-png"]
 dib-png = ["bmp", "dep:zenpng"]
 dib-jpeg = ["bmp", "dep:zenjpeg"]
 hdr = []   # Radiance HDR/RGBE format support
