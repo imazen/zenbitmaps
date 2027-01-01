@@ -82,9 +82,7 @@ pub(crate) fn encode_qoi_with_limits(
                     PixelLayout::Bgra8 => crate::swizzle::swap_rb_4(out_chunk),
                     PixelLayout::Bgrx8 => {
                         crate::swizzle::swap_rb_4(out_chunk);
-                        for pixel in out_chunk.as_chunks_mut::<4>().0.iter_mut() {
-                            pixel[3] = 255;
-                        }
+                        crate::swizzle::fill_alpha_4(out_chunk);
                     }
                     _ => unreachable!(),
                 }

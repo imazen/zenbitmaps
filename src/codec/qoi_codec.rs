@@ -803,11 +803,7 @@ impl zencodec::encode::RowEncoder for QoiRowEncoder {
                             }
                             QoiInputTransform::SwapRb4Opaque => {
                                 crate::swizzle::swap_rb_4(&mut self.state.swizzle_buf);
-                                for pixel in
-                                    self.state.swizzle_buf.as_chunks_mut::<4>().0.iter_mut()
-                                {
-                                    pixel[3] = 255;
-                                }
+                                crate::swizzle::fill_alpha_4(&mut self.state.swizzle_buf);
                             }
                         }
                         let pixels = core::mem::take(&mut self.state.swizzle_buf);
@@ -883,9 +879,7 @@ impl zencodec::encode::RowEncoder for QoiRowEncoder {
                 QoiInputTransform::SwapRb4 => crate::swizzle::swap_rb_4(buf),
                 QoiInputTransform::SwapRb4Opaque => {
                     crate::swizzle::swap_rb_4(buf);
-                    for pixel in buf.as_chunks_mut::<4>().0.iter_mut() {
-                        pixel[3] = 255;
-                    }
+                    crate::swizzle::fill_alpha_4(buf);
                 }
             };
 

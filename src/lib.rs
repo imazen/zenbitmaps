@@ -134,6 +134,7 @@ mod pixel;
 #[cfg(any(
     test,
     feature = "pnm",
+    feature = "farbfeld",
     feature = "bmp",
     feature = "qoi",
     feature = "tga"

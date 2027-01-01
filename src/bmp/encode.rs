@@ -191,9 +191,7 @@ pub(crate) fn encode_view(
             (true, 4) => crate::swizzle::swap_rb_4_into(src, dst),
             _ if padding => {
                 dst.copy_from_slice(src);
-                for pixel in dst.as_chunks_mut::<4>().0 {
-                    pixel[3] = 255;
-                }
+                crate::swizzle::fill_alpha_4(dst);
             }
             _ => dst.copy_from_slice(src),
         }
@@ -218,19 +216,37 @@ fn encode_24bit(
         .ok_or_else(|| at!(BitmapError::DimensionsTooLarge { width, height }))?;
     let (mut out, pixel_end) = start_bmp(width, height, row_stride, 24, profile, false)?;
 
-    if layout == PixelLayout::Rgb8 {
+    if matches!(
+        layout,
+        PixelLayout::Rgb8
+            | PixelLayout::Rgba8
+            | PixelLayout::Bgra8
+            | PixelLayout::Bgrx8
+            | PixelLayout::Gray8
+    ) {
         let data_offset = out.len();
         out.resize(pixel_end, 0);
+        let src_bpp = layout.bytes_per_pixel();
+        let src_row_bytes = w * src_bpp;
+        let dst_row_bytes = w * 3;
         for row in (0..h).rev() {
             if row % 16 == 0 {
                 stop.check().map_err(|r| at!(BitmapError::from(r)))?;
             }
-            let src_start = row * w * 3;
+            let src = &pixels[row * src_row_bytes..(row + 1) * src_row_bytes];
             let dst_start = data_offset + (h - 1 - row) * row_stride;
-            crate::swizzle::bgr_to_rgb_into(
-                &pixels[src_start..src_start + w * 3],
-                &mut out[dst_start..dst_start + w * 3],
-            );
+            let dst = &mut out[dst_start..dst_start + dst_row_bytes];
+            match layout {
+                PixelLayout::Rgb8 => crate::swizzle::bgr_to_rgb_into(src, dst),
+                // BMP 24-bit stores BGR: RGBA->BGR swaps R↔B and drops alpha;
+                // BGRA/BGRX->BGR keeps B,G,R and drops byte 3.
+                PixelLayout::Rgba8 => crate::swizzle::bgra_to_rgb_into(src, dst),
+                PixelLayout::Bgra8 | PixelLayout::Bgrx8 => {
+                    crate::swizzle::rgba_to_rgb_into(src, dst);
+                }
+                PixelLayout::Gray8 => crate::swizzle::gray_to_rgb_into(src, dst),
+                _ => unreachable!(),
+            }
         }
         return finish_bmp(out, pixel_end, profile, stop);
     }
@@ -290,25 +306,32 @@ fn encode_32bit(
         return finish_bmp(out, pixel_end, profile, stop);
     }
 
-    // Only Bgra8 can use the direct copy fast path. Bgrx8 must go through
-    // get_rgba() which forces the padding byte to 255 (opaque).
-    let is_bgra_native = matches!(layout, PixelLayout::Bgra8);
+    if matches!(layout, PixelLayout::Bgra8 | PixelLayout::Bgrx8) {
+        let force_opaque = layout == PixelLayout::Bgrx8;
+        for row in (0..h).rev() {
+            if row % 16 == 0 {
+                stop.check().map_err(|r| at!(BitmapError::from(r)))?;
+            }
+            let row_start = row * row_stride;
+            let out_start = out.len();
+            out.extend_from_slice(&pixels[row_start..row_start + row_stride]);
+            if force_opaque {
+                crate::swizzle::fill_alpha_4(&mut out[out_start..]);
+            }
+        }
+        return finish_bmp(out, pixel_end, profile, stop);
+    }
+
     for row in (0..h).rev() {
         if row % 16 == 0 {
             stop.check().map_err(|r| at!(BitmapError::from(r)))?;
         }
-        if is_bgra_native {
-            // BGRA/BGRX→BMP32: already in native byte order, direct copy
-            let row_start = row * w * 4;
-            out.extend_from_slice(&pixels[row_start..row_start + w * 4]);
-        } else {
-            for col in 0..w {
-                let (r, g, b, a) = get_rgba(pixels, row * w + col, layout)?;
-                out.push(b);
-                out.push(g);
-                out.push(r);
-                out.push(a);
-            }
+        for col in 0..w {
+            let (r, g, b, a) = get_rgba(pixels, row * w + col, layout)?;
+            out.push(b);
+            out.push(g);
+            out.push(r);
+            out.push(a);
         }
     }
 

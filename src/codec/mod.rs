@@ -658,18 +658,19 @@ fn layout_to_pixel_buffer(decoded: crate::decode::DecodeOutput<'_>) -> crate::Re
     let pixels = match layout {
         PixelLayout::Bgr8 => {
             let mut pixels = decoded.into_pixel_bytes();
-            for pixel in pixels.as_chunks_mut::<3>().0 {
-                pixel.swap(0, 2);
-            }
+            crate::swizzle::swap_rb_3(&mut pixels);
             pixels
         }
-        PixelLayout::Bgrx8 => decoded
-            .pixels()
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .flat_map(|&[b, g, r, _]| [r, g, b])
-            .collect(),
+        PixelLayout::Bgrx8 => {
+            let src = decoded.pixels();
+            let dst_len = (src.len() / 4) * 3;
+            let mut rgb = alloc::vec::Vec::new();
+            rgb.try_reserve_exact(dst_len)
+                .map_err(|_| whereat::at!(BitmapError::OutOfMemory("BGRX->RGB buffer".into())))?;
+            rgb.resize(dst_len, 0);
+            crate::swizzle::bgra_to_rgb_into(src, &mut rgb);
+            rgb
+        }
         _ => unreachable!("native layouts returned above"),
     };
     let color = color.with_alpha(zenpixels::AlphaMode::None);

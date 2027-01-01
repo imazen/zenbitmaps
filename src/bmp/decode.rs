@@ -1213,9 +1213,7 @@ impl<'a> BmpDecoderState<'a> {
                                         crate::swizzle::swap_rb_4_into(src, out);
                                     }
                                     if opaque {
-                                        for pixel in out.as_chunks_mut::<4>().0 {
-                                            pixel[3] = 255;
-                                        }
+                                        crate::swizzle::fill_alpha_4(out);
                                     }
                                     continue;
                                 }
@@ -2197,9 +2195,7 @@ impl BmpStripPlan {
             32 if self.rgb_bitfields == [0; 4] || self.comp != BmpCompression::Bitfields => {
                 crate::swizzle::swap_rb_4_into(&src_row[..self.width * 4], dst_row);
                 if self.comp == BmpCompression::Bitfields {
-                    for pixel in dst_row.as_chunks_mut::<4>().0 {
-                        pixel[3] = 255;
-                    }
+                    crate::swizzle::fill_alpha_4(dst_row);
                 }
                 Ok(())
             }
