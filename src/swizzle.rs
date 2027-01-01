@@ -27,7 +27,6 @@
     feature = "pnm",
     feature = "farbfeld",
     feature = "qoi",
-    feature = "hdr",
     feature = "tga"
 ))]
 #[inline]
@@ -166,7 +165,6 @@ pub(crate) fn rgba_to_rgb_into(src: &[u8], dst: &mut [u8]) {
     feature = "bmp",
     feature = "farbfeld",
     feature = "qoi",
-    feature = "hdr",
     feature = "tga"
 ))]
 #[inline]
@@ -215,10 +213,6 @@ mod tests {
     /// The fallback must agree with the SIMD path at every length, including
     /// lengths that are NOT pixel-aligned — that misalignment is precisely
     /// where `let _ = garb::…` used to silently do nothing.
-    ///
-    /// Gated with the functions under test; CI's `cargo test --features bmp`
-    /// leg keeps it running.
-    #[cfg(any(feature = "bmp", feature = "tga", feature = "qoi"))]
     #[test]
     fn swap_rb_matches_scalar_at_every_length() {
         for len in 0..200usize {
@@ -303,6 +297,22 @@ mod tests {
             }
             assert_eq!(a, b, "bgra_to_rgb_into diverged at {px} px");
 
+            let mut a = vec![0u8; px * 4];
+            swap_rb_4_into(&src4, &mut a);
+            let mut b = vec![0u8; px * 4];
+            for (p, o) in src4
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(b.as_chunks_mut::<4>().0.iter_mut())
+            {
+                o[0] = p[2];
+                o[1] = p[1];
+                o[2] = p[0];
+                o[3] = p[3];
+            }
+            assert_eq!(a, b, "swap_rb_4_into diverged at {px} px");
+
             let mut a = vec![0u8; px * 3];
             gray_to_rgb_into(&src1, &mut a);
             let mut b = vec![0u8; px * 3];
@@ -315,9 +325,6 @@ mod tests {
         }
     }
 
-    /// Gated with the functions under test; CI's `cargo test --features bmp`
-    /// leg keeps it running.
-    #[cfg(any(feature = "bmp", feature = "tga", feature = "qoi"))]
     #[test]
     fn swap_rb_is_an_involution() {
         let src: Vec<u8> = (0..96u8).collect();
