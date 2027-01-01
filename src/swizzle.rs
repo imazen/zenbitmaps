@@ -20,8 +20,16 @@
 
 /// Swap R↔B for 3-byte pixels (RGB↔BGR), in place.
 ///
-/// Used by BMP, TGA and QOI.
-#[cfg(any(feature = "bmp", feature = "tga", feature = "qoi"))]
+/// Used by BMP, TGA, QOI, and codec buffer normalization.
+#[cfg(any(
+    test,
+    feature = "bmp",
+    feature = "pnm",
+    feature = "farbfeld",
+    feature = "qoi",
+    feature = "hdr",
+    feature = "tga"
+))]
 #[inline]
 pub(crate) fn swap_rb_3(buf: &mut [u8]) {
     #[cfg(feature = "simd")]
@@ -38,7 +46,7 @@ pub(crate) fn swap_rb_3(buf: &mut [u8]) {
 /// Swap R↔B for 4-byte pixels (RGBA↔BGRA), in place. Alpha is untouched.
 ///
 /// Gated for the same reason as [`swap_rb_3`].
-#[cfg(any(feature = "bmp", feature = "tga", feature = "qoi"))]
+#[cfg(any(test, feature = "bmp", feature = "tga", feature = "qoi"))]
 #[inline]
 pub(crate) fn swap_rb_4(buf: &mut [u8]) {
     #[cfg(feature = "simd")]
@@ -49,6 +57,23 @@ pub(crate) fn swap_rb_4(buf: &mut [u8]) {
     }
     for px in buf.as_chunks_mut::<4>().0.iter_mut() {
         px.swap(0, 2);
+    }
+}
+
+/// Set byte 3 (alpha/padding lane) to `255` for every 4-byte pixel in place.
+///
+/// Works for any alpha-last layout (`RGBA`, `BGRA`, `RGBX`, `BGRX`).
+#[cfg(any(test, feature = "bmp", feature = "pnm", feature = "qoi"))]
+#[inline]
+pub(crate) fn fill_alpha_4(buf: &mut [u8]) {
+    #[cfg(feature = "simd")]
+    {
+        if garb::bytes::fill_alpha_rgba(buf).is_ok() {
+            return;
+        }
+    }
+    for px in buf.as_chunks_mut::<4>().0.iter_mut() {
+        px[3] = 255;
     }
 }
 
@@ -75,7 +100,7 @@ pub(crate) fn bgr_to_rgb_into(src: &[u8], dst: &mut [u8]) {
 }
 
 /// Copy four-channel pixels swapping red and blue.
-#[cfg(any(feature = "bmp", feature = "tga"))]
+#[cfg(any(test, feature = "bmp", feature = "tga", feature = "pnm"))]
 #[inline]
 pub(crate) fn swap_rb_4_into(src: &[u8], dst: &mut [u8]) {
     #[cfg(feature = "simd")]
@@ -113,7 +138,7 @@ pub(crate) fn copy_be16(src: &[u8], dst: &mut [u8]) {
 }
 
 /// RGBA (4 bpp) → RGB (3 bpp), dropping alpha.
-#[cfg(any(test, feature = "pnm"))]
+#[cfg(any(test, feature = "pnm", feature = "bmp"))]
 #[inline]
 pub(crate) fn rgba_to_rgb_into(src: &[u8], dst: &mut [u8]) {
     #[cfg(feature = "simd")]
@@ -135,7 +160,15 @@ pub(crate) fn rgba_to_rgb_into(src: &[u8], dst: &mut [u8]) {
 }
 
 /// BGRA (4 bpp) → RGB (3 bpp), swapping R↔B and dropping alpha.
-#[cfg(any(test, feature = "pnm"))]
+#[cfg(any(
+    test,
+    feature = "pnm",
+    feature = "bmp",
+    feature = "farbfeld",
+    feature = "qoi",
+    feature = "hdr",
+    feature = "tga"
+))]
 #[inline]
 pub(crate) fn bgra_to_rgb_into(src: &[u8], dst: &mut [u8]) {
     #[cfg(feature = "simd")]
@@ -157,12 +190,15 @@ pub(crate) fn bgra_to_rgb_into(src: &[u8], dst: &mut [u8]) {
 }
 
 /// Gray (1 bpp) → RGB (3 bpp), replicating luma.
-///
-/// No garb path: `gray_to_rgb` lives in garb's `experimental_api` module, and
-/// a replicate is a shape LLVM widens on its own anyway.
-#[cfg(any(test, feature = "pnm"))]
+#[cfg(any(test, feature = "pnm", feature = "bmp"))]
 #[inline]
 pub(crate) fn gray_to_rgb_into(src: &[u8], dst: &mut [u8]) {
+    #[cfg(feature = "simd")]
+    {
+        if garb::bytes::gray_to_rgb(src, dst).is_ok() {
+            return;
+        }
+    }
     for (g, o) in src.iter().zip(dst.as_chunks_mut::<3>().0.iter_mut()) {
         o[0] = *g;
         o[1] = *g;
@@ -203,6 +239,14 @@ mod tests {
                 px.swap(0, 2);
             }
             assert_eq!(a, b, "swap_rb_4 diverged at len {len}");
+
+            let mut a = src.clone();
+            fill_alpha_4(&mut a);
+            let mut b = src.clone();
+            for px in b.as_chunks_mut::<4>().0.iter_mut() {
+                px[3] = 255;
+            }
+            assert_eq!(a, b, "fill_alpha_4 diverged at len {len}");
         }
     }
 
